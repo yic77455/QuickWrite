@@ -1,0 +1,76 @@
+import 'package:flutter/material.dart';
+import 'package:quick_write/core/models/outline_models.dart';
+import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/rich_text_controller.dart';
+import 'package:quick_write/core/utils/text_style_range.dart';
+
+/// 思维导图节点基础文字样式
+///
+/// 字号取大纲编辑器设置，标题级别在基础字号上叠加偏移；
+/// 节点文字颜色优先使用节点自身的颜色。
+TextStyle mindMapNodeTextStyle({
+  required ColorScheme colorScheme,
+  OutlineNode? node,
+  bool isTitle = false,
+}) {
+  final settings = SettingsService.instance;
+  final int level = node?.headingLevel ?? 0;
+  final double headingOffset = level == 0 ? 0 : (3 - level + 1) * 2;
+  final double fontSize = isTitle
+      ? settings.outlineFontSize + 10
+      : settings.outlineFontSize + headingOffset;
+  return TextStyle(
+    inherit: false,
+    fontFamily: settings.outlineFontFamily,
+    fontSize: fontSize,
+    fontWeight: isTitle ? FontWeight.w600 : FontWeight.w400,
+    height: 1.4,
+    color: isTitle
+        ? colorScheme.onInverseSurface
+        : (node?.foregroundColor ?? colorScheme.onSurface),
+  );
+}
+
+/// 构建节点富文本
+///
+/// 按 [OutlineNode.styleRanges] 叠加加粗、斜体、下划线、删除线、
+/// 字体颜色、字底颜色与关联文本样式。
+TextSpan buildMindMapNodeTextSpan({
+  required OutlineNode? node,
+  required String text,
+  required TextStyle baseStyle,
+  required Color linkColor,
+}) {
+  if (node == null || node.styleRanges.isEmpty) {
+    return TextSpan(text: text, style: baseStyle);
+  }
+
+  final List<TextStyleRange> sorted = List<TextStyleRange>.from(node.styleRanges)
+    ..sort((a, b) => a.start.compareTo(b.start));
+  final List<TextSpan> children = [];
+  int cursor = 0;
+
+  for (final range in sorted) {
+    if (range.start >= range.end || range.flags.isEmpty) continue;
+    final int start = range.start.clamp(0, text.length);
+    final int end = range.end.clamp(0, text.length);
+    if (start >= end) continue;
+
+    if (cursor < start) {
+      children.add(TextSpan(text: text.substring(cursor, start), style: baseStyle));
+    }
+    children.add(
+      TextSpan(
+        text: text.substring(start, end),
+        style: defaultStyleResolver(baseStyle, range.flags, linkColor: linkColor),
+      ),
+    );
+    cursor = end;
+  }
+
+  if (cursor < text.length) {
+    children.add(TextSpan(text: text.substring(cursor), style: baseStyle));
+  }
+  if (children.isEmpty) return TextSpan(text: text, style: baseStyle);
+  return TextSpan(style: baseStyle, children: children);
+}

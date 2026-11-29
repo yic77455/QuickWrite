@@ -3812,6 +3812,18 @@ class OutlineEditorState extends State<OutlineEditor>
         _deferContentPaint = false;
       }
     });
+    // 进入导图后大纲行已隐藏，停止进行中的折叠动画
+    if (next == OutlineViewMode.mindMap) {
+      _clearFoldAnimations();
+    }
+    _saveViewState();
+  }
+
+  /// 切换思维导图中节点的展开状态
+  void _toggleMindMapExpand(String nodeId) {
+    final OutlineNode? node = _findNode(nodeId);
+    if (node == null || node.children.isEmpty) return;
+    setState(() => node.isExpanded = !node.isExpanded);
     _saveViewState();
   }
 
@@ -8168,6 +8180,11 @@ class OutlineEditorState extends State<OutlineEditor>
         ? OutlineMindMapView(
             colorScheme: colorScheme,
             backgroundColor: editorAreaColor,
+            title: _titleController.text,
+            roots: _roots,
+            textOf: _nodeDisplayText,
+            onToggleExpand: _toggleMindMapExpand,
+            loading: !_isContentReady,
           )
         : null;
 
@@ -8197,7 +8214,7 @@ class OutlineEditorState extends State<OutlineEditor>
             settingsButtonKey: _settingsButtonKey,
             isSettingsCardVisible: _isSettingsCardVisible,
             onOpenSettings: _showSettingsCard,
-            topicPath: _breadcrumbTitles,
+            topicPath: _viewMode == OutlineViewMode.outline ? _breadcrumbTitles : const [],
             onTopicPathTap: _onBreadcrumbTap,
           ),
           // 大纲列表 / 思维导图视图
