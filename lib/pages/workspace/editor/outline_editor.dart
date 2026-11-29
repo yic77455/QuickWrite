@@ -42,6 +42,7 @@ import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_link.dart';
 import 'package:quick_write/core/models/outline_note.dart';
 import 'package:quick_write/core/models/outline_table.dart';
+import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'utils/drag_cursor.dart';
 import 'utils/outline_shortcut_keys.dart';
@@ -55,6 +56,7 @@ import 'widgets/outline_node_widgets.dart';
 import 'widgets/outline_editor_widgets.dart';
 import 'widgets/outline_settings_card.dart';
 import 'widgets/outline_shortcut_panel.dart';
+import 'widgets/mind_map/outline_mind_map_view.dart';
 
 /// 大纲编辑器
 ///
@@ -416,10 +418,15 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 供保存流程判断：载入中或读取失败时禁止保存，避免空内容覆盖原文件
   bool get canSave => _isContentReady && _loadErrorMessage == null;
 
-  /// 折叠状态写入任务链
+  /// 视图状态写入任务链
   ///
-  /// 因内容与结构变化都会刷新折叠状态，多次保存按此链顺序执行，避免并发写同一文件
-  Future<void> _foldStateWriteChain = Future.value();
+  /// 因内容、结构与视图模式变化都会刷新视图状态，多次保存按此链顺序执行，避免并发写同一文件
+  Future<void> _viewStateWriteChain = Future.value();
+
+  /// 当前视图模式
+  ///
+  /// 默认取全局设置，打开文件后由视图状态文件覆盖
+  OutlineViewMode _viewMode = OutlineViewMode.outline;
 
   /// 上一次编辑节点的稳定 ID，老记录为层级索引路径
   String? _lastEditedKey;
@@ -608,8 +615,8 @@ class OutlineEditorState extends State<OutlineEditor>
     }
     // 大纲文件改名或移动后迁移伴生数据与图片
     if (widget.filePath != oldWidget.filePath && !widget.readOnly) {
-      // 折叠状态为本地专用文件，随大纲文件迁移
-      _renameFoldStateFile(oldWidget.filePath, widget.filePath);
+      // 视图状态为本地专用文件，随大纲文件迁移
+      _renameViewStateFile(oldWidget.filePath, widget.filePath);
       // 关键词、关联与备注统一存放，一并迁移到新路径
       OutlineCompanionStore.instance.move(oldWidget.filePath, widget.filePath);
       // 节点附加图片随设定项所在目录一并迁移
@@ -1144,8 +1151,8 @@ class OutlineEditorState extends State<OutlineEditor>
       await _loadKeywords();
       // 回填节点关联文本（伴生文件不存在时保持为空）
       await _loadLinks();
-      // 恢复上次退出时的节点折叠状态
-      await _loadFoldState();
+      // 恢复上次退出时的折叠状态与视图模式
+      await _loadViewState();
     } catch (e) {
       debugPrint('加载大纲文件失败: $e');
       _loadErrorMessage = '设定内容读取失败';
@@ -1159,15 +1166,21 @@ class OutlineEditorState extends State<OutlineEditor>
         setState(() {});
         // 仅在读取成功时执行聚焦与内容就绪通知
         if (_loadErrorMessage == null) {
-          // 新建设定文件时把焦点落到第一个节点，便于内容加载完成后立即输入；
-          // 其余情况按「打开文件时」设置定位视口，只读的备份预览固定从顶部开始
-          if (widget.autoFocusFirstNode) {
-            _focusFirstNode();
-          } else if (!widget.readOnly) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              _applyOpenBehavior();
-            });
+          // 导图模式不执行大纲的焦点与滚动定位，避免隐藏的列表做无意义定位
+          if (_viewMode == OutlineViewMode.outline) {
+            // 新建设定文件时把焦点落到第一个节点，便于内容加载完成后立即输入；
+            // 其余情况按「打开文件时」设置定位视口，只读的备份预览固定从顶部开始
+            if (widget.autoFocusFirstNode) {
+              _focusFirstNode();
+            } else if (!widget.readOnly) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                _applyOpenBehavior();
+              });
+            }
+          } else {
+            // 导图模式不会调用定位结束绘制延迟，直接恢复绘制
+            _deferContentPaint = false;
           }
           // 通知外部内容已加载完成，用于刷新查找替换等依赖内容的状态
           widget.onContentLoaded?.call();
@@ -1464,39 +1477,127 @@ class OutlineEditorState extends State<OutlineEditor>
     if (mounted) setState(() {});
   }
 
-  /// 折叠状态文件路径
+  /// 视图状态文件路径
   ///
-  /// 与大纲文件同目录同名、扩展名替换为 `.fold.json`，
+  /// 与大纲文件同目录同名、扩展名替换为 `.view.json`，
   /// 独立存放且只在本机使用，不参与云同步。
-  String? get _foldStateFilePath => BookFolderService.foldStateFilePath(widget.filePath);
+  String? get _viewStateFilePath => BookFolderService.viewStateFilePath(widget.filePath);
 
-  /// 从文件读取折叠状态并应用到当前大纲树
-  Future<void> _loadFoldState() async {
-    final String? path = _foldStateFilePath;
+  /// 从文件读取折叠状态与视图模式
+  ///
+  /// 旧版 `.fold.json` 会在读取后迁移到 `.view.json` 并删除。
+  Future<void> _loadViewState() async {
+    final String? path = _viewStateFilePath;
     if (path == null) return;
+
+    Map<String, dynamic>? data;
+    String? legacyPath;
     try {
-      final file = File(path);
-      if (!await file.exists()) return;
-      final dynamic data = jsonDecode(await file.readAsString());
-      if (data is! Map) return;
-      final Set<String> collapsed = (data['collapsed'] as List?)?.whereType<String>().toSet() ?? {};
-      if (!mounted) return;
-      if (collapsed.isEmpty) return;
-      setState(() => _applyFoldState(collapsed));
+      final File file = File(path);
+      if (await file.exists()) {
+        data = _decodeViewState(await file.readAsString());
+      } else {
+        legacyPath = BookFolderService.legacyFoldStateFilePath(widget.filePath);
+        if (legacyPath != null) {
+          final File legacyFile = File(legacyPath);
+          if (await legacyFile.exists()) {
+            data = _decodeViewState(await legacyFile.readAsString());
+          }
+        }
+      }
     } catch (e) {
-      debugPrint('加载大纲折叠状态失败: $e');
+      debugPrint('加载大纲视图状态失败: $e');
+      return;
+    }
+    if (data == null) return;
+
+    final dynamic rawCollapsed = data['collapsed'];
+    final Set<String> collapsed =
+        rawCollapsed is List ? rawCollapsed.whereType<String>().toSet() : {};
+    final dynamic rawMode = data['viewMode'];
+    final OutlineViewMode mode = OutlineViewMode.fromValue(rawMode is String ? rawMode : null);
+    if (!mounted) return;
+    setState(() {
+      _applyCollapsedState(collapsed);
+      _viewMode = mode;
+    });
+
+    // 旧文件迁移到新文件名，避免两处状态并存
+    if (legacyPath != null && !widget.readOnly) {
+      if (await _writeViewStateFile(path)) {
+        try {
+          final File legacyFile = File(legacyPath);
+          if (await legacyFile.exists()) await legacyFile.delete();
+        } catch (e) {
+          debugPrint('删除旧版折叠状态文件失败: $e');
+        }
+      }
     }
   }
 
-  /// 保存折叠状态到文件
+  /// 解析视图状态文件内容
+  Map<String, dynamic>? _decodeViewState(String content) {
+    final dynamic decoded = jsonDecode(content);
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+  }
+
+  /// 保存视图状态到文件
   ///
   /// 连续操作会触发多次保存，写入按任务链串行执行，
   /// 避免同一文件的并发写使内容交错。
-  void _saveFoldState() {
+  void _saveViewState() {
     if (widget.readOnly) return;
-    final String? path = _foldStateFilePath;
+    final String? path = _viewStateFilePath;
     if (path == null) return;
-    _foldStateWriteChain = _foldStateWriteChain.then((_) => _writeFoldStateFile(path));
+    _viewStateWriteChain = _viewStateWriteChain.then((_) async {
+      await _writeViewStateFile(path);
+    });
+  }
+
+  /// 将视图状态写入指定文件
+  ///
+  /// 返回是否写入成功，供旧文件迁移判断能否删除源文件。
+  Future<bool> _writeViewStateFile(String path) async {
+    try {
+      final file = File(path);
+      final parentDir = file.parent;
+      if (!await parentDir.exists()) {
+        await parentDir.create(recursive: true);
+      }
+      await file.writeAsString(jsonEncode({
+        'collapsed': _collectCollapsedIds(),
+        'viewMode': _viewMode.value,
+      }));
+      return true;
+    } catch (e) {
+      debugPrint('保存大纲视图状态失败: $e');
+      return false;
+    }
+  }
+
+  /// 将视图状态文件随大纲文件重命名一同迁移
+  ///
+  /// 视图状态文件按大纲文件路径派生，大纲文件改名后需要把旧文件移动到新路径，
+  /// 否则折叠状态与视图模式会残留在旧文件名下。
+  void _renameViewStateFile(String? oldFilePath, String? newFilePath) {
+    if (widget.readOnly) return;
+    final String? newPath = BookFolderService.viewStateFilePath(newFilePath);
+    if (newPath == null) return;
+    final String? oldPath = BookFolderService.viewStateFilePath(oldFilePath);
+    final String? oldLegacyPath = BookFolderService.legacyFoldStateFilePath(oldFilePath);
+    // 并入写入任务链，保证先完成排队中的旧路径写入，再按当前内存状态写新文件
+    _viewStateWriteChain = _viewStateWriteChain.then((_) async {
+      await _writeViewStateFile(newPath);
+      for (final path in [oldPath, oldLegacyPath]) {
+        if (path == null) continue;
+        try {
+          final File file = File(path);
+          if (await file.exists()) await file.delete();
+        } catch (e) {
+          debugPrint('删除旧视图状态文件失败: $e');
+        }
+      }
+    });
   }
 
   /// 从缓存读取上一次编辑节点的稳定键
@@ -1552,54 +1653,6 @@ class OutlineEditorState extends State<OutlineEditor>
       path: path,
       nodeId: nodeId,
     ));
-  }
-
-  /// 将折叠状态写入指定文件
-  Future<void> _writeFoldStateFile(String path) async {
-    try {
-      final file = File(path);
-      final parentDir = file.parent;
-      if (!await parentDir.exists()) {
-        await parentDir.create(recursive: true);
-      }
-      await file.writeAsString(jsonEncode({
-        'collapsed': _collectCollapsedIds(),
-      }));
-    } catch (e) {
-      debugPrint('保存大纲折叠状态失败: $e');
-    }
-  }
-
-  /// 将折叠状态文件随大纲文件重命名一同迁移
-  ///
-  /// 折叠状态文件按大纲文件路径派生，大纲文件改名后需要把旧文件移动到新路径，
-  /// 否则折叠状态会残留在旧文件名下，与新文件名脱节。
-  void _renameFoldStateFile(String? oldFilePath, String? newFilePath) {
-    if (widget.readOnly) return;
-    final String? oldFoldPath = BookFolderService.foldStateFilePath(oldFilePath);
-    final String? newFoldPath = BookFolderService.foldStateFilePath(newFilePath);
-    if (oldFoldPath == null || newFoldPath == null || oldFoldPath == newFoldPath) return;
-    // 并入写入任务链，保证先完成排队中的旧路径写入，再迁移折叠状态文件
-    _foldStateWriteChain = _foldStateWriteChain.then((_) => _moveFoldStateFile(oldFoldPath, newFoldPath));
-  }
-
-  /// 将折叠状态文件从旧路径移动到新路径
-  Future<void> _moveFoldStateFile(String oldPath, String newPath) async {
-    try {
-      final File oldFile = File(oldPath);
-      if (!await oldFile.exists()) return;
-      final File newFile = File(newPath);
-      if (!await newFile.parent.exists()) {
-        await newFile.parent.create(recursive: true);
-      }
-      // 目标文件已存在时先移除，避免重命名因目标存在而失败
-      if (await newFile.exists()) {
-        await newFile.delete();
-      }
-      await oldFile.rename(newPath);
-    } catch (e) {
-      debugPrint('重命名大纲折叠状态文件失败: $e');
-    }
   }
 
   // ================= 大纲关键词 =================
@@ -2104,7 +2157,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 应用折叠状态
   ///
   /// 新文件按 ID 对应，老文件按层级索引路径对应；两者都收起子节点，其余保持展开。
-  void _applyFoldState(Set<String> collapsedKeys) {
+  void _applyCollapsedState(Set<String> collapsedKeys) {
     void walk(OutlineNode node, String path) {
       node.isExpanded = !collapsedKeys.contains(node.id) && !collapsedKeys.contains(path);
       for (int i = 0; i < node.children.length; i++) {
@@ -2510,7 +2563,7 @@ class OutlineEditorState extends State<OutlineEditor>
     _undoManager.endBatch(description: description, focusNodeId: focusNodeId, focusSelection: focusSelection);
     _notifyContentChanged();
     // 结构变化会改变节点路径，同步刷新折叠状态与关键词索引，避免对应到错误的节点
-    _saveFoldState();
+    _saveViewState();
     _syncKeywordsToService();
   }
 
@@ -3675,7 +3728,7 @@ class OutlineEditorState extends State<OutlineEditor>
         controller.reverse();
       }
     }
-    _saveFoldState();
+    _saveViewState();
   }
 
   /// 添加根节点
@@ -3724,7 +3777,7 @@ class OutlineEditorState extends State<OutlineEditor>
     setState(() {});
     // 整体展开时丢弃进行中的折叠动画，子节点直接按展开状态渲染
     _clearFoldAnimations();
-    _saveFoldState();
+    _saveViewState();
   }
 
   /// 折叠当前视图中的所有节点（仅保留根级节点可见）
@@ -3742,7 +3795,24 @@ class OutlineEditorState extends State<OutlineEditor>
     setState(() {});
     // 整体折叠时丢弃进行中的折叠动画，避免折叠中的子节点行残留
     _clearFoldAnimations();
-    _saveFoldState();
+    _saveViewState();
+  }
+
+  /// 切换节点树 / 思维导图视图
+  void _toggleViewMode() {
+    final OutlineViewMode next =
+        _viewMode == OutlineViewMode.outline ? OutlineViewMode.mindMap : OutlineViewMode.outline;
+    // 切换前释放输入焦点，避免输入法候选框停留在即将隐藏的节点上
+    _releaseTextInputFocus();
+    _collapseTextSelections();
+    setState(() {
+      _viewMode = next;
+      // 导图模式未执行大纲定位，切回时直接恢复内容绘制
+      if (next == OutlineViewMode.outline) {
+        _deferContentPaint = false;
+      }
+    });
+    _saveViewState();
   }
 
   // ================= 圆点拖拽排序 =================
@@ -8093,6 +8163,14 @@ class OutlineEditorState extends State<OutlineEditor>
     // 选区仅交由各节点输入框自身的原生选区逻辑处理
     final bool enableEditorSelection = !PlatformCapabilities.isMobile;
 
+    // 思维导图视图按需构建，节点树模式下返回 null
+    final Widget? mindMapView = _viewMode == OutlineViewMode.mindMap
+        ? OutlineMindMapView(
+            colorScheme: colorScheme,
+            backgroundColor: editorAreaColor,
+          )
+        : null;
+
     return Container(
       color: editorAreaColor,
       child: Column(
@@ -8103,6 +8181,8 @@ class OutlineEditorState extends State<OutlineEditor>
             backgroundColor: editorAreaColor,
             // 内容载入完成前禁用添加节点，避免输入被随后解析的内容覆盖
             readOnly: widget.readOnly || !_isContentReady,
+            viewMode: _viewMode,
+            onToggleViewMode: _toggleViewMode,
             onExpandAll: _expandAll,
             onCollapseAll: _collapseAll,
             onAddRoot: _addRootNode,
@@ -8120,9 +8200,9 @@ class OutlineEditorState extends State<OutlineEditor>
             topicPath: _breadcrumbTitles,
             onTopicPathTap: _onBreadcrumbTap,
           ),
-          // 大纲列表
+          // 大纲列表 / 思维导图视图
           Expanded(
-            child: Stack(
+            child: mindMapView ?? Stack(
               key: _editorStackKey,
               fit: StackFit.expand,
               children: [

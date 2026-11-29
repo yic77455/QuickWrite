@@ -1697,8 +1697,8 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 伴生文件随正文一同迁移
     await _moveSettingCompanionFile(oldFilePath, newFilePath);
-    // 折叠状态为本地专用文件，随正文一同迁移
-    await _moveSettingFoldStateFile(oldFilePath, newFilePath);
+    // 折叠状态与视图模式为本地专用文件，随正文一同迁移
+    await _moveSettingViewStateFile(oldFilePath, newFilePath);
 
     // 重命名备份目录（沿用标题变更后的新目录名）
     await BackupService.instance.renameSettingBackupDir(
@@ -1846,8 +1846,8 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 删除对应的设定备份目录
     await BackupService.instance.deleteSettingBackups(_currentBook!.uuid, itemTitle);
 
-    // 删除设定项的折叠状态文件
-    await _deleteSettingFoldStateFile(item);
+    // 删除设定项的视图状态文件
+    await _deleteSettingViewStateFile(item);
 
     // 清理设定项的上次编辑节点缓存
     await OutlineLastEditCacheService.instance.removeSettingItem(
@@ -1872,20 +1872,23 @@ mixin BookDataMixin on WorkspaceStateBase {
     return true;
   }
 
-  /// 删除设定项的大纲折叠状态文件
+  /// 删除设定项的大纲视图状态文件
   ///
-  /// 折叠状态文件按设定项文件路径派生，正文删除后不再有意义，
-  /// 残留文件会被之后新建的同名设定项误读。
-  Future<void> _deleteSettingFoldStateFile(SettingItemModel item) async {
-    final String? foldFilePath = BookFolderService.foldStateFilePath(getSettingItemFilePath(item));
-    if (foldFilePath == null) return;
-    try {
-      final File file = File(foldFilePath);
-      if (await file.exists()) {
-        await file.delete();
+  /// 视图状态文件按设定项文件路径派生，正文删除后不再有意义，
+  /// 残留文件会被之后新建的同名设定项误读；旧版折叠状态文件一并清理。
+  Future<void> _deleteSettingViewStateFile(SettingItemModel item) async {
+    final String settingItemFilePath = getSettingItemFilePath(item);
+    for (final path in [
+      BookFolderService.viewStateFilePath(settingItemFilePath),
+      BookFolderService.legacyFoldStateFilePath(settingItemFilePath),
+    ]) {
+      if (path == null) continue;
+      try {
+        final File file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (e) {
+        debugPrint('删除设定项视图状态文件失败: $e');
       }
-    } catch (e) {
-      debugPrint('删除设定项折叠状态文件失败: $e');
     }
   }
 
@@ -1911,18 +1914,29 @@ mixin BookDataMixin on WorkspaceStateBase {
     );
   }
 
-  /// 迁移设定项的大纲折叠状态文件
+  /// 迁移设定项的大纲视图状态文件
   ///
-  /// 折叠状态文件按设定项文件路径派生，正文改名或移动分组后需要同步迁移，
-  /// 否则折叠状态会残留在旧路径下，并与之后新建的同名设定项混淆。
-  Future<void> _moveSettingFoldStateFile(String oldItemFilePath, String newItemFilePath) async {
-    final String? oldFoldPath = BookFolderService.foldStateFilePath(oldItemFilePath);
-    final String? newFoldPath = BookFolderService.foldStateFilePath(newItemFilePath);
-    if (oldFoldPath == null || newFoldPath == null || oldFoldPath == newFoldPath) return;
+  /// 视图状态文件按设定项文件路径派生，正文改名或移动分组后需要同步迁移，
+  /// 否则折叠状态与视图模式会残留在旧路径下。
+  Future<void> _moveSettingViewStateFile(String oldItemFilePath, String newItemFilePath) async {
+    await _moveViewStateFile(
+      BookFolderService.viewStateFilePath(oldItemFilePath),
+      BookFolderService.viewStateFilePath(newItemFilePath),
+    );
+    // 旧版折叠状态文件一并迁移，下次打开时再自动转为新文件名
+    await _moveViewStateFile(
+      BookFolderService.legacyFoldStateFilePath(oldItemFilePath),
+      BookFolderService.legacyFoldStateFilePath(newItemFilePath),
+    );
+  }
+
+  /// 将单个视图状态文件从旧路径移动到新路径
+  Future<void> _moveViewStateFile(String? oldPath, String? newPath) async {
+    if (oldPath == null || newPath == null || oldPath == newPath) return;
     try {
-      final File oldFile = File(oldFoldPath);
+      final File oldFile = File(oldPath);
       if (!await oldFile.exists()) return;
-      final File newFile = File(newFoldPath);
+      final File newFile = File(newPath);
       if (!await newFile.parent.exists()) {
         await newFile.parent.create(recursive: true);
       }
@@ -1930,9 +1944,9 @@ mixin BookDataMixin on WorkspaceStateBase {
       if (await newFile.exists()) {
         await newFile.delete();
       }
-      await oldFile.rename(newFoldPath);
+      await oldFile.rename(newPath);
     } catch (e) {
-      debugPrint('迁移设定项折叠状态文件失败: $e');
+      debugPrint('迁移设定项视图状态文件失败: $e');
     }
   }
 
@@ -2145,8 +2159,8 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 伴生文件随正文一同迁移
     await _moveSettingCompanionFile(oldFilePath, newFilePath);
-    // 折叠状态为本地专用文件，随正文一同迁移
-    await _moveSettingFoldStateFile(oldFilePath, newFilePath);
+    // 折叠状态与视图模式为本地专用文件，随正文一同迁移
+    await _moveSettingViewStateFile(oldFilePath, newFilePath);
 
     // 更新组内序号
     final targetGroupItems = _settingItems.where((i) => i.groupUuid == targetGroupUuid && i.uuid != itemUuid).toList();
@@ -2206,9 +2220,9 @@ mixin BookDataMixin on WorkspaceStateBase {
       );
     }
 
-    // 集中删除设定项折叠状态文件
+    // 集中删除设定项视图状态文件
     for (final item in itemsToDelete) {
-      await _deleteSettingFoldStateFile(item);
+      await _deleteSettingViewStateFile(item);
     }
 
     // 集中清理设定项的上次编辑节点缓存
@@ -2311,8 +2325,8 @@ mixin BookDataMixin on WorkspaceStateBase {
 
       // 伴生文件随正文一同迁移
       await _moveSettingCompanionFile(oldFilePath, newFilePath);
-      // 折叠状态为本地专用文件，随正文一同迁移
-      await _moveSettingFoldStateFile(oldFilePath, newFilePath);
+      // 折叠状态与视图模式为本地专用文件，随正文一同迁移
+      await _moveSettingViewStateFile(oldFilePath, newFilePath);
     }
 
     // 单事务批量更新所有设定项记录和书籍修改时间

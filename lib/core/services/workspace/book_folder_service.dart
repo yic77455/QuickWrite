@@ -85,10 +85,15 @@ class BookFolderService {
   /// 与设定项文件同目录同名，扩展名替换为 `.json`。
   static const String outlineMetaFileSuffix = '.json';
 
-  /// 大纲折叠状态文件后缀
+  /// 大纲视图状态文件后缀
   ///
-  /// 折叠状态属于本地界面状态，单独存放且不参与云同步。
-  static const String foldStateFileSuffix = '.fold.json';
+  /// 折叠状态与视图模式属于本地界面状态，单独存放且不参与云同步。
+  static const String viewStateFileSuffix = '.view.json';
+
+  /// 旧版折叠状态文件后缀
+  ///
+  /// 仅用于把已有的 `.fold.json` 迁移到 `.view.json`，不再写入。
+  static const String legacyFoldStateFileSuffix = '.fold.json';
 
   /// 设定项附加图片的目录名
   ///
@@ -121,12 +126,16 @@ class BookFolderService {
   static String? outlineMetaFilePath(String? settingItemFilePath) =>
       companionFilePath(settingItemFilePath, outlineMetaFileSuffix);
 
-  /// 由设定项文件路径派生大纲折叠状态文件路径
+  /// 由设定项文件路径派生大纲视图状态文件路径
   ///
-  /// 折叠状态文件与设定项文件同目录同名，扩展名替换为 `.fold.json`；
+  /// 视图状态文件与设定项文件同目录同名，扩展名替换为 `.view.json`；
   /// 该文件只在本机使用，不参与云同步。
-  static String? foldStateFilePath(String? settingItemFilePath) =>
-      companionFilePath(settingItemFilePath, foldStateFileSuffix);
+  static String? viewStateFilePath(String? settingItemFilePath) =>
+      companionFilePath(settingItemFilePath, viewStateFileSuffix);
+
+  /// 由设定项文件路径派生旧版折叠状态文件路径（仅迁移使用）
+  static String? legacyFoldStateFilePath(String? settingItemFilePath) =>
+      companionFilePath(settingItemFilePath, legacyFoldStateFileSuffix);
 
   /// 获取设定项附加图片所在目录
   ///

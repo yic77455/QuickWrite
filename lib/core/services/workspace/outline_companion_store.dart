@@ -12,7 +12,7 @@ import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 ///
 /// 关键词、关联与备注统一保存在同一个 `.json` 中，
 /// 各字段按「层级索引路径」或标识与大纲节点对应。
-/// 折叠状态属于本地界面状态，单独保存在 `.fold.json`，不在此列。
+/// 折叠状态与视图模式属于本地界面状态，单独保存在 `.view.json`，不在此列。
 class OutlineCompanionData {
   /// 节点路径 → 关键词数据
   Map<String, OutlineKeywordFileNode> keywords;
