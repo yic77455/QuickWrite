@@ -25,6 +25,8 @@ TextStyle mindMapNodeTextStyle({
     fontSize: fontSize,
     fontWeight: isTitle ? FontWeight.w600 : FontWeight.w400,
     height: 1.4,
+    // inherit:false 的 TextStyle 必须带基线，否则 TextField 断言失败
+    textBaseline: TextBaseline.alphabetic,
     color: isTitle
         ? colorScheme.onInverseSurface
         : (node?.foregroundColor ?? colorScheme.onSurface),

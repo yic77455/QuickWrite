@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_models.dart';
+import 'outline_mind_map_delegate.dart';
 import 'outline_mind_map_text.dart';
 
 /// 思维导图节点布局结果
@@ -17,11 +18,23 @@ class MindMapNodeLayout {
   /// 相对标题的深度，标题为 0
   final int depth;
 
+  /// 父节点 ID（标题的子节点为标题固定 ID）
+  final String parentId;
+
+  /// 在父节点 children 中的索引
+  final int siblingIndex;
+
   /// 所属一级分支索引，用于连接线配色
   final int branchIndex;
 
   /// 节点在画布中的矩形
   final Rect rect;
+
+  /// 布局测量得到的文本行数，编辑态据此限制输入框行数，避免重排
+  final int lineCount;
+
+  /// 卡片内的文本矩形，预览与编辑共用同一个坐标与尺寸
+  final Rect textRect;
 
   /// 是否存在子节点（含已折叠的）
   final bool hasChildren;
@@ -40,8 +53,12 @@ class MindMapNodeLayout {
     required this.node,
     required this.textSpan,
     required this.depth,
+    required this.parentId,
+    required this.siblingIndex,
     required this.branchIndex,
     required this.rect,
+    required this.lineCount,
+    required this.textRect,
     required this.hasChildren,
     required this.isExpanded,
     required this.isTitle,
@@ -81,12 +98,15 @@ class MindMapLayout {
   bool get isEmpty => nodes.isEmpty;
 }
 
+/// 导图分支排布方向，供后续布局设置切换
+enum MindMapLayoutDirection { balanced, right }
+
 /// 思维导图布局参数
 class MindMapLayoutConfig {
   MindMapLayoutConfig._();
 
   /// 文档标题节点的固定 ID
-  static const String titleNodeId = '__title__';
+  static const String titleNodeId = kMindMapTitleNodeId;
 
   /// 相邻层级之间的水平间距
   static const double horizontalGap = 48;
@@ -123,6 +143,151 @@ class MindMapLayoutConfig {
 
   /// 节点文本最大行数
   static const int maxTextLines = 12;
+
+  /// 测量时可用的文本宽度，卡片与输入框共用同一算法
+  static double textMaxWidth({required bool hasChildren, required bool isTitle}) {
+    final bool reserveBadge = hasChildren && !isTitle;
+    return maxNodeWidth -
+        nodePaddingH * 2 -
+        nodeBorderReserve * 2 -
+        (reserveBadge ? collapseButtonSpace : 0);
+  }
+
+  /// 由卡片实际宽度反推文本区宽度，供预览与编辑态共用
+  static double contentWidth(double cardWidth, {required bool hasChildren}) =>
+      (cardWidth -
+              nodePaddingH * 2 -
+              nodeBorderReserve * 2 -
+              (hasChildren ? collapseButtonSpace : 0))
+          .clamp(1.0, maxNodeWidth)
+          .toDouble();
+}
+
+/// 测量后的导图树
+///
+/// 文本只测量一次，之后的重排（含拖拽试算）只做位置计算。
+class MindMapMeasuredTree {
+  MindMapMeasuredTree._(this._title, this._byId, this._parentOf);
+
+  final _MeasureNode _title;
+  final Map<String, _MeasureNode> _byId;
+  final Map<String, _MeasureNode> _parentOf;
+
+  /// 一级分支的左右分配只做一次，拖拽试算沿用原分配
+  bool _sidesAssigned = false;
+}
+
+/// 测量导图节点文本，得到可反复重排的中间结构
+MindMapMeasuredTree? measureMindMap({
+  required List<OutlineNode> roots,
+  required String title,
+  required String Function(OutlineNode node) textOf,
+  required ColorScheme colorScheme,
+}) {
+  final String trimmedTitle = title.trim();
+  if (roots.isEmpty && trimmedTitle.isEmpty) return null;
+
+  final String displayTitle = trimmedTitle.isEmpty ? '未命名文档' : trimmedTitle;
+  final TextStyle titleStyle = mindMapNodeTextStyle(colorScheme: colorScheme, isTitle: true);
+  final TextSpan titleSpan = TextSpan(text: displayTitle, style: titleStyle);
+  final ({Size size, int lineCount}) titleMetrics =
+      _measureSpan(titleSpan, hasChildren: roots.isNotEmpty, isTitle: true);
+
+  final _MeasureNode titleMeasure = _MeasureNode(
+    id: MindMapLayoutConfig.titleNodeId,
+    node: null,
+    textSpan: titleSpan,
+    depth: 0,
+    branchIndex: 0,
+    isTitle: true,
+    hasChildren: roots.isNotEmpty,
+    size: titleMetrics.size,
+    lineCount: titleMetrics.lineCount,
+  );
+
+  for (int i = 0; i < roots.length; i++) {
+    titleMeasure.children.add(_buildMeasureNode(roots[i], 1, i, textOf, colorScheme));
+  }
+
+  final Map<String, _MeasureNode> byId = {titleMeasure.id: titleMeasure};
+  final Map<String, _MeasureNode> parentOf = {};
+  void register(_MeasureNode parent) {
+    for (final child in parent.children) {
+      byId[child.id] = child;
+      parentOf[child.id] = parent;
+      register(child);
+    }
+  }
+
+  register(titleMeasure);
+  return MindMapMeasuredTree._(titleMeasure, byId, parentOf);
+}
+
+/// 按测量结果计算节点位置
+MindMapLayout placeMindMap(
+  MindMapMeasuredTree tree, {
+  MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
+}) => _placeMindMap(tree, direction: direction);
+
+/// 试算把节点挪到落点后的布局，返回后导图树保持原状
+MindMapLayout? placeMindMapWithMove(
+  MindMapMeasuredTree tree, {
+  required String nodeId,
+  required MindMapDropTarget target,
+  MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
+}) {
+  final _MeasureNode? moved = tree._byId[nodeId];
+  final _MeasureNode? oldParent = tree._parentOf[nodeId];
+  final _MeasureNode? targetMeasure = tree._byId[target.targetNodeId];
+  if (moved == null || oldParent == null || targetMeasure == null) return null;
+  if (moved.id == targetMeasure.id) return null;
+
+  final int oldIndex = oldParent.children.indexOf(moved);
+  if (oldIndex < 0) return null;
+  final int oldDepth = moved.depth;
+  final int oldBranch = moved.branchIndex;
+
+  // 先摘除再定位插入点，索引与真实移动保持一致
+  oldParent.children.removeAt(oldIndex);
+
+  final _MeasureNode? newParent = target.placement == MindMapDropPlacement.inside
+      ? targetMeasure
+      : tree._parentOf[targetMeasure.id];
+  if (newParent == null) {
+    oldParent.children.insert(oldIndex, moved);
+    return null;
+  }
+
+  int insertIndex;
+  if (target.placement == MindMapDropPlacement.inside) {
+    insertIndex = target.insertIndex.clamp(0, newParent.children.length);
+  } else {
+    final int targetIndex = newParent.children.indexOf(targetMeasure);
+    if (targetIndex < 0) {
+      oldParent.children.insert(oldIndex, moved);
+      return null;
+    }
+    insertIndex = target.placement == MindMapDropPlacement.before ? targetIndex : targetIndex + 1;
+  }
+  newParent.children.insert(insertIndex.clamp(0, newParent.children.length), moved);
+  tree._parentOf[nodeId] = newParent;
+
+  final bool becomesRoot = newParent.id == MindMapLayoutConfig.titleNodeId;
+  final int newBranch = becomesRoot ? newParent.children.indexOf(moved) : newParent.branchIndex;
+  _rebase(moved, newParent.depth + 1, newBranch);
+
+  final MindMapLayout layout = _placeMindMap(
+    tree,
+    direction: direction,
+    sideOverrideNode: moved,
+    sideOverrideLeft: becomesRoot ? moved.isLeft : newParent.isLeft,
+  );
+
+  newParent.children.remove(moved);
+  oldParent.children.insert(oldIndex.clamp(0, oldParent.children.length), moved);
+  tree._parentOf[nodeId] = oldParent;
+  _rebase(moved, oldDepth, oldBranch);
+  return layout;
 }
 
 /// 构建思维导图布局
@@ -133,58 +298,58 @@ MindMapLayout buildMindMapLayout({
   required String title,
   required String Function(OutlineNode node) textOf,
   required ColorScheme colorScheme,
+  MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
 }) {
-  final String trimmedTitle = title.trim();
-  if (roots.isEmpty && trimmedTitle.isEmpty) {
+  final MindMapMeasuredTree? tree = measureMindMap(
+    roots: roots,
+    title: title,
+    textOf: textOf,
+    colorScheme: colorScheme,
+  );
+  if (tree == null) {
     return const MindMapLayout(nodes: [], byId: {}, edges: [], size: Size.zero);
   }
+  return placeMindMap(tree, direction: direction);
+}
 
-  final String displayTitle = trimmedTitle.isEmpty ? '未命名文档' : trimmedTitle;
-  final TextStyle titleStyle = mindMapNodeTextStyle(colorScheme: colorScheme, isTitle: true);
-  final TextSpan titleSpan = TextSpan(text: displayTitle, style: titleStyle);
-  final Size titleSize = _measureSpan(titleSpan, hasChildren: roots.isNotEmpty, isTitle: true);
+MindMapLayout _placeMindMap(
+  MindMapMeasuredTree tree, {
+  required MindMapLayoutDirection direction,
+  _MeasureNode? sideOverrideNode,
+  bool sideOverrideLeft = false,
+}) {
+  final _MeasureNode titleMeasure = tree._title;
+  final List<_MeasureNode> roots = titleMeasure.children;
+  final Size titleSize = titleMeasure.size;
 
-  final _MeasureNode titleMeasure = _MeasureNode(
-    id: MindMapLayoutConfig.titleNodeId,
-    node: null,
-    textSpan: titleSpan,
-    depth: 0,
-    branchIndex: 0,
-    isTitle: true,
-    hasChildren: roots.isNotEmpty,
-    size: titleSize,
-  );
+  _recomputeSubtreeHeights(titleMeasure);
 
-  final List<_MeasureNode> rootMeasures = [];
-  for (int i = 0; i < roots.length; i++) {
-    rootMeasures.add(_buildMeasureNode(roots[i], 1, i, textOf, colorScheme));
-  }
-
-  // 按子树高度把一级分支分到较矮的一侧
-  final List<_MeasureNode> leftRoots = [];
-  final List<_MeasureNode> rightRoots = [];
-  double leftHeight = 0;
-  double rightHeight = 0;
-  for (final root in rootMeasures) {
-    if (rightHeight <= leftHeight) {
-      if (rightRoots.isNotEmpty) rightHeight += MindMapLayoutConfig.branchGap;
-      rightRoots.add(root);
-      rightHeight += root.subtreeHeight;
-    } else {
-      if (leftRoots.isNotEmpty) leftHeight += MindMapLayoutConfig.branchGap;
-      leftRoots.add(root);
-      leftHeight += root.subtreeHeight;
+  // 一级分支按较矮的一侧堆叠，只分配一次，拖拽期间保持稳定
+  if (!tree._sidesAssigned) {
+    double leftHeight = 0;
+    double rightHeight = 0;
+    for (final root in roots) {
+      final bool putRight =
+          direction == MindMapLayoutDirection.right || rightHeight <= leftHeight;
+      root.isLeft = !putRight;
+      if (putRight) {
+        rightHeight += root.subtreeHeight + (rightHeight > 0 ? MindMapLayoutConfig.branchGap : 0);
+      } else {
+        leftHeight += root.subtreeHeight + (leftHeight > 0 ? MindMapLayoutConfig.branchGap : 0);
+      }
     }
+    tree._sidesAssigned = true;
   }
-  titleMeasure.children.addAll(leftRoots);
-  titleMeasure.children.addAll(rightRoots);
 
-  for (final root in leftRoots) {
-    _setSide(root, true);
+  for (final root in roots) {
+    _setSide(root, root.isLeft);
   }
-  for (final root in rightRoots) {
-    _setSide(root, false);
-  }
+  if (sideOverrideNode != null) _setSide(sideOverrideNode, sideOverrideLeft);
+
+  final List<_MeasureNode> leftRoots = roots.where((r) => r.isLeft).toList();
+  final List<_MeasureNode> rightRoots = roots.where((r) => !r.isLeft).toList();
+  final double leftHeight = _stackHeight(leftRoots);
+  final double rightHeight = _stackHeight(rightRoots);
 
   // 左右两侧各自的列宽
   final List<double> leftWidths = [];
@@ -218,8 +383,7 @@ MindMapLayout buildMindMapLayout({
   final double canvasHeight = contentHeight + MindMapLayoutConfig.padding * 2;
 
   titleMeasure.left = titleX;
-  titleMeasure.top =
-      MindMapLayoutConfig.padding + (contentHeight - titleSize.height) / 2;
+  titleMeasure.top = MindMapLayoutConfig.padding + (contentHeight - titleSize.height) / 2;
 
   // 左侧列由标题向左展开
   final List<double> leftColumnLefts = [];
@@ -258,18 +422,43 @@ MindMapLayout buildMindMapLayout({
 
   final List<MindMapNodeLayout> nodes = [];
   final Map<String, MindMapNodeLayout> byId = {};
-  void collect(_MeasureNode measure) {
+
+  void collect(_MeasureNode measure, String parentId, int siblingIndex) {
     final MindMapNodeLayout layout = MindMapNodeLayout(
       id: measure.id,
       node: measure.node,
       textSpan: measure.textSpan,
       depth: measure.depth,
+      parentId: parentId,
+      siblingIndex: siblingIndex,
       branchIndex: measure.branchIndex,
       rect: Rect.fromLTWH(
         measure.left,
         measure.top,
         measure.size.width,
         measure.size.height,
+      ),
+      lineCount: measure.lineCount,
+      textRect: Rect.fromLTWH(
+        MindMapLayoutConfig.nodeBorderReserve +
+            MindMapLayoutConfig.nodePaddingH +
+            (measure.hasChildren && !measure.isTitle && measure.isLeft
+                ? MindMapLayoutConfig.collapseButtonSpace
+                : 0),
+        MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingV,
+        math.max(
+          1,
+          MindMapLayoutConfig.contentWidth(
+            measure.size.width,
+            hasChildren: measure.hasChildren && !measure.isTitle,
+          ),
+        ),
+        math.max(
+          1,
+          measure.size.height -
+              MindMapLayoutConfig.nodePaddingV * 2 -
+              MindMapLayoutConfig.nodeBorderReserve * 2,
+        ),
       ),
       hasChildren: measure.hasChildren,
       isExpanded: measure.node?.isExpanded ?? true,
@@ -278,12 +467,12 @@ MindMapLayout buildMindMapLayout({
     );
     nodes.add(layout);
     byId[measure.id] = layout;
-    for (final child in measure.children) {
-      collect(child);
+    for (int i = 0; i < measure.children.length; i++) {
+      collect(measure.children[i], measure.id, i);
     }
   }
 
-  collect(titleMeasure);
+  collect(titleMeasure, '', 0);
 
   final List<MindMapEdge> edges = [];
   void collectEdges(_MeasureNode measure) {
@@ -311,12 +500,15 @@ class _MeasureNode {
   final String id;
   final OutlineNode? node;
   final TextSpan textSpan;
-  final int depth;
-  final int branchIndex;
   final bool isTitle;
   final bool hasChildren;
   final Size size;
+  final int lineCount;
   final List<_MeasureNode> children = [];
+
+  /// 随重排变化，拖拽试算时按新位置重算
+  int depth;
+  int branchIndex;
 
   bool isLeft = false;
   double subtreeHeight = 0;
@@ -332,6 +524,7 @@ class _MeasureNode {
     required this.isTitle,
     required this.hasChildren,
     required this.size,
+    required this.lineCount,
   });
 }
 
@@ -350,6 +543,8 @@ _MeasureNode _buildMeasureNode(
     baseStyle: baseStyle,
     linkColor: colorScheme.primary,
   );
+  final ({Size size, int lineCount}) metrics =
+      _measureSpan(span, hasChildren: node.children.isNotEmpty, isTitle: false);
   final _MeasureNode measure = _MeasureNode(
     id: node.id,
     node: node,
@@ -358,59 +553,63 @@ _MeasureNode _buildMeasureNode(
     branchIndex: branchIndex,
     isTitle: false,
     hasChildren: node.children.isNotEmpty,
-    size: _measureSpan(span, hasChildren: node.children.isNotEmpty, isTitle: false),
+    size: metrics.size,
+    lineCount: metrics.lineCount,
   );
 
   if (node.isExpanded) {
-    for (final child in node.children) {
+    for (int i = 0; i < node.children.length; i++) {
       measure.children.add(
-        _buildMeasureNode(child, depth + 1, branchIndex, textOf, colorScheme),
+        _buildMeasureNode(node.children[i], depth + 1, branchIndex, textOf, colorScheme),
       );
     }
   }
-
-  double childrenHeight = 0;
-  for (int i = 0; i < measure.children.length; i++) {
-    if (i > 0) childrenHeight += MindMapLayoutConfig.verticalGap;
-    childrenHeight += measure.children[i].subtreeHeight;
-  }
-  measure.subtreeHeight = math.max(measure.size.height, childrenHeight);
   return measure;
 }
 
 /// 测量节点文本尺寸
-Size _measureSpan(
+///
+/// 先按最大可用宽度求卡片宽度，再按卡片内实际文本宽度复测，
+/// 并扣除 TextField 的光标预留宽度，使预览与编辑换行一致。
+({Size size, int lineCount}) _measureSpan(
   TextSpan span, {
   required bool hasChildren,
   required bool isTitle,
 }) {
   final bool reserveBadge = hasChildren && !isTitle;
-  final double textMaxWidth =
-      MindMapLayoutConfig.maxNodeWidth -
-      MindMapLayoutConfig.nodePaddingH * 2 -
-      MindMapLayoutConfig.nodeBorderReserve * 2 -
-      (reserveBadge ? MindMapLayoutConfig.collapseButtonSpace : 0);
-
   final TextPainter painter = TextPainter(
     text: span,
     textDirection: TextDirection.ltr,
     maxLines: MindMapLayoutConfig.maxTextLines,
     ellipsis: '…',
-  )..layout(maxWidth: textMaxWidth);
+    // 与编辑态 TextField 使用同一套行高基准
+    strutStyle: StrutStyle.fromTextStyle(span.style ?? const TextStyle(), forceStrutHeight: true),
+  );
 
+  painter.layout(maxWidth: MindMapLayoutConfig.textMaxWidth(
+    hasChildren: hasChildren,
+    isTitle: isTitle,
+  ));
   final double width = (painter.width +
           MindMapLayoutConfig.nodePaddingH * 2 +
           MindMapLayoutConfig.nodeBorderReserve * 2 +
           (reserveBadge ? MindMapLayoutConfig.collapseButtonSpace : 0))
       .clamp(MindMapLayoutConfig.minNodeWidth, MindMapLayoutConfig.maxNodeWidth)
       .toDouble();
+
+  final double textWidth = math.max(
+    1,
+    MindMapLayoutConfig.contentWidth(width, hasChildren: reserveBadge),
+  );
+  painter.layout(maxWidth: textWidth);
+  final int lineCount = painter.computeLineMetrics().length;
   final double height =
       painter.height +
       MindMapLayoutConfig.nodePaddingV * 2 +
       MindMapLayoutConfig.nodeBorderReserve * 2;
   painter.dispose();
 
-  return Size(width, height);
+  return (size: Size(width, height), lineCount: lineCount);
 }
 
 /// 递归标记节点位于标题左侧还是右侧
@@ -419,6 +618,41 @@ void _setSide(_MeasureNode node, bool isLeft) {
   for (final child in node.children) {
     _setSide(child, isLeft);
   }
+}
+
+/// 重算子树高度，结构变化后必须调用
+double _recomputeSubtreeHeights(_MeasureNode node) {
+  if (node.children.isEmpty) {
+    node.subtreeHeight = node.size.height;
+    return node.subtreeHeight;
+  }
+
+  double childrenHeight = 0;
+  for (int i = 0; i < node.children.length; i++) {
+    if (i > 0) childrenHeight += MindMapLayoutConfig.verticalGap;
+    childrenHeight += _recomputeSubtreeHeights(node.children[i]);
+  }
+  node.subtreeHeight = math.max(node.size.height, childrenHeight);
+  return node.subtreeHeight;
+}
+
+/// 子树挪动后同步深度与分支索引
+void _rebase(_MeasureNode node, int depth, int branchIndex) {
+  node.depth = depth;
+  node.branchIndex = branchIndex;
+  for (final child in node.children) {
+    _rebase(child, depth + 1, branchIndex);
+  }
+}
+
+/// 一组同级分支堆叠后的总高度
+double _stackHeight(List<_MeasureNode> nodes) {
+  double total = 0;
+  for (int i = 0; i < nodes.length; i++) {
+    if (i > 0) total += MindMapLayoutConfig.branchGap;
+    total += nodes[i].subtreeHeight;
+  }
+  return total;
 }
 
 /// 收集每一层最宽的节点宽度

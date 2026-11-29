@@ -56,6 +56,7 @@ import 'widgets/outline_node_widgets.dart';
 import 'widgets/outline_editor_widgets.dart';
 import 'widgets/outline_settings_card.dart';
 import 'widgets/outline_shortcut_panel.dart';
+import 'widgets/mind_map/outline_mind_map_delegate.dart';
 import 'widgets/mind_map/outline_mind_map_view.dart';
 
 /// 大纲编辑器
@@ -427,6 +428,12 @@ class OutlineEditorState extends State<OutlineEditor>
   ///
   /// 默认取全局设置，打开文件后由视图状态文件覆盖
   OutlineViewMode _viewMode = OutlineViewMode.outline;
+
+  /// 进入导图时继承的焦点节点，导图内选中变化不再重新居中画布
+  String? _mindMapEntryFocusId;
+
+  /// 导图当前挂载行内输入框的节点，避免「焦点 -> 输入框挂载」循环依赖
+  String? _mindMapEditingNodeId;
 
   /// 上一次编辑节点的稳定 ID，老记录为层级索引路径
   String? _lastEditedKey;
@@ -2512,6 +2519,31 @@ class OutlineEditorState extends State<OutlineEditor>
     widget.onContentChanged?.call();
   }
 
+  /// 节点文本变化：同步样式区间与数据后通知外部（大纲行与导图行内编辑共用）
+  void _onNodeTextChanged(String nodeId, String newText) {
+    final node = _findNode(nodeId);
+    if (node == null) return;
+    final oldText = node.text;
+    if (oldText != newText) {
+      final controller = _controllers[nodeId];
+      final selection = controller?.selection;
+      final caretOffset = selection != null && selection.isValid && selection.isCollapsed
+          ? selection.start
+          : null;
+      node.styleRanges = TextStyleRangeUtils.adjustForTextChange(
+        node.styleRanges,
+        oldText,
+        newText,
+        caretOffset: caretOffset,
+      );
+      if (controller is RichTextEditingController) {
+        controller.styleRanges = node.styleRanges;
+      }
+    }
+    node.text = newText;
+    _notifyContentChanged();
+  }
+
   /// 通知统计信息变化
   ///
   /// 计算当前大纲的主题数（所有节点数量）和总字数（所有节点纯文本字数总和），
@@ -2820,6 +2852,11 @@ class OutlineEditorState extends State<OutlineEditor>
       return;
     }
 
+    // 导图模式下先确保输入框挂载，焦点才能在帧末成功落到该节点
+    if (_viewMode == OutlineViewMode.mindMap && _mindMapEditingNodeId != focusedId) {
+      setState(() => _mindMapEditingNodeId = focusedId);
+    }
+
     // 同步请求焦点
     if (canRequestFocus) {
       focusNode.requestFocus();
@@ -2841,7 +2878,7 @@ class OutlineEditorState extends State<OutlineEditor>
         controller.selection = selection;
       }
       // 恢复的焦点节点可能位于视口之外而尚未构建，需在布局完成后滚动使其可见
-      _scrollToNode(focusedId);
+      if (_viewMode == OutlineViewMode.outline) _scrollToNode(focusedId);
     });
   }
 
@@ -3082,11 +3119,16 @@ class OutlineEditorState extends State<OutlineEditor>
     final controller = _controllers[nodeId];
     if (focusNode == null || controller == null) return;
 
+    // 导图模式先挂载输入框，再由帧末重试把焦点落到已附加的 FocusNode 上
+    if (_viewMode == OutlineViewMode.mindMap && _mindMapEditingNodeId != nodeId) {
+      setState(() => _mindMapEditingNodeId = nodeId);
+    }
     focusNode.requestFocus();
     final offset = moveCursorToEnd ? controller.text.length : 0;
     controller.selection = TextSelection.fromPosition(TextPosition(offset: offset));
 
-    if (ensureVisible) {
+    // 导图模式下没有大纲滚动列表，节点居中由导图视图按焦点节点负责
+    if (ensureVisible && _viewMode == OutlineViewMode.outline) {
       _scrollToNode(nodeId);
     }
     _confirmNodeFocus(nodeId, moveCursorToEnd: moveCursorToEnd);
@@ -3802,6 +3844,7 @@ class OutlineEditorState extends State<OutlineEditor>
   void _toggleViewMode() {
     final OutlineViewMode next =
         _viewMode == OutlineViewMode.outline ? OutlineViewMode.mindMap : OutlineViewMode.outline;
+    final String? focusedId = _lastFocusedNodeId;
     // 切换前释放输入焦点，避免输入法候选框停留在即将隐藏的节点上
     _releaseTextInputFocus();
     _collapseTextSelections();
@@ -3810,11 +3853,18 @@ class OutlineEditorState extends State<OutlineEditor>
       // 导图模式未执行大纲定位，切回时直接恢复内容绘制
       if (next == OutlineViewMode.outline) {
         _deferContentPaint = false;
+        _mindMapEditingNodeId = null;
       }
     });
     // 进入导图后大纲行已隐藏，停止进行中的折叠动画
     if (next == OutlineViewMode.mindMap) {
       _clearFoldAnimations();
+      _mindMapEntryFocusId = focusedId;
+    } else if (focusedId != null) {
+      // 导图切回大纲：滚动到切换前聚焦的节点
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToNode(focusedId);
+      });
     }
     _saveViewState();
   }
@@ -3825,6 +3875,145 @@ class OutlineEditorState extends State<OutlineEditor>
     if (node == null || node.children.isEmpty) return;
     setState(() => node.isExpanded = !node.isExpanded);
     _saveViewState();
+  }
+
+  /// 导图视图与编辑器之间的代理
+  OutlineMindMapDelegate _buildMindMapDelegate() => OutlineMindMapDelegate(
+    readOnly: widget.readOnly,
+    controllerFor: (id) => _controllers[id],
+    focusNodeFor: (id) => _focusNodes[id],
+    onTextChanged: _onNodeTextChanged,
+    onSelectionChanged: _onMindMapSelectionChanged,
+    perform: _performMindMapAction,
+    canDrop: _canDropMindMapNode,
+    moveNode: _moveMindMapNode,
+    onLinkTap: widget.readOnly ? null : _handleLinkTap,
+    editingNodeId: _mindMapEditingNodeId,
+    onExitEdit: _exitMindMapEdit,
+  );
+
+  void _exitMindMapEdit() {
+    if (_mindMapEditingNodeId == null) return;
+    setState(() => _mindMapEditingNodeId = null);
+    _releaseTextInputFocus();
+  }
+
+  /// 导图选中节点即挂载输入框，但不主动聚焦；再次点击由输入框接管光标定位
+  void _onMindMapSelectionChanged(Set<String> ids) {
+    final String? next = ids.length == 1 ? ids.first : null;
+    final String? previous = _mindMapEditingNodeId;
+    if (next == previous && (next == null || _lastFocusedNodeId == next)) return;
+    setState(() {
+      _mindMapEditingNodeId = next;
+      if (next != null) _lastFocusedNodeId = next;
+    });
+    if (previous != null && previous != next && _focusNodes[previous]?.hasFocus == true) {
+      _releaseTextInputFocus();
+    }
+  }
+
+  /// 导图命令统一入口，右键菜单与快捷栏后续可直接复用
+  void _performMindMapAction(MindMapNodeAction action, String nodeId) {
+    if (widget.readOnly && action != MindMapNodeAction.toggleExpand) return;
+    switch (action) {
+      case MindMapNodeAction.edit:
+        _focusNodeWithSelection(nodeId, moveCursorToEnd: true, ensureVisible: false);
+      case MindMapNodeAction.createSibling:
+        _createSibling(nodeId);
+      case MindMapNodeAction.createChild:
+        _createChildForMindMap(nodeId);
+      case MindMapNodeAction.indent:
+        _indentNode(nodeId);
+      case MindMapNodeAction.outdent:
+        _outdentNode(nodeId);
+      case MindMapNodeAction.delete:
+        _deleteNode(nodeId);
+      case MindMapNodeAction.toggleExpand:
+        _toggleMindMapExpand(nodeId);
+      case MindMapNodeAction.focusTopic:
+        _enterNodeTopic(nodeId);
+    }
+  }
+
+  /// 导图里 Tab 的语义：在选中节点下新建子节点
+  void _createChildForMindMap(String nodeId) {
+    if (widget.readOnly) return;
+    final parent = _findNode(nodeId);
+    if (parent == null) return;
+
+    _focusNodes[nodeId]?.unfocus();
+    _undoManager.beginBatch();
+    final newNode = _createNode('');
+    _ensureResources(newNode);
+    parent.children.add(newNode);
+    parent.isExpanded = true;
+    setState(() {});
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusNodeWithSelection(newNode.id, moveCursorToEnd: false, ensureVisible: false);
+      _endBatchAndNotify(
+        description: '创建下级节点',
+        focusNodeId: newNode.id,
+        focusSelection: _selectionAtStart(),
+      );
+    });
+  }
+
+  bool _canDropMindMapNode(String nodeId, MindMapDropTarget target) =>
+      _isValidReorderTarget(nodeId, target.targetNodeId, target.depth);
+
+  /// 把导图拖拽落点转换为结构移动，沿用大纲拖拽的撤销记录
+  void _moveMindMapNode(String nodeId, MindMapDropTarget target) {
+    if (!_canDropMindMapNode(nodeId, target)) return;
+    final location = _findLocation(nodeId);
+    if (location == null) return;
+
+    _undoManager.beginBatch();
+    final String? originalParentId = location.parent?.id;
+    final int originalIndex = location.index;
+    final siblings = location.parent?.children ?? _roots;
+    final node = siblings.removeAt(originalIndex);
+
+    // 落到中心主题：提升为一级分支
+    if (target.targetNodeId == kMindMapTitleNodeId) {
+      _roots.insert(target.insertIndex.clamp(0, _roots.length), node);
+      setState(() {});
+      _endBatchAndNotify(
+        description: '拖拽排序节点',
+        focusNodeId: nodeId,
+        focusSelection: _selectionAtEnd(nodeId),
+      );
+      return;
+    }
+
+    final targetLocation = _findLocation(target.targetNodeId);
+    if (targetLocation == null) {
+      siblings.insert(originalIndex, node);
+      _undoManager.endBatch(description: '拖拽排序节点');
+      return;
+    }
+
+    if (target.placement == MindMapDropPlacement.inside) {
+      final targetNode = (targetLocation.parent?.children ?? _roots)[targetLocation.index];
+      int insertIndex = target.insertIndex;
+      // 从目标节点的子列表中摘出时，其后的索引整体前移一位
+      if (originalParentId == targetNode.id && originalIndex < insertIndex) insertIndex--;
+      targetNode.children.insert(insertIndex.clamp(0, targetNode.children.length), node);
+      targetNode.isExpanded = true;
+    } else {
+      final targetSiblings = targetLocation.parent?.children ?? _roots;
+      final int insertIndex = target.placement == MindMapDropPlacement.before
+          ? targetLocation.index
+          : targetLocation.index + 1;
+      targetSiblings.insert(insertIndex.clamp(0, targetSiblings.length), node);
+    }
+
+    setState(() {});
+    _endBatchAndNotify(
+      description: '拖拽排序节点',
+      focusNodeId: nodeId,
+      focusSelection: _selectionAtEnd(nodeId),
+    );
   }
 
   // ================= 圆点拖拽排序 =================
@@ -6755,6 +6944,35 @@ class OutlineEditorState extends State<OutlineEditor>
       key == LogicalKeyboardKey.arrowLeft ||
       key == LogicalKeyboardKey.arrowRight;
 
+  /// Ctrl/Cmd+Alt+Shift+M：切换大纲 / 导图视图
+  bool _isToggleViewModeShortcut(KeyEvent event, {required bool isCommand, required bool isAlt}) =>
+      isCommand && isAlt && HardwareKeyboard.instance.isShiftPressed &&
+      event.logicalKey == LogicalKeyboardKey.keyM;
+
+  /// 导图内编辑的 Tab/Enter 语义，返回 null 表示交由通用逻辑处理
+  KeyEventResult? _onMindMapNodeKeyEvent(
+    KeyEvent event,
+    String nodeId, {
+    required bool isShift,
+    required bool isCommand,
+    required bool isAlt,
+  }) {
+    if (isCommand || isAlt) return null;
+    if (event.logicalKey == LogicalKeyboardKey.enter && !isShift) {
+      _createSibling(nodeId);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.tab) {
+      if (isShift) {
+        _outdentNode(nodeId);
+      } else {
+        _createChildForMindMap(nodeId);
+      }
+      return KeyEventResult.handled;
+    }
+    return null;
+  }
+
   /// 节点级键盘事件处理
   ///
   /// 拦截特定按键并执行对应的节点操作，返回 handled 阻止 TextField 默认行为
@@ -6827,6 +7045,11 @@ class OutlineEditorState extends State<OutlineEditor>
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     final isAlt = HardwareKeyboard.instance.isAltPressed;
+
+    if (_isToggleViewModeShortcut(event, isCommand: isCommand, isAlt: isAlt)) {
+      _toggleViewMode();
+      return KeyEventResult.handled;
+    }
 
     // Ctrl/Cmd+S：保存
     if (isCommand && event.logicalKey == LogicalKeyboardKey.keyS) {
@@ -6957,6 +7180,18 @@ class OutlineEditorState extends State<OutlineEditor>
       return KeyEventResult.handled;
     }
 
+    // 导图内编辑：Enter 新建同级，Tab 新建下级，Shift+Tab 提升
+    if (_viewMode == OutlineViewMode.mindMap) {
+      final KeyEventResult? mapResult = _onMindMapNodeKeyEvent(
+        event,
+        nodeId,
+        isShift: isShift,
+        isCommand: isCommand,
+        isAlt: isAlt,
+      );
+      if (mapResult != null) return mapResult;
+    }
+
     // Enter：创建同级新节点
     // Shift+Enter：添加/编辑备注；Alt+Enter：插入图片；Ctrl/Cmd+Enter：切换删除线
     if (event.logicalKey == LogicalKeyboardKey.enter) {
@@ -7077,6 +7312,11 @@ class OutlineEditorState extends State<OutlineEditor>
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
     final isAlt = HardwareKeyboard.instance.isAltPressed;
+
+    if (_isToggleViewModeShortcut(event, isCommand: isCommand, isAlt: isAlt)) {
+      _toggleViewMode();
+      return KeyEventResult.handled;
+    }
 
     // Ctrl+S / Cmd+S：保存
     if (isCommand && event.logicalKey == LogicalKeyboardKey.keyS) {
@@ -8183,7 +8423,8 @@ class OutlineEditorState extends State<OutlineEditor>
             title: _titleController.text,
             roots: _roots,
             textOf: _nodeDisplayText,
-            onToggleExpand: _toggleMindMapExpand,
+            delegate: _buildMindMapDelegate(),
+            focusNodeId: _mindMapEntryFocusId,
             loading: !_isContentReady,
           )
         : null;
@@ -8219,7 +8460,13 @@ class OutlineEditorState extends State<OutlineEditor>
           ),
           // 大纲列表 / 思维导图视图
           Expanded(
-            child: mindMapView ?? Stack(
+            child: mindMapView != null
+                ? Focus(
+                    focusNode: _editorFocusNode,
+                    onKeyEvent: _onEditorKeyEvent,
+                    child: mindMapView,
+                  )
+                : Stack(
               key: _editorStackKey,
               fit: StackFit.expand,
               children: [
@@ -8815,30 +9062,7 @@ class OutlineEditorState extends State<OutlineEditor>
       subtreeFoldProgress: displayRow.foldProgress,
       foldTargetDotDepth: displayRow.foldDotDepth,
       dotFoldProgress: displayRow.dotFoldProgress,
-      onChanged: (newText) {
-        final oldText = flatNode.node.text;
-        if (oldText != newText) {
-          final controller = _controllers[flatNode.node.id];
-          // 编辑后的光标位置，用于纯删除时精确定位被删除的区间
-          final selection = controller?.selection;
-          final caretOffset = selection != null && selection.isValid && selection.isCollapsed
-              ? selection.start
-              : null;
-          // 文本变化时调整样式区间位置，保持样式与文字对应
-          flatNode.node.styleRanges = TextStyleRangeUtils.adjustForTextChange(
-            flatNode.node.styleRanges,
-            oldText,
-            newText,
-            caretOffset: caretOffset,
-          );
-          // 同步到控制器以触发富文本重建
-          if (controller is RichTextEditingController) {
-            controller.styleRanges = flatNode.node.styleRanges;
-          }
-        }
-        flatNode.node.text = newText;
-        _notifyContentChanged();
-      },
+      onChanged: (newText) => _onNodeTextChanged(flatNode.node.id, newText),
       shouldPersistSelectionOnFocusLoss: (nodeId) => _isContextMenuOpening && nodeId == _contextMenuNodeId,
     );
   }
