@@ -510,29 +510,32 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final bool dragByLongPress = canDrag && PlatformCapabilities.isMobile;
     final bool dragByPan = canDrag && !PlatformCapabilities.isMobile;
 
-    final Widget nodeContent = Stack(
-      clipBehavior: Clip.none,
-      children: [
-        if (!floating && (selected || isDropInside))
-          Positioned(
-            left: -4,
-            top: -4,
-            right: -4,
-            bottom: -4,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: widget.colorScheme.primary.withValues(alpha: 0.35),
-                    width: 2,
+    // 独立光栅化，使缩放时预览与输入框的抗锯齿条件一致
+    final Widget nodeContent = RepaintBoundary(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (!floating && (selected || isDropInside))
+            Positioned(
+              left: -4,
+              top: -4,
+              right: -4,
+              bottom: -4,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: widget.colorScheme.primary.withValues(alpha: 0.35),
+                      width: 2,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        card,
-      ],
+          card,
+        ],
+      ),
     );
 
     return MouseRegion(
@@ -670,14 +673,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final TextSpan span = controller is RichTextEditingController
         ? controller.buildTextSpan(context: context, style: style, withComposing: false)
         : item.textSpan;
-    return RichText(
-      text: span,
-      maxLines: item.lineCount,
-      overflow: TextOverflow.ellipsis,
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-      // 与布局测量、EditableText 使用同一行高基准
-      strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+    // 与 EditableText 内部的重绘边界对齐，避免缩放时半像素取整差异
+    return RepaintBoundary(
+      child: RichText(
+        text: span,
+        maxLines: item.lineCount,
+        overflow: TextOverflow.ellipsis,
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        // 与布局测量、EditableText 使用同一行高基准
+        strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+      ),
     );
   }
 
