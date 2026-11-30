@@ -454,6 +454,9 @@ class SettingsService extends ChangeNotifier {
   /// 获取是否在大纲编辑器第一个节点上方显示大纲标题
   bool get outlineShowTitle => _settings.outlineShowTitle;
 
+  /// 获取思维导图主题（节点卡片）最大宽度
+  double get mindMapTopicWidth => _settings.mindMapTopicWidth;
+
   /// 更新是否显示章节标题
   Future<bool> updateShowChapterTitle(bool value) async {
     final newSettings = _settings.copyWith(showChapterTitle: value);
@@ -598,6 +601,13 @@ class SettingsService extends ChangeNotifier {
   Future<bool> updateOutlineShowTitle(bool value) async {
     final newSettings = _settings.copyWith(outlineShowTitle: value);
     return updateSettings(newSettings);
+  }
+
+  /// 更新思维导图主题（节点卡片）最大宽度
+  /// [debounce] 是否使用防抖方式保存
+  Future<bool> updateMindMapTopicWidth(double value, {bool debounce = false}) async {
+    final newSettings = _settings.copyWith(mindMapTopicWidth: value);
+    return updateSettings(newSettings, debounce: debounce);
   }
 
   // ================= 排版设置相关（右侧边栏 - 排版设置面板）=================
@@ -1068,6 +1078,7 @@ class SettingsService extends ChangeNotifier {
       outlinePageViewMode: _platformDefaults.outlinePageViewMode,
       outlineBottomHintEnabled: _platformDefaults.outlineBottomHintEnabled,
       outlineShowTitle: _platformDefaults.outlineShowTitle,
+      mindMapTopicWidth: AppSettings.defaults.mindMapTopicWidth,
     );
     return updateSettings(newSettings);
   }

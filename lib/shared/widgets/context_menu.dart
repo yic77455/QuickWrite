@@ -553,6 +553,35 @@ class _SecondaryButtonGestureRecognizer extends EagerGestureRecognizer {
   }
 }
 
+/// 右键触发区域
+///
+/// 用急切识别器接管区域内的右键按下事件，使其优先于子组件（如输入框的文字菜单），
+/// 仅回调右键坐标，弹窗或菜单由调用方自行展示。
+class SecondaryTapRegion extends StatelessWidget {
+  final Widget child;
+
+  /// 右键按下回调，参数为按下的全局坐标
+  final ValueChanged<Offset> onSecondaryTapDown;
+
+  const SecondaryTapRegion({super.key, required this.child, required this.onSecondaryTapDown});
+
+  @override
+  Widget build(BuildContext context) {
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: <Type, GestureRecognizerFactory>{
+        _SecondaryButtonGestureRecognizer: GestureRecognizerFactoryWithHandlers<_SecondaryButtonGestureRecognizer>(
+          () => _SecondaryButtonGestureRecognizer(),
+          (_SecondaryButtonGestureRecognizer instance) {
+            instance.onSecondaryDown = (PointerDownEvent event) => onSecondaryTapDown(event.position);
+          },
+        ),
+      },
+      child: child,
+    );
+  }
+}
+
 class _ContextMenuState extends State<ContextMenu> {
   /// 当前显示的菜单 Overlay 条目
   /// 保存引用是为了在组件销毁时能够清理

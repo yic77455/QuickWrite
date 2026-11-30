@@ -435,6 +435,12 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 导图当前挂载行内输入框的节点，避免「焦点 -> 输入框挂载」循环依赖
   String? _mindMapEditingNodeId;
 
+  /// 导图当前选中的节点集合（框选可多选）
+  Set<String> _mindMapSelectedIds = {};
+
+  /// 导图视图控制器：右键菜单关闭后把键盘焦点交还画布
+  final OutlineMindMapController _mindMapController = OutlineMindMapController();
+
   /// 上一次编辑节点的稳定 ID，老记录为层级索引路径
   String? _lastEditedKey;
 
@@ -1823,6 +1829,7 @@ class OutlineEditorState extends State<OutlineEditor>
       keywords: List<OutlineKeyword>.of(node.keywords),
       onChanged: (keywords) => _setNodeKeywords(nodeId, keywords),
     );
+    _restoreMindMapFocusIfIdle();
   }
 
   /// 为当前活动节点打开关键词绑定卡片
@@ -1999,6 +2006,7 @@ class OutlineEditorState extends State<OutlineEditor>
     if (target == null || !mounted) return;
 
     _applyLink(nodeId, start, end, target.copyWith(id: _generateLinkId()));
+    _restoreMindMapFocusIfIdle();
   }
 
   /// 将节点文本的指定范围标记为关联文本
@@ -2374,6 +2382,7 @@ class OutlineEditorState extends State<OutlineEditor>
       _discardedImageFileNames.add(oldImageFileName);
     }
     _notifyContentChanged();
+    _restoreMindMapFocusIfIdle();
   }
 
   /// 删除指定节点的图片
@@ -2893,6 +2902,11 @@ class OutlineEditorState extends State<OutlineEditor>
       // 焦点仍由输入控件持有时保持不动，避免打断正在进行的输入
       final FocusNode? primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
+      // 导图视图的键盘焦点挂在画布内部，交还给导图而不是大纲编辑器
+      if (_viewMode == OutlineViewMode.mindMap) {
+        _mindMapController.requestFocus();
+        return;
+      }
       if (_editorFocusNode.hasFocus) return;
       _editorFocusNode.requestFocus();
     });
@@ -3887,10 +3901,36 @@ class OutlineEditorState extends State<OutlineEditor>
     perform: _performMindMapAction,
     canDrop: _canDropMindMapNode,
     moveNode: _moveMindMapNode,
+    onSecondaryTap: widget.readOnly ? null : _handleMindMapSecondaryTap,
     onLinkTap: widget.readOnly ? null : _handleLinkTap,
+    shouldPersistSelectionOnFocusLoss: (nodeId) => _isContextMenuOpening && nodeId == _contextMenuNodeId,
+    onKeywordTap: widget.readOnly ? null : _showKeywordCard,
+    attachments: OutlineMindMapAttachmentDelegate(
+      imagePathFor: _mindMapImagePath,
+      isNoteEditing: (nodeId) => _noteEditingNodeId == nodeId,
+      onNoteChanged: _onNodeNoteChanged,
+      onStartNoteEdit: _startNoteEditing,
+      onStopNoteEdit: _stopNoteEditing,
+      onDeleteImage: _deleteNodeImage,
+      onTableChanged: _onNodeTableChanged,
+      onTableWillChange: _onNodeTableWillChange,
+      onDeleteTable: _deleteNodeTable,
+    ),
+    noteEditingActive: _noteEditingNodeId != null,
     editingNodeId: _mindMapEditingNodeId,
     onExitEdit: _exitMindMapEdit,
   );
+
+  /// 导图节点图片的绝对路径
+  String _mindMapImagePath(String nodeId) {
+    final OutlineNode? node = _findNode(nodeId);
+    if (node == null || node.imageFileName.isEmpty) return '';
+    return BookFolderService.settingImageFilePath(
+          widget.imageBaseFilePath ?? widget.filePath,
+          node.imageFileName,
+        ) ??
+        '';
+  }
 
   void _exitMindMapEdit() {
     if (_mindMapEditingNodeId == null) return;
@@ -3900,6 +3940,7 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 导图选中节点即挂载输入框，但不主动聚焦；再次点击由输入框接管光标定位
   void _onMindMapSelectionChanged(Set<String> ids) {
+    _mindMapSelectedIds = Set.of(ids);
     final String? next = ids.length == 1 ? ids.first : null;
     final String? previous = _mindMapEditingNodeId;
     if (next == previous && (next == null || _lastFocusedNodeId == next)) return;
@@ -4014,6 +4055,174 @@ class OutlineEditorState extends State<OutlineEditor>
       focusNodeId: nodeId,
       focusSelection: _selectionAtEnd(nodeId),
     );
+  }
+
+  // ================= 导图右键菜单与附加内容 =================
+
+  /// 导图节点右键：选中该节点并弹出菜单
+  void _handleMindMapSecondaryTap(String nodeId, Offset globalPosition) {
+    if (_findNode(nodeId) == null) return;
+
+    // 记录右键前是否处于输入状态：输入中的选区要保留给剪切、复制与关联
+    final bool wasEditing = _focusNodes[nodeId]?.hasFocus ?? false;
+    _isContextMenuOpening = true;
+    _contextMenuNodeId = nodeId;
+    // 导图不使用大纲节点选区，清除后保证格式操作只作用于当前节点
+    if (_selectedNodeIds.isNotEmpty) {
+      _selectedNodeIds.clear();
+      _selectAllLevel = 0;
+    }
+    // 未在输入时收起残留的文字选区，使格式与颜色作用于整个节点
+    if (!wasEditing) _collapseMindMapTextSelection(nodeId);
+    setState(() {
+      _mindMapEditingNodeId = nodeId;
+      _lastFocusedNodeId = nodeId;
+    });
+
+    ContextMenu.showMenuAt(
+      context: context,
+      position: globalPosition,
+      menuItems: _buildMindMapContextMenuItems(nodeId, editing: wasEditing),
+      onDismissed: () {
+        if (!mounted) return;
+        _contextMenuNodeId = null;
+        // 菜单关闭后延迟清除标志，避免焦点回调在此期间清除文字选区
+        WidgetsBinding.instance.addPostFrameCallback((_) => _isContextMenuOpening = false);
+        if (wasEditing) {
+          final focusNode = _focusNodes[nodeId];
+          if (focusNode != null && !focusNode.hasFocus) focusNode.requestFocus();
+        } else {
+          _mindMapController.requestFocus();
+        }
+      },
+    );
+    // 已有其他菜单显示时本次不会弹出，立即清除标志避免状态残留
+    if (!ContextMenu.isMenuShowing()) _isContextMenuOpening = false;
+  }
+
+  /// 收起导图节点的文字选区
+  ///
+  /// 导图的格式操作以整个节点为单位，残留的文字选区会让操作只作用于一小段文字。
+  void _collapseMindMapTextSelection(String nodeId) {
+    final controller = _controllers[nodeId];
+    if (controller == null) return;
+    final TextSelection selection = controller.selection;
+    final int offset = selection.isValid ? selection.start : controller.text.length;
+    controller.selection = TextSelection.collapsed(offset: offset.clamp(0, controller.text.length));
+  }
+
+  /// 导图节点右键菜单
+  ///
+  /// 按场景拆分菜单项：输入状态只展示文字操作，选中状态只展示主题操作，
+  /// 主题的结构操作统一收进「主题操作」二级菜单。
+  List<ContextMenuItem> _buildMindMapContextMenuItems(String nodeId, {required bool editing}) {
+    final OutlineNode? node = _findNode(nodeId);
+    if (node == null) return const [];
+
+    final bool editable = !widget.readOnly;
+    final TextSelection? selection = _controllers[nodeId]?.selection;
+    final bool hasTextSelection = selection != null && selection.isValid && !selection.isCollapsed;
+
+    return [
+      ..._buildStyleContextMenuItems(nodeId),
+      ContextMenuItem.divider(),
+      // 插入与大纲右键菜单保持同一位置：紧跟文字样式之后
+      _buildInsertContextMenu(nodeId),
+      ContextMenuItem.divider(),
+      if (editing) ...[
+        ContextMenuItem(
+          labelText: '剪切',
+          icon: Icons.cut,
+          enabled: editable && hasTextSelection,
+          onTap: () => _cutNodeTextSelection(nodeId),
+        ),
+        ContextMenuItem(
+          labelText: '复制',
+          icon: Icons.copy,
+          enabled: hasTextSelection,
+          onTap: () => _copyNodeTextSelection(nodeId),
+        ),
+        ContextMenuItem(
+          labelText: '粘贴',
+          icon: Icons.paste,
+          enabled: editable && ClipboardStateCache.hasContent,
+          onTap: () => _pasteIntoNode(nodeId),
+        ),
+      ] else
+        _buildMindMapTopicActionsMenu(nodeId, node, editable: editable),
+    ];
+  }
+
+  /// 导图「主题操作」二级菜单
+  ///
+  /// 汇总添加、层级调整、折叠与删除，避免选中状态下的右键菜单过长。
+  ContextMenuItem _buildMindMapTopicActionsMenu(
+    String nodeId,
+    OutlineNode node, {
+    required bool editable,
+  }) {
+    return ContextMenuItem(
+      labelText: '主题操作',
+      icon: Icons.account_tree_outlined,
+      children: [
+        ContextMenuItem(
+          labelText: '编辑主题',
+          icon: Icons.edit_outlined,
+          enabled: editable,
+          onTap: () => _performMindMapAction(MindMapNodeAction.edit, nodeId),
+        ),
+        ContextMenuItem(
+          labelText: '添加同级主题',
+          icon: Icons.add_rounded,
+          enabled: editable,
+          onTap: () => _performMindMapAction(MindMapNodeAction.createSibling, nodeId),
+        ),
+        ContextMenuItem(
+          labelText: '添加子主题',
+          icon: Icons.subdirectory_arrow_right_rounded,
+          enabled: editable,
+          onTap: () => _performMindMapAction(MindMapNodeAction.createChild, nodeId),
+        ),
+        ContextMenuItem.divider(),
+        ContextMenuItem(
+          labelText: '提升层级',
+          icon: Icons.format_indent_decrease_rounded,
+          enabled: editable && _findLocation(nodeId)?.parent != null,
+          onTap: () => _performMindMapAction(MindMapNodeAction.outdent, nodeId),
+        ),
+        ContextMenuItem(
+          labelText: '降低层级',
+          icon: Icons.format_indent_increase_rounded,
+          enabled: editable && _canIndentNode(nodeId),
+          onTap: () => _performMindMapAction(MindMapNodeAction.indent, nodeId),
+        ),
+        if (node.children.isNotEmpty)
+          ContextMenuItem(
+            labelText: node.isExpanded ? '折叠子主题' : '展开子主题',
+            icon: node.isExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
+            onTap: () => _performMindMapAction(MindMapNodeAction.toggleExpand, nodeId),
+          ),
+        ContextMenuItem.divider(),
+        ContextMenuItem(
+          labelText: '删除主题',
+          icon: Icons.delete_outline,
+          labelColor: Colors.redAccent,
+          enabled: editable,
+          onTap: () => _performMindMapAction(MindMapNodeAction.delete, nodeId),
+        ),
+      ],
+    );
+  }
+
+  /// 弹窗关闭后把焦点交还导图画布
+  ///
+  /// 输入框仍持有焦点时保持不动，避免打断正在进行的文字编辑。
+  void _restoreMindMapFocusIfIdle() {
+    if (_viewMode != OutlineViewMode.mindMap || !mounted) return;
+    for (final focusNode in _focusNodes.values) {
+      if (focusNode.hasFocus) return;
+    }
+    _mindMapController.requestFocus();
   }
 
   // ================= 圆点拖拽排序 =================
@@ -6973,6 +7182,119 @@ class OutlineEditorState extends State<OutlineEditor>
     return null;
   }
 
+  /// 导图选中节点的格式快捷键
+  ///
+  /// 导图中节点选中但未聚焦输入框时，按键会冒泡到编辑器焦点；
+  /// 这里按大纲的快捷键语义作用于导图选中节点，返回 null 表示继续通用处理。
+  KeyEventResult? _onMindMapShortcutEvent(
+    KeyEvent event, {
+    required bool isShift,
+    required bool isCommand,
+    required bool isAlt,
+  }) {
+    if (widget.readOnly || event is! KeyDownEvent) return null;
+    final List<String> targetIds = _mindMapTargetNodeIds;
+    if (targetIds.isEmpty) return null;
+    final bool isSingle = targetIds.length == 1;
+    // 导图格式快捷键作用于整个节点，先收起残留的文字选区
+    if (isSingle) _collapseMindMapTextSelection(targetIds.first);
+
+    final LogicalKeyboardKey key = event.logicalKey;
+
+    // Ctrl/Cmd+B / I / U：加粗、斜体、下划线；Ctrl/Cmd+Enter：删除线；Ctrl/Cmd+=：应用样式到同级
+    if (isCommand && !isAlt) {
+      if (key == LogicalKeyboardKey.keyB) {
+        _toggleTextStyle(targetIds, TextStyleFlags.toggleBold);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyI) {
+        _toggleTextStyle(targetIds, TextStyleFlags.toggleItalic);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyU) {
+        _toggleTextStyle(targetIds, TextStyleFlags.toggleUnderline);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.enter) {
+        _toggleTextStyle(targetIds, TextStyleFlags.toggleStrikethrough);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.equal && isSingle) {
+        _applyStyleToSiblings(targetIds.first);
+        return KeyEventResult.handled;
+      }
+    }
+
+    // Alt+数字：设置标题级别（Shift 时作用于同级节点）；Alt+字母：设置字体颜色
+    if (isAlt && !isCommand) {
+      final int? level = OutlineShortcutKeys.headingLevelFromKey(key);
+      if (level != null) {
+        final List<String> ids = isSingle && isShift ? _getSiblingNodeIds(targetIds.first) : targetIds;
+        _setHeadingLevel(ids, level);
+        return KeyEventResult.handled;
+      }
+      if (OutlineShortcutKeys.isColorLetterKey(key)) {
+        if (OutlineShortcutKeys.isClearColorKey(key)) {
+          _applyColor(targetIds, clearForeground: true);
+        } else {
+          _applyColor(targetIds, foregroundColor: OutlineShortcutKeys.foregroundColor(key));
+        }
+        return KeyEventResult.handled;
+      }
+    }
+
+    // Ctrl/Cmd+Alt+字母：设置字底颜色；Ctrl/Cmd+Alt+T：插入表格
+    if (isCommand && isAlt) {
+      if (OutlineShortcutKeys.isColorLetterKey(key)) {
+        if (OutlineShortcutKeys.isClearColorKey(key)) {
+          _applyColor(targetIds, clearBackground: true);
+        } else {
+          _applyColor(targetIds, backgroundColor: OutlineShortcutKeys.backgroundColor(key));
+        }
+        return KeyEventResult.handled;
+      }
+      if (OutlineShortcutKeys.isTableKey(key)) {
+        if (isSingle) _insertTableForNode(targetIds.first);
+        return KeyEventResult.handled;
+      }
+    }
+
+    // Ctrl/Cmd+K / L：关键词卡片、添加关联（仅单节点）
+    if (isCommand && !isAlt) {
+      if (OutlineShortcutKeys.isKeywordKey(key)) {
+        if (isSingle) _showKeywordCard(targetIds.first);
+        return KeyEventResult.handled;
+      }
+      if (OutlineShortcutKeys.isLinkKey(key)) {
+        if (isSingle) _showLinkDialog(targetIds.first);
+        return KeyEventResult.handled;
+      }
+    }
+
+    // Shift+Enter：编辑备注；Alt+Enter：插入图片（仅单节点）
+    if (!isCommand && key == LogicalKeyboardKey.enter) {
+      if (isShift && !isAlt) {
+        if (isSingle) _startNoteEditing(targetIds.first);
+        return KeyEventResult.handled;
+      }
+      if (isAlt && !isShift) {
+        if (isSingle) _pickImageForNode(targetIds.first);
+        return KeyEventResult.handled;
+      }
+    }
+
+    return null;
+  }
+
+  /// 导图格式快捷键的作用节点：优先取框选节点，其次取当前选中节点
+  List<String> get _mindMapTargetNodeIds {
+    if (_mindMapSelectedIds.isNotEmpty) {
+      return _mindMapSelectedIds.where((id) => _findNode(id) != null).toList();
+    }
+    final String? nodeId = _mindMapEditingNodeId;
+    return nodeId == null || _findNode(nodeId) == null ? const [] : [nodeId];
+  }
+
   /// 节点级键盘事件处理
   ///
   /// 拦截特定按键并执行对应的节点操作，返回 handled 阻止 TextField 默认行为
@@ -7367,8 +7689,19 @@ class OutlineEditorState extends State<OutlineEditor>
       return KeyEventResult.ignored;
     }
 
-    // Ctrl/Cmd+K：为活动节点打开关键词绑定卡片（存在节点选区时不响应）
-    if (isCommand && !isAlt && _selectedNodeIds.isEmpty &&
+    // 导图选中节点的格式快捷键：按键由导图焦点冒泡到此
+    if (_viewMode == OutlineViewMode.mindMap && _noteEditingNodeId == null) {
+      final KeyEventResult? mindMapResult = _onMindMapShortcutEvent(
+        event,
+        isShift: isShift,
+        isCommand: isCommand,
+        isAlt: isAlt,
+      );
+      if (mindMapResult != null) return mindMapResult;
+    }
+
+    // Ctrl/Cmd+K：为活动节点打开关键词绑定卡片（存在节点选区或正在编辑备注时不响应）
+    if (isCommand && !isAlt && _selectedNodeIds.isEmpty && _noteEditingNodeId == null &&
         OutlineShortcutKeys.isKeywordKey(event.logicalKey)) {
       final String? activeNodeId = _activeNodeId;
       if (activeNodeId != null) {
@@ -7377,8 +7710,8 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    // Ctrl/Cmd+L：为活动节点选中的文字添加关联（存在节点选区时不响应）
-    if (isCommand && !isAlt && _selectedNodeIds.isEmpty &&
+    // Ctrl/Cmd+L：为活动节点选中的文字添加关联（存在节点选区或正在编辑备注时不响应）
+    if (isCommand && !isAlt && _selectedNodeIds.isEmpty && _noteEditingNodeId == null &&
         OutlineShortcutKeys.isLinkKey(event.logicalKey)) {
       final String? activeNodeId = _activeNodeId;
       if (activeNodeId != null) {
@@ -7387,8 +7720,8 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    // Ctrl/Cmd+Alt+T：为活动节点插入表格（存在节点选区时不响应）
-    if (isCommand && isAlt && _selectedNodeIds.isEmpty &&
+    // Ctrl/Cmd+Alt+T：为活动节点插入表格（存在节点选区或正在编辑备注时不响应）
+    if (isCommand && isAlt && _selectedNodeIds.isEmpty && _noteEditingNodeId == null &&
         OutlineShortcutKeys.isTableKey(event.logicalKey)) {
       final String? activeNodeId = _activeNodeId;
       if (activeNodeId != null) {
@@ -8319,7 +8652,12 @@ class OutlineEditorState extends State<OutlineEditor>
     final double editorLeft = editorBox?.localToGlobal(Offset.zero).dx ?? anchorRect.left;
 
     setState(() => _isSettingsCardVisible = true);
-    await OutlineEditorSettingsCard.show(context: context, anchorRect: anchorRect, editorLeft: editorLeft);
+    await OutlineEditorSettingsCard.show(
+      context: context,
+      anchorRect: anchorRect,
+      editorLeft: editorLeft,
+      mindMap: _viewMode == OutlineViewMode.mindMap,
+    );
     if (!mounted) return;
     setState(() => _isSettingsCardVisible = false);
   }
@@ -8424,6 +8762,7 @@ class OutlineEditorState extends State<OutlineEditor>
             roots: _roots,
             textOf: _nodeDisplayText,
             delegate: _buildMindMapDelegate(),
+            controller: _mindMapController,
             focusNodeId: _mindMapEntryFocusId,
             loading: !_isContentReady,
           )

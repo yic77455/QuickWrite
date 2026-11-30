@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_models.dart';
+import 'package:quick_write/core/services/settings_service.dart';
+import 'outline_mind_map_attachment.dart';
 import 'outline_mind_map_delegate.dart';
 import 'outline_mind_map_text.dart';
 
@@ -120,8 +122,20 @@ class MindMapLayoutConfig {
   /// 画布四周留白
   static const double padding = 56;
 
-  /// 节点文本最大宽度
-  static const double maxNodeWidth = 320;
+  /// 节点最大宽度
+  ///
+  /// 用户可在思维导图设置中调整；文本、关键词、图片与备注共用同一上限，
+  /// 内容够长时卡片先横向撑开，到达该宽度后才换行。
+  static double get maxNodeWidth =>
+      SettingsService.instance.mindMapTopicWidth.clamp(260.0, 800.0).toDouble();
+
+  /// 含表格的节点最大宽度，尽量完整展示表格列
+  static double get tableMaxNodeWidth => maxNodeWidth + 40;
+
+  /// 文本自然宽度的余量
+  ///
+  /// 卡片宽度取文本自然宽度时若完全相等，亚像素取整会让末字被省略。
+  static const double textWidthSlack = 6;
 
   /// 节点最小宽度
   static const double minNodeWidth = 72;
@@ -147,23 +161,14 @@ class MindMapLayoutConfig {
   /// 节点文本最大行数
   static const int maxTextLines = 12;
 
-  /// 测量时可用的文本宽度，卡片与输入框共用同一算法
-  static double textMaxWidth({required bool hasChildren, required bool isTitle}) {
-    final bool reserveBadge = hasChildren && !isTitle;
-    return maxNodeWidth -
+  /// 由卡片实际宽度反推文本区宽度，供预览与编辑态共用
+  static double contentWidth(double cardWidth, {required bool hasChildren}) => math.max(
+    1,
+    cardWidth -
         nodePaddingH * 2 -
         nodeBorderReserve * 2 -
-        (reserveBadge ? collapseButtonSpace : 0);
-  }
-
-  /// 由卡片实际宽度反推文本区宽度，供预览与编辑态共用
-  static double contentWidth(double cardWidth, {required bool hasChildren}) =>
-      (cardWidth -
-              nodePaddingH * 2 -
-              nodeBorderReserve * 2 -
-              (hasChildren ? collapseButtonSpace : 0))
-          .clamp(1.0, maxNodeWidth)
-          .toDouble();
+        (hasChildren ? collapseButtonSpace : 0),
+  ).toDouble();
 }
 
 /// 测量后的导图树
@@ -191,12 +196,16 @@ class MindMapMeasuredTree {
 }
 
 /// 测量导图节点文本，得到可反复重排的中间结构
+///
+/// [extraHeights] 为附加内容（关键词、图片、备注、表格）实测高度，
+/// 由视图在附加内容完成布局后回传；缺失时按内容估算。
 MindMapMeasuredTree? measureMindMap({
   required List<OutlineNode> roots,
   required String title,
   required String Function(OutlineNode node) textOf,
   required ColorScheme colorScheme,
   Map<String, bool>? previousSides,
+  Map<String, double>? extraHeights,
 }) {
   final String trimmedTitle = title.trim();
   if (roots.isEmpty && trimmedTitle.isEmpty) return null;
@@ -220,7 +229,9 @@ MindMapMeasuredTree? measureMindMap({
   );
 
   for (int i = 0; i < roots.length; i++) {
-    titleMeasure.children.add(_buildMeasureNode(roots[i], 1, i, textOf, colorScheme));
+    titleMeasure.children.add(
+      _buildMeasureNode(roots[i], 1, i, textOf, colorScheme, extraHeights),
+    );
   }
 
   final Map<String, _MeasureNode> byId = {titleMeasure.id: titleMeasure};
@@ -440,6 +451,28 @@ MindMapLayout _placeMindMap(
   final Map<String, MindMapNodeLayout> byId = {};
 
   void collect(_MeasureNode measure, String parentId, int siblingIndex) {
+    final double contentWidth = math.max(
+      1,
+      MindMapLayoutConfig.contentWidth(
+        measure.size.width,
+        hasChildren: measure.hasChildren && !measure.isTitle,
+      ),
+    );
+    final double textLeft =
+        MindMapLayoutConfig.nodeBorderReserve +
+        MindMapLayoutConfig.nodePaddingH +
+        (measure.hasChildren && !measure.isTitle && measure.isLeft
+            ? MindMapLayoutConfig.collapseButtonSpace
+            : 0);
+    final double textTop = MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingV;
+    final double extraHeight = measure.extraHeight;
+    final double textHeight = math.max(
+      1,
+      measure.size.height -
+          MindMapLayoutConfig.nodePaddingV * 2 -
+          MindMapLayoutConfig.nodeBorderReserve * 2 -
+          extraHeight,
+    );
     final MindMapNodeLayout layout = MindMapNodeLayout(
       id: measure.id,
       node: measure.node,
@@ -455,27 +488,7 @@ MindMapLayout _placeMindMap(
         measure.size.height,
       ),
       lineCount: measure.lineCount,
-      textRect: Rect.fromLTWH(
-        MindMapLayoutConfig.nodeBorderReserve +
-            MindMapLayoutConfig.nodePaddingH +
-            (measure.hasChildren && !measure.isTitle && measure.isLeft
-                ? MindMapLayoutConfig.collapseButtonSpace
-                : 0),
-        MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingV,
-        math.max(
-          1,
-          MindMapLayoutConfig.contentWidth(
-            measure.size.width,
-            hasChildren: measure.hasChildren && !measure.isTitle,
-          ),
-        ),
-        math.max(
-          1,
-          measure.size.height -
-              MindMapLayoutConfig.nodePaddingV * 2 -
-              MindMapLayoutConfig.nodeBorderReserve * 2,
-        ),
-      ),
+      textRect: Rect.fromLTWH(textLeft, textTop, contentWidth, textHeight),
       hasChildren: measure.hasChildren,
       isExpanded: measure.node?.isExpanded ?? true,
       isTitle: measure.isTitle,
@@ -520,6 +533,10 @@ class _MeasureNode {
   final bool hasChildren;
   final Size size;
   final int lineCount;
+
+  /// 附加内容占用的高度，无附加内容时为 0
+  final double extraHeight;
+
   final List<_MeasureNode> children = [];
 
   /// 随重排变化，拖拽试算时按新位置重算
@@ -541,6 +558,7 @@ class _MeasureNode {
     required this.hasChildren,
     required this.size,
     required this.lineCount,
+    this.extraHeight = 0,
   });
 }
 
@@ -550,17 +568,30 @@ _MeasureNode _buildMeasureNode(
   int branchIndex,
   String Function(OutlineNode node) textOf,
   ColorScheme colorScheme,
+  Map<String, double>? extraHeights,
 ) {
-  final String text = textOf(node).trim();
+  final String rawText = textOf(node);
   final TextStyle baseStyle = mindMapNodeTextStyle(colorScheme: colorScheme, node: node);
   final TextSpan span = buildMindMapNodeTextSpan(
     node: node,
-    text: text.isEmpty ? '未命名主题' : text,
+    text: rawText.trim().isEmpty ? '未命名主题' : rawText,
     baseStyle: baseStyle,
     linkColor: colorScheme.primary,
   );
-  final ({Size size, int lineCount}) metrics =
-      _measureSpan(span, hasChildren: node.children.isNotEmpty, isTitle: false);
+  // 附加内容高度优先取实测值，尚未测量时使用估算值
+  final double extraHeight = extraHeights?[node.id] ?? mindMapAttachmentEstimate(node);
+  final double maxWidth = node.table != null
+      ? MindMapLayoutConfig.tableMaxNodeWidth
+      : MindMapLayoutConfig.maxNodeWidth;
+  final ({Size size, int lineCount}) metrics = _measureSpan(
+    span,
+    hasChildren: node.children.isNotEmpty,
+    isTitle: false,
+    extraHeight: extraHeight,
+    minWidth: mindMapAttachmentMinWidth(node),
+    extraDesiredWidth: mindMapExtraDesiredWidth(node),
+    maxWidth: maxWidth,
+  );
   final _MeasureNode measure = _MeasureNode(
     id: node.id,
     node: node,
@@ -571,12 +602,13 @@ _MeasureNode _buildMeasureNode(
     hasChildren: node.children.isNotEmpty,
     size: metrics.size,
     lineCount: metrics.lineCount,
+    extraHeight: extraHeight,
   );
 
   if (node.isExpanded) {
     for (int i = 0; i < node.children.length; i++) {
       measure.children.add(
-        _buildMeasureNode(node.children[i], depth + 1, branchIndex, textOf, colorScheme),
+        _buildMeasureNode(node.children[i], depth + 1, branchIndex, textOf, colorScheme, extraHeights),
       );
     }
   }
@@ -585,34 +617,54 @@ _MeasureNode _buildMeasureNode(
 
 /// 测量节点文本尺寸
 ///
-/// 先按最大可用宽度求卡片宽度，再按卡片内实际文本宽度复测，
-/// 并扣除 TextField 的光标预留宽度，使预览与编辑换行一致。
+/// 卡片宽度取「文本自然宽度」与「附加内容所需宽度」中的较大值，
+/// 到达各自上限后才换行或省略，避免内容未到上限就被截断。
+/// [extraHeight] 为附加内容占用的高度，[minWidth] 为附加内容要求的卡片最小宽度，
+/// [extraDesiredWidth] 为关键帧/图片/备注/表格所需的横向宽度，[maxWidth] 为节点上限。
 ({Size size, int lineCount}) _measureSpan(
   TextSpan span, {
   required bool hasChildren,
   required bool isTitle,
+  double extraHeight = 0,
+  double minWidth = 0,
+  double extraDesiredWidth = 0,
+  double? maxWidth,
 }) {
+  final double limit = maxWidth ?? MindMapLayoutConfig.maxNodeWidth;
   final bool reserveBadge = hasChildren && !isTitle;
+  final StrutStyle strutStyle = StrutStyle.fromTextStyle(
+    span.style ?? const TextStyle(),
+    forceStrutHeight: true,
+  );
+
+  // 先测不换行时的自然宽度，作为卡片宽度的基准
+  final TextPainter natural = TextPainter(
+    text: span,
+    textDirection: TextDirection.ltr,
+    strutStyle: strutStyle,
+  )..layout();
+  final double naturalWidth = natural.width;
+  natural.dispose();
+
+  final double insets =
+      MindMapLayoutConfig.nodePaddingH * 2 +
+      MindMapLayoutConfig.nodeBorderReserve * 2 +
+      (reserveBadge ? MindMapLayoutConfig.collapseButtonSpace : 0);
+  final double minCardWidth = math.max(MindMapLayoutConfig.minNodeWidth, minWidth);
+  final double width =
+      (math.max(naturalWidth, extraDesiredWidth) +
+              insets +
+              MindMapLayoutConfig.textWidthSlack)
+          .clamp(minCardWidth, math.max(minCardWidth, limit))
+          .toDouble();
+
   final TextPainter painter = TextPainter(
     text: span,
     textDirection: TextDirection.ltr,
     maxLines: MindMapLayoutConfig.maxTextLines,
     ellipsis: '…',
-    // 与编辑态 TextField 使用同一套行高基准
-    strutStyle: StrutStyle.fromTextStyle(span.style ?? const TextStyle(), forceStrutHeight: true),
+    strutStyle: strutStyle,
   );
-
-  painter.layout(maxWidth: MindMapLayoutConfig.textMaxWidth(
-    hasChildren: hasChildren,
-    isTitle: isTitle,
-  ));
-  final double width = (painter.width +
-          MindMapLayoutConfig.nodePaddingH * 2 +
-          MindMapLayoutConfig.nodeBorderReserve * 2 +
-          (reserveBadge ? MindMapLayoutConfig.collapseButtonSpace : 0))
-      .clamp(MindMapLayoutConfig.minNodeWidth, MindMapLayoutConfig.maxNodeWidth)
-      .toDouble();
-
   final double textWidth = math.max(
     1,
     MindMapLayoutConfig.contentWidth(width, hasChildren: reserveBadge),
@@ -622,7 +674,8 @@ _MeasureNode _buildMeasureNode(
   final double height =
       painter.height +
       MindMapLayoutConfig.nodePaddingV * 2 +
-      MindMapLayoutConfig.nodeBorderReserve * 2;
+      MindMapLayoutConfig.nodeBorderReserve * 2 +
+      extraHeight;
   painter.dispose();
 
   return (size: Size(width, height), lineCount: lineCount);

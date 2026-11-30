@@ -170,6 +170,9 @@ class AppSettings {
   /// 大纲编辑器是否显示大纲标题
   final bool outlineShowTitle;
 
+  /// 思维导图主题（节点卡片）最大宽度（单位：像素）
+  final double mindMapTopicWidth;
+
   // ================= 排版设置（右侧边栏 - 排版设置面板）=================
   
   /// 字间距（单位：像素，负值表示紧凑）
@@ -374,6 +377,7 @@ class AppSettings {
     this.outlinePageViewMode = 'default', // 大纲编辑器页面视图模式
     this.outlineBottomHintEnabled = true, // 是否显示大纲编辑器底部的快捷键提示
     this.outlineShowTitle = false, // 是否在大纲编辑器第一个节点上方显示大纲标题
+    this.mindMapTopicWidth = 560, // 思维导图主题（节点卡片）最大宽度（单位：像素）
     // 工作台排版设置
     this.letterSpacing = 0.7, // 字间距（单位：像素，负值表示紧凑）
     this.lineHeight = 1.8, // 行间距倍数（1.0 = 单倍行距）
@@ -444,6 +448,7 @@ class AppSettings {
     final backgroundJson = layoutJson['background'] as Map<String, dynamic>? ?? {};
     final backgroundColorJson = backgroundJson['color'] as Map<String, dynamic>? ?? {};
     final outlineLayoutJson = layoutJson['outline'] as Map<String, dynamic>? ?? {};
+    final mindMapLayoutJson = layoutJson['mindMap'] as Map<String, dynamic>? ?? {};
     final typographyJson = editorJson['typography'] as Map<String, dynamic>? ?? {};
     final autoSaveJson = editorJson['autoSave'] as Map<String, dynamic>? ?? {};
     final autoBackupJson = editorJson['autoBackup'] as Map<String, dynamic>? ?? {};
@@ -499,6 +504,8 @@ class AppSettings {
       outlinePageViewMode: outlineLayoutJson['pageViewMode'] as String? ?? defaults.outlinePageViewMode,
       outlineBottomHintEnabled: outlineLayoutJson['bottomHintEnabled'] as bool? ?? defaults.outlineBottomHintEnabled,
       outlineShowTitle: outlineLayoutJson['showTitle'] as bool? ?? defaults.outlineShowTitle,
+      mindMapTopicWidth:
+          (mindMapLayoutJson['topicWidth'] as num?)?.toDouble() ?? defaults.mindMapTopicWidth,
 
       // 排版设置（编辑器）
       letterSpacing: (typographyJson['letterSpacing'] as num?)?.toDouble() ?? defaults.letterSpacing,
@@ -658,6 +665,9 @@ class AppSettings {
             'bottomHintEnabled': outlineBottomHintEnabled,
             'showTitle': outlineShowTitle,
           },
+          'mindMap': {
+            'topicWidth': mindMapTopicWidth,
+          },
         },
         // 排版设置
         'typography': {
@@ -763,6 +773,7 @@ class AppSettings {
     String? outlinePageViewMode,
     bool? outlineBottomHintEnabled,
     bool? outlineShowTitle,
+    double? mindMapTopicWidth,
     // 排版设置（右侧边栏 - 排版设置面板）
     double? letterSpacing,
     double? lineHeight,
@@ -857,6 +868,7 @@ class AppSettings {
       outlinePageViewMode: outlinePageViewMode ?? this.outlinePageViewMode,
       outlineBottomHintEnabled: outlineBottomHintEnabled ?? this.outlineBottomHintEnabled,
       outlineShowTitle: outlineShowTitle ?? this.outlineShowTitle,
+      mindMapTopicWidth: mindMapTopicWidth ?? this.mindMapTopicWidth,
       // 排版设置（右侧边栏 - 排版设置面板）
       letterSpacing: letterSpacing ?? this.letterSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
@@ -986,6 +998,7 @@ class AppSettings {
            other.outlinePageViewMode == outlinePageViewMode &&
            other.outlineBottomHintEnabled == outlineBottomHintEnabled &&
            other.outlineShowTitle == outlineShowTitle &&
+           other.mindMapTopicWidth == mindMapTopicWidth &&
            // 排版设置（右侧边栏 - 排版设置面板）
            other.letterSpacing == letterSpacing &&
            other.lineHeight == lineHeight &&
@@ -1088,6 +1101,7 @@ class AppSettings {
         outlinePageViewMode,
         outlineBottomHintEnabled,
         outlineShowTitle,
+        mindMapTopicWidth,
       ),
       // 排版设置（右侧边栏 - 排版设置面板）
       Object.hash(

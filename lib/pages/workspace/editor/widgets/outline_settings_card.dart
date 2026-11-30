@@ -35,18 +35,26 @@ class OutlineEditorSettingsCard extends StatelessWidget {
   /// 页面视图模式取值，与分段选择器的选项顺序一一对应
   static const List<String> _pageViewModes = ['adaptive', 'default', 'paper'];
 
-  const OutlineEditorSettingsCard({super.key});
+  /// 是否为思维导图设置卡片
+  ///
+  /// 思维导图与大纲编辑器共用同一锚定弹层，但设置项各自独立：
+  /// 思维导图当前只提供主题宽度设置。
+  final bool mindMap;
+
+  const OutlineEditorSettingsCard({super.key, this.mindMap = false});
 
   /// 在锚点按钮下方弹出设置卡片
   ///
   /// [anchorRect] 为齿轮按钮在屏幕坐标系中的矩形，用于确定卡片的上边缘；
-  /// [editorLeft] 为编辑器左边缘的屏幕横坐标，卡片与其保持固定间距。
+  /// [editorLeft] 为编辑器左边缘的屏幕横坐标，卡片与其保持固定间距；
+  /// [mindMap] 为 true 时展示思维导图专属设置项。
   /// 卡片以透明遮罩的弹窗承载，点击卡片之外的区域仅关闭卡片，
   /// 并拦截该次点击，避免误触浮层下方的编辑器
   static Future<void> show({
     required BuildContext context,
     required Rect anchorRect,
     required double editorLeft,
+    bool mindMap = false,
   }) {
     final screenSize = MediaQuery.sizeOf(context);
     final cardWidth = math.min(maxWidth, screenSize.width - screenMargin * 2);
@@ -62,7 +70,7 @@ class OutlineEditorSettingsCard extends StatelessWidget {
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.transparent,
-      barrierLabel: '关闭大纲编辑器设置',
+      barrierLabel: mindMap ? '关闭思维导图设置' : '关闭大纲编辑器设置',
       pageBuilder: (_, _, _) => Stack(
         children: [
           Positioned(
@@ -72,7 +80,7 @@ class OutlineEditorSettingsCard extends StatelessWidget {
               width: cardWidth,
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxHeight),
-                child: const OutlineEditorSettingsCard(),
+                child: OutlineEditorSettingsCard(mindMap: mindMap),
               ),
             ),
           ),
@@ -83,6 +91,8 @@ class OutlineEditorSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (mindMap) return _buildMindMapCard(context);
+
     final colorScheme = Theme.of(context).colorScheme;
 
     // 以 Material 承载卡片底色与阴影，同时为内部的水波纹控件提供材质层
@@ -197,6 +207,57 @@ class OutlineEditorSettingsCard extends StatelessWidget {
     );
   }
 
+  /// 思维导图设置卡片内容
+  ///
+  /// 当前只提供主题宽度：控制节点卡片的最大宽度，
+  /// 内容未超出时卡片仍按内容自适应。
+  Widget _buildMindMapCard(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Material(
+      color: colorScheme.surface,
+      elevation: 8,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: ListenableBuilder(
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final settings = SettingsService.instance;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(_padding, _padding, _padding, _padding + 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildGroupLabel(context, '布局'),
+                const SizedBox(height: _labelSpacing),
+                _buildSliderRow(
+                  context,
+                  icon: Icons.straighten_rounded,
+                  label: '主题宽度',
+                  value: settings.mindMapTopicWidth.clamp(260.0, 800.0).toDouble(),
+                  unit: 'px',
+                  min: 260,
+                  max: 800,
+                  divisions: 54,
+                  decimals: 0,
+                  onChanged: (value) => settings.updateMindMapTopicWidth(value, debounce: true),
+                ),
+                const SizedBox(height: _rowSpacing),
+                Text(
+                  '节点卡片的最大宽度；内容较短时按内容自适应。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   /// 构建分组标签（主色竖条 + 名称）
   Widget _buildGroupLabel(BuildContext context, String text) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -237,6 +298,7 @@ class OutlineEditorSettingsCard extends StatelessWidget {
     required double max,
     required int divisions,
     required ValueChanged<double> onChanged,
+    int decimals = 1,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
 
@@ -262,7 +324,7 @@ class OutlineEditorSettingsCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
-                '${value.toStringAsFixed(1)}$unit',
+                '${value.toStringAsFixed(decimals)}$unit',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colorScheme.primary,
                       fontWeight: FontWeight.w500,

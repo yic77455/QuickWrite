@@ -5,9 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/models/outline_models.dart';
+import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
-import 'package:quick_write/core/utils/rich_text_controller.dart';
+import 'package:quick_write/shared/widgets/context_menu.dart';
+import '../outline_editor_widgets.dart';
+import '../outline_node_attachment.dart';
 import '../outline_node_text_field.dart';
+import 'outline_mind_map_attachment.dart';
 import 'outline_mind_map_delegate.dart';
 import 'outline_mind_map_layout.dart';
 import 'outline_mind_map_painter.dart';
@@ -21,6 +25,9 @@ class OutlineMindMapView extends StatefulWidget {
   final List<OutlineNode> roots;
   final String Function(OutlineNode node) textOf;
   final OutlineMindMapDelegate delegate;
+
+  /// 外部控制器：用于在菜单关闭等场景恢复画布焦点
+  final OutlineMindMapController? controller;
 
   /// 切换视图时继承的焦点节点，进入导图后居中显示
   final String? focusNodeId;
@@ -36,6 +43,7 @@ class OutlineMindMapView extends StatefulWidget {
     required this.roots,
     required this.textOf,
     required this.delegate,
+    this.controller,
     this.focusNodeId,
     this.direction = MindMapLayoutDirection.balanced,
     this.loading = false,
@@ -127,6 +135,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 导图节点输入框的锚点 Key，供链接命中检测使用
   final Map<String, GlobalKey> _fieldKeys = {};
 
+  /// 节点附加内容（关键词、图片、备注、表格）的 Key，用于拖拽起始位置命中检测
+  final Map<String, GlobalKey> _attachmentKeys = {};
+
+  /// 附加内容实测高度（节点 ID → 高度），供布局精确计算卡片高度
+  final Map<String, double> _extraHeights = {};
+
+  /// 按下是否落在节点附加内容上：落在附加内容上时不启动节点拖拽
+  bool _pressOnAttachment = false;
+
   /// 拖拽落定后延迟恢复输入框，避开落位动画
   Timer? _restoreEditorTimer;
 
@@ -142,6 +159,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     super.initState();
     _autoPanTicker = createTicker(_onAutoPanTick);
     _syncTextListeners();
+    widget.controller?.bind(_requestFocus);
+    SettingsService.instance.addListener(_onSettingsChanged);
   }
 
   @override
@@ -149,16 +168,33 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     super.didUpdateWidget(oldWidget);
     if (widget.loading && !oldWidget.loading) _hasFitted = false;
     if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
+    if (!identical(widget.controller, oldWidget.controller)) {
+      oldWidget.controller?.unbind();
+      widget.controller?.bind(_requestFocus);
+    }
+    _pruneExtraHeights();
     _syncTextListeners();
   }
 
   @override
   void dispose() {
+    widget.controller?.unbind();
+    SettingsService.instance.removeListener(_onSettingsChanged);
     _restoreEditorTimer?.cancel();
     _clearTextListeners();
     _autoPanTicker.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// 字号或字体变化后重新测量节点宽度
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 把键盘焦点交还画布
+  void _requestFocus() {
+    if (mounted) _focusNode.requestFocus();
   }
 
   void _unlistenTextController(String id) {
@@ -229,6 +265,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           textOf: widget.textOf,
           colorScheme: widget.colorScheme,
           previousSides: previousSides,
+          extraHeights: _extraHeights,
         );
 
     return Container(
@@ -403,7 +440,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       left: rect.left,
       top: rect.top,
       width: rect.width,
-      height: rect.height,
       child: _buildNode(item, floating: floating),
     );
   }
@@ -464,6 +500,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           )
         : item.textRect;
 
+    final Widget? extra = _buildNodeExtra(item);
+    final Widget textContent = _buildNodeContent(item, editing);
+    // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
+    final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
+
     final Widget card = Container(
       decoration: BoxDecoration(
         color: background,
@@ -482,13 +523,42 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               ]
             : null,
       ),
-      // 卡片、预览、编辑共用同一文本矩形
+      // 文本与附加内容纵向排列，卡片高度由内容实际尺寸决定
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned.fromRect(
-            rect: textRect,
-            child: _buildNodeContent(item, editing),
+          Padding(
+            padding: EdgeInsets.only(
+              left: textRect.left,
+              right: cardRightPadding,
+              top: textRect.top,
+              bottom: MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingV,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: textRect.width,
+                  height: textRect.height,
+                  child: item.isTitle || floating || widget.delegate.onSecondaryTap == null
+                      ? textContent
+                      : SecondaryTapRegion(
+                          onSecondaryTapDown: (position) {
+                            _updateSelection({item.id});
+                            widget.delegate.onSecondaryTap!.call(item.id, position);
+                          },
+                          child: textContent,
+                        ),
+                ),
+                if (extra != null)
+                  MeasureSize(
+                    key: _attachmentKeyFor(item.id),
+                    onSizeChanged: (size) => _onExtraMeasured(item.id, size.height),
+                    child: extra,
+                  ),
+              ],
+            ),
           ),
           if (canToggle)
             Positioned(
@@ -498,7 +568,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               right: item.isLeft
                   ? null
                   : MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingH,
-              top: (item.rect.height - 16) / 2,
+              // 折叠按钮与首行文本垂直对齐，避免卡片变高后按钮下沉到附加内容处
+              top: textRect.top + textRect.height / 2 - 8,
               child: _buildCollapseButton(item),
             ),
         ],
@@ -554,6 +625,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                 _dragStartGlobal = event.position;
                 // 在输入框自己抢焦点之前记录编辑态，避免按下后才聚焦导致判定漂移
                 _pressOnFocusedEditor = widget.delegate.focusNodeFor(item.id)?.hasFocus ?? false;
+                // 附加内容（图片、备注、表格）有自己的拖拽与选择手势，不从其上发起节点拖动
+                _pressOnAttachment = _isPointerOnAttachment(item.id, event.position);
               }
             : null,
         onPointerMove: dragByPan
@@ -563,8 +636,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                 if (start == null) return;
                 if (_drag == null) {
                   if ((event.position - start).distance < 4) return;
-                  // 编辑态：不做节点拖拽，把拖动留给文字选取
-                  if (_pressOnFocusedEditor) return;
+                  // 编辑态或附加内容上：不做节点拖拽，把拖动留给文字/内容自身
+                  if (_pressOnFocusedEditor || _pressOnAttachment) return;
                   _startNodeDrag(item.id, event.position);
                   return;
                 }
@@ -573,13 +646,19 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             : null,
         onPointerUp: (event) {
           final bool wasDragging = _drag?.nodeId == item.id;
+          // 附加内容（图片、备注、表格）自行处理点击与焦点，不由节点抢占
+          final bool onAttachment =
+              _pressOnAttachment ||
+              (!item.isTitle && _isPointerOnAttachment(item.id, event.position));
           if (dragByPan) {
             if (event.pointer != _dragPointerId) return;
             _dragPointerId = null;
             _dragStartGlobal = null;
             _pressOnFocusedEditor = false;
+            _pressOnAttachment = false;
             if (wasDragging) _endNodeDrag();
           }
+          if (onAttachment) return;
           if (wasDragging || item.isTitle || editing || widget.delegate.readOnly) return;
           if (_lastDragEndAt != null &&
               DateTime.now().difference(_lastDragEndAt!).inMilliseconds < 200) {
@@ -594,18 +673,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                 _dragPointerId = null;
                 _dragStartGlobal = null;
                 _pressOnFocusedEditor = false;
+                _pressOnAttachment = false;
                 _cancelNodeDrag();
               }
             : null,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onSecondaryTapUp: item.isTitle || floating
-              ? null
-              : (details) => widget.delegate.onSecondaryTap?.call(item.id, details.globalPosition),
           // 移动端用长按区分节点拖拽与画布平移
           onLongPressStart: dragByLongPress
               ? (details) {
                   if (widget.delegate.focusNodeFor(item.id)?.hasFocus ?? false) return;
+                  if (_isPointerOnAttachment(item.id, details.globalPosition)) return;
                   _startNodeDrag(item.id, details.globalPosition);
                 }
               : null,
@@ -658,6 +736,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           onChanged: (text) => widget.delegate.onTextChanged(item.id, text),
           fieldKey: _fieldKeyFor(item.id),
           onLinkTap: widget.delegate.onLinkTap,
+          // 右键菜单显示期间保留文字选区，供剪切、复制与关联使用
+          persistSelectionOnFocusLoss:
+              widget.delegate.shouldPersistSelectionOnFocusLoss?.call(item.id) ?? false,
           textStyle: style,
           strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
           maxLines: item.lineCount,
@@ -669,10 +750,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       colorScheme: widget.colorScheme,
       node: item.node,
     );
-    final controller = widget.delegate.controllerFor(item.id);
-    final TextSpan span = controller is RichTextEditingController
-        ? controller.buildTextSpan(context: context, style: style, withComposing: false)
-        : item.textSpan;
+    final OutlineNode node = item.node!;
+    final String text = widget.delegate.controllerFor(item.id)?.text ?? node.text;
+    // 富文本预览由区间样式直接构建，保留字底颜色等字符底纹
+    final TextSpan span = buildMindMapNodeTextSpan(
+      node: node,
+      text: text.trim().isEmpty ? '未命名主题' : text,
+      baseStyle: style,
+      linkColor: widget.colorScheme.primary,
+    );
     // 与 EditableText 内部的重绘边界对齐，避免缩放时半像素取整差异
     return RepaintBoundary(
       child: RichText(
@@ -685,6 +771,98 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
       ),
     );
+  }
+
+  /// 节点附加内容：关键词标签 + 复用大纲的图片、备注、表格区域
+  Widget? _buildNodeExtra(MindMapNodeLayout item) {
+    final OutlineNode? node = item.node;
+    if (node == null) return null;
+
+    final OutlineMindMapAttachmentDelegate? attachments = widget.delegate.attachments;
+    final bool hasKeywords = node.keywords.isNotEmpty;
+    final bool isNoteEditing = attachments?.isNoteEditing(item.id) ?? false;
+    final bool hasAttachment =
+        attachments != null &&
+        (node.note.isNotEmpty || node.imageFileName.isNotEmpty || node.table != null || isNoteEditing);
+    if (!hasKeywords && !hasAttachment) return null;
+
+    final ValueChanged<String>? onKeywordTap = widget.delegate.onKeywordTap;
+    final double noteFontSize =
+        (SettingsService.instance.outlineFontSize - 4).clamp(8.0, 72.0).toDouble();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hasKeywords)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: MindMapKeywordChips(
+              node: node,
+              colorScheme: widget.colorScheme,
+              onTap: onKeywordTap == null ? null : () => onKeywordTap(item.id),
+            ),
+          ),
+        if (hasAttachment)
+          OutlineNodeAttachment(
+            note: node.note,
+            imagePath: attachments.imagePathFor(item.id),
+            colorScheme: widget.colorScheme,
+            noteFontSize: noteFontSize,
+            // 导图卡片没有输入框装饰内边距，备注与图片直接与文本左对齐
+            textLeftInset: 0,
+            readOnly: widget.delegate.readOnly,
+            isEditingNote: isNoteEditing,
+            onNoteChanged: (note) => attachments.onNoteChanged(item.id, note),
+            onStartNoteEdit: () => attachments.onStartNoteEdit(item.id),
+            onStopNoteEdit: () => attachments.onStopNoteEdit(item.id),
+            onDeleteImage: () => attachments.onDeleteImage(item.id),
+            table: node.table,
+            onTableChanged: () => attachments.onTableChanged(item.id),
+            onTableWillChange: attachments.onTableWillChange,
+            onDeleteTable: () => attachments.onDeleteTable(item.id),
+          ),
+      ],
+    );
+  }
+
+  /// 附加内容测量完成：高度变化时刷新布局，使连线与下方节点随之对齐
+  void _onExtraMeasured(String nodeId, double height) {
+    if (!mounted) return;
+    final double? previous = _extraHeights[nodeId];
+    if (previous != null && (previous - height).abs() < 0.5) return;
+    setState(() => _extraHeights[nodeId] = height);
+  }
+
+  /// 清理已不存在的附加内容高度缓存
+  ///
+  /// 表格、备注或图片被删除后，附加区域不再挂载，不会再有测量回调，
+  /// 需要主动丢弃缓存，否则布局会保留多余高度形成空白。
+  void _pruneExtraHeights() {
+    if (_extraHeights.isEmpty) return;
+    final Set<String> keep = {};
+    void walk(OutlineNode node) {
+      final bool noteEditing = widget.delegate.attachments?.isNoteEditing(node.id) ?? false;
+      if (noteEditing || mindMapNodeHasExtra(node)) keep.add(node.id);
+      for (final child in node.children) {
+        walk(child);
+      }
+    }
+
+    for (final root in widget.roots) {
+      walk(root);
+    }
+    _extraHeights.removeWhere((id, _) => !keep.contains(id));
+  }
+
+  GlobalKey _attachmentKeyFor(String nodeId) =>
+      _attachmentKeys.putIfAbsent(nodeId, () => GlobalKey());
+
+  /// 指针是否落在节点的附加内容上（附加内容有自己的拖拽与选择手势）
+  bool _isPointerOnAttachment(String nodeId, Offset globalPosition) {
+    final RenderBox? box = _attachmentKeys[nodeId]?.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
   }
 
   Widget _buildCollapseButton(MindMapNodeLayout item) {
@@ -715,7 +893,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Widget _buildHint() {
     final String text = PlatformCapabilities.isMobile
         ? '长按节点拖动 · 双指缩放'
-        : '拖动节点移动 · 双击编辑 · 空格拖拽平移 · 滚轮缩放';
+        : '拖动节点移动 · 双击编辑 · 右键更多 · 空格拖拽平移 · 滚轮缩放';
     return IgnorePointer(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -814,6 +992,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return KeyEventResult.ignored;
     }
 
+    // 焦点在输入框（节点文本、备注、表格单元格）时不处理画布快捷键
+    if (!_focusNode.hasPrimaryFocus) return KeyEventResult.ignored;
+
+    // 备注输入框聚焦时按键交给输入框，避免空格、Tab 等误触发导图操作
+    if (widget.delegate.noteEditingActive) return KeyEventResult.ignored;
+
     // 输入框聚焦时按键交给输入框，避免退格删掉整个节点
     final String? editingId = widget.delegate.editingNodeId;
     if (editingId != null && (widget.delegate.focusNodeFor(editingId)?.hasFocus ?? false)) {
@@ -837,11 +1021,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
     final String nodeId = _selectedNodeIds.first;
     final bool isShift = HardwareKeyboard.instance.isShiftPressed;
+    final bool isAlt = HardwareKeyboard.instance.isAltPressed;
     final bool isCommand =
         HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
     if (isCommand) return KeyEventResult.ignored;
 
+    // 带修饰键的 Enter 留给编辑器处理（Shift+Enter 备注、Alt+Enter 图片等）
     if (event.logicalKey == LogicalKeyboardKey.enter) {
+      if (isShift || isAlt) return KeyEventResult.ignored;
       widget.delegate.perform(MindMapNodeAction.createSibling, nodeId);
       return KeyEventResult.handled;
     }
@@ -1029,6 +1216,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         title: widget.title,
         textOf: widget.textOf,
         colorScheme: widget.colorScheme,
+        extraHeights: _extraHeights,
       );
       _drag = _DragSession(
         nodeId: nodeId,
