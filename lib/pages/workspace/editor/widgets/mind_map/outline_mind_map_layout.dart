@@ -141,6 +141,9 @@ class MindMapLayoutConfig {
   /// 折叠按钮占用的宽度
   static const double collapseButtonSpace = 24;
 
+  /// 编辑态输入框为光标预留的宽度（cursorWidth 2 + 1）
+  static const double textEditingCaretMargin = 3;
+
   /// 节点文本最大行数
   static const int maxTextLines = 12;
 
@@ -175,6 +178,16 @@ class MindMapMeasuredTree {
 
   /// 一级分支的左右分配只做一次，拖拽试算沿用原分配
   bool _sidesAssigned = false;
+
+  /// 沿用上次的左右分配；出现新根节点时交回默认均衡
+  bool applySides(Map<String, bool> sides) {
+    if (!_title.children.every((node) => sides.containsKey(node.id))) return false;
+    for (final entry in sides.entries) {
+      _byId[entry.key]?.isLeft = entry.value;
+    }
+    _sidesAssigned = true;
+    return true;
+  }
 }
 
 /// 测量导图节点文本，得到可反复重排的中间结构
@@ -183,6 +196,7 @@ MindMapMeasuredTree? measureMindMap({
   required String title,
   required String Function(OutlineNode node) textOf,
   required ColorScheme colorScheme,
+  Map<String, bool>? previousSides,
 }) {
   final String trimmedTitle = title.trim();
   if (roots.isEmpty && trimmedTitle.isEmpty) return null;
@@ -220,7 +234,9 @@ MindMapMeasuredTree? measureMindMap({
   }
 
   register(titleMeasure);
-  return MindMapMeasuredTree._(titleMeasure, byId, parentOf);
+  final MindMapMeasuredTree tree = MindMapMeasuredTree._(titleMeasure, byId, parentOf);
+  if (previousSides != null) tree.applySides(previousSides);
+  return tree;
 }
 
 /// 按测量结果计算节点位置

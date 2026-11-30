@@ -22,11 +22,14 @@ class OutlineNodeTextField extends StatefulWidget {
   final GlobalKey fieldKey;
   final bool persistSelectionOnFocusLoss;
 
-  /// 导图模式传入与预览绘制完全一致的样式与行数，保证无缝切换
+  /// 导图模式传入与预览一致的样式与行数
   final TextStyle? textStyle;
   final StrutStyle? strutStyle;
   final int? maxLines;
   final int? minLines;
+
+  /// 导图模式跳过 InputDecorator，避免主题内边距造成文本偏移
+  final bool edgeToEdge;
 
   const OutlineNodeTextField({
     super.key,
@@ -46,6 +49,7 @@ class OutlineNodeTextField extends StatefulWidget {
     this.strutStyle,
     this.maxLines,
     this.minLines,
+    this.edgeToEdge = false,
   });
 
   @override
@@ -144,43 +148,45 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
               onPointerDown: _handleLinkPointerDown,
               onPointerUp: _handleLinkPointerUp,
               child: ScrollConfiguration(
-                behavior: widget.maxLines != null
-                    ? ScrollConfiguration.of(context).copyWith(scrollbars: false, overscroll: false)
+                behavior: widget.edgeToEdge
+                    ? const _NoScrollbarBehavior()
                     : ScrollConfiguration.of(context),
                 child: QwTextField(
-                key: widget.fieldKey,
-                controller: widget.controller,
-                focusNode: widget.focusNode,
-                readOnly: widget.readOnly,
-                mouseCursor: _isHoveringLink ? SystemMouseCursors.click : SystemMouseCursors.text,
-                maxLines: widget.maxLines,
-                minLines: widget.minLines ?? 1,
-                strutStyle: widget.strutStyle,
-                style: widget.textStyle ??
-                    TextStyle(
-                      fontFamily: SettingsService.instance.outlineFontFamily,
-                      fontSize: widget.fontSize,
-                      height: widget.lineHeightFactor,
-                      color: widget.node.foregroundColor ?? widget.colorScheme.onSurface,
-                    ),
-                decoration: const InputDecoration(
-                  border: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  filled: false,
-                  isCollapsed: true,
-                  isDense: true,
-                ),
-                cursorColor: widget.colorScheme.primary,
-                scrollPadding: EdgeInsets.zero,
-                scrollPhysics: widget.maxLines != null ? const NeverScrollableScrollPhysics() : null,
-                selectionControls: Theme.of(context).platform == TargetPlatform.android
-                    ? outlineNodeSelectionControls
-                    : null,
-                contextMenuBuilder: PlatformCapabilities.isMobile
-                    ? _buildMobileSelectionToolbar
-                    : (context, editableTextState) => const SizedBox.shrink(),
-                onChanged: widget.onChanged,
+                  key: widget.fieldKey,
+                  controller: widget.controller,
+                  focusNode: widget.focusNode,
+                  readOnly: widget.readOnly,
+                  mouseCursor: _isHoveringLink ? SystemMouseCursors.click : SystemMouseCursors.text,
+                  maxLines: widget.maxLines,
+                  minLines: widget.minLines ?? 1,
+                  strutStyle: widget.strutStyle,
+                  style: widget.textStyle ??
+                      TextStyle(
+                        fontFamily: SettingsService.instance.outlineFontFamily,
+                        fontSize: widget.fontSize,
+                        height: widget.lineHeightFactor,
+                        color: widget.node.foregroundColor ?? widget.colorScheme.onSurface,
+                      ),
+                  decoration: widget.edgeToEdge
+                      ? null
+                      : const InputDecoration(
+                          border: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          filled: false,
+                          isCollapsed: true,
+                          isDense: true,
+                        ),
+                  cursorColor: widget.colorScheme.primary,
+                  scrollPadding: EdgeInsets.zero,
+                  scrollPhysics: widget.maxLines != null ? const NeverScrollableScrollPhysics() : null,
+                  selectionControls: Theme.of(context).platform == TargetPlatform.android
+                      ? outlineNodeSelectionControls
+                      : null,
+                  contextMenuBuilder: PlatformCapabilities.isMobile
+                      ? _buildMobileSelectionToolbar
+                      : (context, editableTextState) => const SizedBox.shrink(),
+                  onChanged: widget.onChanged,
                 ),
               ),
             ),
@@ -219,6 +225,14 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
       ],
     );
   }
+}
+
+/// 导图编辑框不显示滚动条
+class _NoScrollbarBehavior extends MaterialScrollBehavior {
+  const _NoScrollbarBehavior();
+
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) => child;
 }
 
 /// Android 上折叠光标不显示拖动手柄

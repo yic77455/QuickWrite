@@ -155,7 +155,7 @@ class QwTextField extends StatefulWidget {
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final UndoHistoryController? undoController;
-  final InputDecoration decoration;
+  final InputDecoration? decoration;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
   final TextCapitalization textCapitalization;

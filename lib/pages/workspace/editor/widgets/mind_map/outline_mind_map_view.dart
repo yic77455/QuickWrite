@@ -112,7 +112,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   MindMapMeasuredTree? _dragTree;
   Offset _dragPointerViewport = Offset.zero;
   Offset _autoPanVelocity = Offset.zero;
-  late final Ticker _autoPanTicker = createTicker(_onAutoPanTick);
+  late final Ticker _autoPanTicker;
+
+  final Map<String, TextEditingController> _textControllers = {};
+  final Map<String, VoidCallback> _textListeners = {};
+  final Map<String, String> _textSnapshots = {};
 
   int? _dragPointerId;
   Offset? _dragStartGlobal;
@@ -134,18 +138,77 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   final FocusNode _focusNode = FocusNode();
 
   @override
+  void initState() {
+    super.initState();
+    _autoPanTicker = createTicker(_onAutoPanTick);
+    _syncTextListeners();
+  }
+
+  @override
   void didUpdateWidget(covariant OutlineMindMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.loading && !oldWidget.loading) _hasFitted = false;
     if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
+    _syncTextListeners();
   }
 
   @override
   void dispose() {
     _restoreEditorTimer?.cancel();
+    _clearTextListeners();
     _autoPanTicker.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _unlistenTextController(String id) {
+    final controller = _textControllers.remove(id);
+    final listener = _textListeners.remove(id);
+    if (controller != null && listener != null) controller.removeListener(listener);
+    _textSnapshots.remove(id);
+  }
+
+  void _clearTextListeners() {
+    for (final id in _textControllers.keys.toList()) {
+      _unlistenTextController(id);
+    }
+  }
+
+  void _syncTextListeners() {
+    final Set<String> ids = {};
+    void collect(OutlineNode node) {
+      ids.add(node.id);
+      for (final child in node.children) {
+        collect(child);
+      }
+    }
+    for (final root in widget.roots) {
+      collect(root);
+    }
+    for (final id in _textControllers.keys.toList()) {
+      if (!ids.contains(id)) _unlistenTextController(id);
+    }
+    for (final id in ids) {
+      final controller = widget.delegate.controllerFor(id);
+      if (controller == null) {
+        _unlistenTextController(id);
+        continue;
+      }
+      if (identical(_textControllers[id], controller)) continue;
+      _unlistenTextController(id);
+      void listener() => _onControllerTextChanged(id);
+      controller.addListener(listener);
+      _textControllers[id] = controller;
+      _textListeners[id] = listener;
+      _textSnapshots[id] = controller.text;
+    }
+  }
+
+  void _onControllerTextChanged(String id) {
+    final controller = _textControllers[id];
+    if (controller == null || controller.text == _textSnapshots[id]) return;
+    _textSnapshots[id] = controller.text;
+    if (mounted) setState(() {});
   }
 
   @override
@@ -154,6 +217,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return Container(color: widget.backgroundColor, child: _buildLoading());
     }
 
+    // 文本变化重排时沿用上次的左右分配，避免节点跳侧
+    final Map<String, bool> previousSides = {
+      for (final item in _lastLayout?.nodes ?? const <MindMapNodeLayout>[]) item.id: item.isLeft,
+    };
     final MindMapMeasuredTree? tree =
         _dragTree ??
         measureMindMap(
@@ -161,6 +228,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           title: widget.title,
           textOf: widget.textOf,
           colorScheme: widget.colorScheme,
+          previousSides: previousSides,
         );
 
     return Container(
@@ -386,6 +454,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         ? widget.colorScheme.primary
         : Colors.transparent;
 
+    // 编辑态补回输入框的光标预留宽度，使换行位置与预览一致
+    final Rect textRect = editing
+        ? Rect.fromLTRB(
+            item.textRect.left,
+            item.textRect.top,
+            item.textRect.right + MindMapLayoutConfig.textEditingCaretMargin,
+            item.textRect.bottom,
+          )
+        : item.textRect;
+
     final Widget card = Container(
       decoration: BoxDecoration(
         color: background,
@@ -404,12 +482,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               ]
             : null,
       ),
-      // 卡片、预览、编辑共用布局阶段算出的 textRect
+      // 卡片、预览、编辑共用同一文本矩形
       child: Stack(
         clipBehavior: Clip.none,
         children: [
           Positioned.fromRect(
-            rect: item.textRect,
+            rect: textRect,
             child: _buildNodeContent(item, editing),
           ),
           if (canToggle)
@@ -563,8 +641,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           colorScheme: widget.colorScheme,
           node: item.node,
         );
-        // 复用大纲行的富文本输入框，样式与行数与预览绘制保持一致
+        // 复用大纲行输入框，样式与行数与预览一致
         return OutlineNodeTextField(
+          edgeToEdge: true,
           node: item.node!,
           controller: controller,
           focusNode: focusNode,
@@ -726,6 +805,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         _cancelNodeDrag();
         return KeyEventResult.handled;
       }
+      return KeyEventResult.ignored;
+    }
+
+    // 输入框聚焦时按键交给输入框，避免退格删掉整个节点
+    final String? editingId = widget.delegate.editingNodeId;
+    if (editingId != null && (widget.delegate.focusNodeFor(editingId)?.hasFocus ?? false)) {
       return KeyEventResult.ignored;
     }
 
