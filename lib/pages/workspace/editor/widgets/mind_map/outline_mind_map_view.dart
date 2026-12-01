@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -32,6 +33,9 @@ class OutlineMindMapView extends StatefulWidget {
   /// 切换视图时继承的焦点节点，进入导图后居中显示
   final String? focusNodeId;
 
+  /// 选中节点集合，由编辑器持有：新建节点、撤销恢复等场景选框需要跟随焦点
+  final Set<String> selectedNodeIds;
+
   final MindMapLayoutDirection direction;
   final bool loading;
 
@@ -45,6 +49,7 @@ class OutlineMindMapView extends StatefulWidget {
     required this.delegate,
     this.controller,
     this.focusNodeId,
+    this.selectedNodeIds = const <String>{},
     this.direction = MindMapLayoutDirection.balanced,
     this.loading = false,
   });
@@ -158,6 +163,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   void initState() {
     super.initState();
     _autoPanTicker = createTicker(_onAutoPanTick);
+    _selectedNodeIds = Set.of(widget.selectedNodeIds);
     _syncTextListeners();
     widget.controller?.bind(_requestFocus);
     SettingsService.instance.addListener(_onSettingsChanged);
@@ -171,6 +177,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
       widget.controller?.bind(_requestFocus);
+    }
+    // 编辑器侧的选区变化（新建节点、撤销恢复）同步到视图，选框跟随焦点节点
+    if (!setEquals(widget.selectedNodeIds, oldWidget.selectedNodeIds)) {
+      _selectedNodeIds = Set.of(widget.selectedNodeIds);
     }
     _pruneExtraHeights();
     _syncTextListeners();

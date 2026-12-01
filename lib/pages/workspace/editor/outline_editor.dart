@@ -2862,9 +2862,7 @@ class OutlineEditorState extends State<OutlineEditor>
     }
 
     // 导图模式下先确保输入框挂载，焦点才能在帧末成功落到该节点
-    if (_viewMode == OutlineViewMode.mindMap && _mindMapEditingNodeId != focusedId) {
-      setState(() => _mindMapEditingNodeId = focusedId);
-    }
+    _syncMindMapFocusSelection(focusedId);
 
     // 同步请求焦点
     if (canRequestFocus) {
@@ -3134,9 +3132,7 @@ class OutlineEditorState extends State<OutlineEditor>
     if (focusNode == null || controller == null) return;
 
     // 导图模式先挂载输入框，再由帧末重试把焦点落到已附加的 FocusNode 上
-    if (_viewMode == OutlineViewMode.mindMap && _mindMapEditingNodeId != nodeId) {
-      setState(() => _mindMapEditingNodeId = nodeId);
-    }
+    _syncMindMapFocusSelection(nodeId);
     focusNode.requestFocus();
     final offset = moveCursorToEnd ? controller.text.length : 0;
     controller.selection = TextSelection.fromPosition(TextPosition(offset: offset));
@@ -3564,10 +3560,11 @@ class OutlineEditorState extends State<OutlineEditor>
         : null;
 
     // 焦点目标需在移除节点前确定并同步转移：当前节点销毁时焦点会回退到上一个聚焦过的
-    // 历史节点，留到帧末再聚焦会先闪到那个节点
-    final bool focusNextNode = focusNext && nextNodeId != null;
+    // 历史节点，留到帧末再聚焦会先闪到那个节点；导图删除后保持未选中，不再把焦点交给相邻节点
+    final bool mindMap = _viewMode == OutlineViewMode.mindMap;
+    final bool focusNextNode = !mindMap && focusNext && nextNodeId != null;
     final bool moveCursorToEnd = !focusNextNode;
-    final String? targetId = focusNextNode ? nextNodeId : previousNodeId;
+    final String? targetId = mindMap ? null : (focusNextNode ? nextNodeId : previousNodeId);
     if (targetId != null) {
       _transferFocusBeforeRemoval(targetId, moveCursorToEnd: moveCursorToEnd);
     }
@@ -3589,6 +3586,20 @@ class OutlineEditorState extends State<OutlineEditor>
     _focusNodes.remove(nodeToDelete.id);
     _nodeTileKeys.remove(nodeToDelete.id);
     _selectedNodeIds.remove(nodeToDelete.id);
+
+    // 导图删除后不把光标交给相邻节点，保持未选中状态
+    if (mindMap) {
+      _mindMapSelectedIds = {};
+      _mindMapEditingNodeId = null;
+      setState(() {});
+      _releaseTextInputFocus();
+      _mindMapController.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _endBatchAndNotify(description: '删除节点');
+      });
+      return;
+    }
 
     setState(() {});
 
@@ -3864,6 +3875,8 @@ class OutlineEditorState extends State<OutlineEditor>
     _collapseTextSelections();
     setState(() {
       _viewMode = next;
+      // 导图视图随切换重建，选框从空开始
+      _mindMapSelectedIds = {};
       // 导图模式未执行大纲定位，切回时直接恢复内容绘制
       if (next == OutlineViewMode.outline) {
         _deferContentPaint = false;
@@ -3932,10 +3945,20 @@ class OutlineEditorState extends State<OutlineEditor>
         '';
   }
 
+  /// 结束导图行内编辑，节点回到选中态
+  ///
+  /// 输入框保持挂载，与点选节点后的状态一致，再次点击可直接定位光标继续编辑。
   void _exitMindMapEdit() {
-    if (_mindMapEditingNodeId == null) return;
-    setState(() => _mindMapEditingNodeId = null);
+    final String? nodeId = _mindMapEditingNodeId;
+    if (nodeId == null) return;
     _releaseTextInputFocus();
+    // 光标归位到末尾，再次回车按「末尾」语义新建同级节点
+    final controller = _controllers[nodeId];
+    if (controller != null) {
+      controller.selection = TextSelection.collapsed(offset: controller.text.length);
+    }
+    // 键盘焦点交还画布，选中态下回车、Tab 等快捷键才能生效
+    _mindMapController.requestFocus();
   }
 
   /// 导图选中节点即挂载输入框，但不主动聚焦；再次点击由输入框接管光标定位
@@ -3951,6 +3974,20 @@ class OutlineEditorState extends State<OutlineEditor>
     if (previous != null && previous != next && _focusNodes[previous]?.hasFocus == true) {
       _releaseTextInputFocus();
     }
+  }
+
+  /// 导图模式下让选框跟随焦点节点，避免焦点已到新节点而选框停在旧节点
+  void _syncMindMapFocusSelection(String nodeId) {
+    if (_viewMode != OutlineViewMode.mindMap) return;
+    final bool matched =
+        _mindMapEditingNodeId == nodeId &&
+        _mindMapSelectedIds.length == 1 &&
+        _mindMapSelectedIds.contains(nodeId);
+    if (matched) return;
+    setState(() {
+      _mindMapEditingNodeId = nodeId;
+      _mindMapSelectedIds = {nodeId};
+    });
   }
 
   /// 导图命令统一入口，右键菜单与快捷栏后续可直接复用
@@ -7158,25 +7195,23 @@ class OutlineEditorState extends State<OutlineEditor>
       isCommand && isAlt && HardwareKeyboard.instance.isShiftPressed &&
       event.logicalKey == LogicalKeyboardKey.keyM;
 
-  /// 导图内编辑的 Tab/Enter 语义，返回 null 表示交由通用逻辑处理
+  /// 导图内编辑的按键语义：编辑中只处理文字，不改动节点结构
+  ///
+  /// 返回 null 表示交由通用逻辑处理。
   KeyEventResult? _onMindMapNodeKeyEvent(
-    KeyEvent event,
-    String nodeId, {
+    KeyEvent event, {
     required bool isShift,
     required bool isCommand,
     required bool isAlt,
   }) {
     if (isCommand || isAlt) return null;
+    // 回车只结束编辑回到选中态，新建节点留给选中态的回车
     if (event.logicalKey == LogicalKeyboardKey.enter && !isShift) {
-      _createSibling(nodeId);
+      _exitMindMapEdit();
       return KeyEventResult.handled;
     }
+    // 编辑中不新建下级、不调整层级，Tab 直接吞掉
     if (event.logicalKey == LogicalKeyboardKey.tab) {
-      if (isShift) {
-        _outdentNode(nodeId);
-      } else {
-        _createChildForMindMap(nodeId);
-      }
       return KeyEventResult.handled;
     }
     return null;
@@ -7447,9 +7482,9 @@ class OutlineEditorState extends State<OutlineEditor>
       _toggleTextStyle([nodeId], TextStyleFlags.toggleUnderline);
       return KeyEventResult.handled;
     }
-    // Ctrl/Cmd+=：将当前节点的样式应用到全部同级节点
+    // Ctrl/Cmd+=：将当前节点的样式应用到全部同级节点（导图编辑中只作用于当前节点）
     if (isCommand && !isAlt && event.logicalKey == LogicalKeyboardKey.equal) {
-      _applyStyleToSiblings(nodeId);
+      if (_viewMode != OutlineViewMode.mindMap) _applyStyleToSiblings(nodeId);
       return KeyEventResult.handled;
     }
 
@@ -7458,7 +7493,9 @@ class OutlineEditorState extends State<OutlineEditor>
     if (isAlt && !isCommand) {
       final level = OutlineShortcutKeys.headingLevelFromKey(event.logicalKey);
       if (level != null) {
-        final targetIds = isShift ? _getSiblingNodeIds(nodeId) : [nodeId];
+        final targetIds = isShift && _viewMode != OutlineViewMode.mindMap
+            ? _getSiblingNodeIds(nodeId)
+            : [nodeId];
         _setHeadingLevel(targetIds, level);
         return KeyEventResult.handled;
       }
@@ -7502,11 +7539,10 @@ class OutlineEditorState extends State<OutlineEditor>
       return KeyEventResult.handled;
     }
 
-    // 导图内编辑：Enter 新建同级，Tab 新建下级，Shift+Tab 提升
+    // 导图内编辑：回车结束编辑，Tab 不调整结构
     if (_viewMode == OutlineViewMode.mindMap) {
       final KeyEventResult? mapResult = _onMindMapNodeKeyEvent(
         event,
-        nodeId,
         isShift: isShift,
         isCommand: isCommand,
         isAlt: isAlt,
@@ -7553,7 +7589,7 @@ class OutlineEditorState extends State<OutlineEditor>
     }
 
     // Backspace/Delete：空节点删除，Delete 聚焦下一节点开头；Backspace 在文本开头时合并上一节点
-    // 有子节点的节点视为非空，不删除也不合并
+    // 有子节点的节点视为非空，不删除也不合并；导图编辑中不合并到上一节点
     if (event.logicalKey == LogicalKeyboardKey.backspace ||
         (event.logicalKey == LogicalKeyboardKey.delete && !isCommand && !isAlt && !isShift)) {
       final controller = _controllers[nodeId];
@@ -7564,7 +7600,8 @@ class OutlineEditorState extends State<OutlineEditor>
           if (controller.text.isEmpty) {
             _deleteNode(nodeId, focusNext: event.logicalKey == LogicalKeyboardKey.delete);
             return KeyEventResult.handled;
-          } else if (event.logicalKey == LogicalKeyboardKey.backspace &&
+          } else if (_viewMode != OutlineViewMode.mindMap &&
+              event.logicalKey == LogicalKeyboardKey.backspace &&
               controller.selection.baseOffset == 0) {
             _mergeWithPreviousNode(nodeId);
             return KeyEventResult.handled;
@@ -7575,6 +7612,8 @@ class OutlineEditorState extends State<OutlineEditor>
 
     // Ctrl/Cmd+A：全选当前主题，再次按下全选整个文档
     if (isCommand && event.logicalKey == LogicalKeyboardKey.keyA) {
+      // 导图编辑中只全选文字，不进入节点选区
+      if (_viewMode == OutlineViewMode.mindMap) return KeyEventResult.ignored;
       final controller = _controllers[nodeId];
       // 无节点选区时：先检查当前输入框文本是否已全选
       // 未全选则放行默认行为（全选文本），已全选则进入主题选区
@@ -8764,6 +8803,7 @@ class OutlineEditorState extends State<OutlineEditor>
             delegate: _buildMindMapDelegate(),
             controller: _mindMapController,
             focusNodeId: _mindMapEntryFocusId,
+            selectedNodeIds: _mindMapSelectedIds,
             loading: !_isContentReady,
           )
         : null;
