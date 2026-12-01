@@ -179,6 +179,7 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
                         ),
                   cursorColor: widget.colorScheme.primary,
                   scrollPadding: EdgeInsets.zero,
+                  selectAllOnFocus: false,
                   scrollPhysics: widget.maxLines != null ? const NeverScrollableScrollPhysics() : null,
                   selectionControls: Theme.of(context).platform == TargetPlatform.android
                       ? outlineNodeSelectionControls

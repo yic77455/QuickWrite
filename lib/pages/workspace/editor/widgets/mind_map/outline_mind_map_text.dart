@@ -25,6 +25,8 @@ TextStyle mindMapNodeTextStyle({
     fontSize: fontSize,
     fontWeight: isTitle ? FontWeight.w600 : FontWeight.w400,
     height: 1.4,
+    // 行高余量上下均分，避免字形在行框内偏下
+    leadingDistribution: TextLeadingDistribution.even,
     // inherit:false 的 TextStyle 必须带基线，否则 TextField 断言失败
     textBaseline: TextBaseline.alphabetic,
     color: isTitle

@@ -517,17 +517,20 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     final Widget? extra = _buildNodeExtra(item);
     final Widget textContent = _buildNodeContent(item, editing);
+    final double borderWidth = isDropInside || floating ? 2 : MindMapLayoutConfig.nodeBorderWidth;
     // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
     final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
+    // 边框会被 Container 并入内边距，需从内边距中扣除，卡片高度才与布局矩形一致
+    final double textBottomInset =
+        MindMapLayoutConfig.nodeBorderReserve +
+        MindMapLayoutConfig.nodePaddingV +
+        item.textOpticalShift;
 
     final Widget card = Container(
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: borderColor,
-          width: isDropInside || floating ? 2 : MindMapLayoutConfig.nodeBorderWidth,
-        ),
+        border: Border.all(color: borderColor, width: borderWidth),
         boxShadow: floating
             ? [
                 BoxShadow(
@@ -544,10 +547,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         children: [
           Padding(
             padding: EdgeInsets.only(
-              left: textRect.left,
-              right: cardRightPadding,
-              top: textRect.top,
-              bottom: MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingV,
+              left: math.max(0, textRect.left - borderWidth),
+              right: math.max(0, cardRightPadding - borderWidth),
+              top: math.max(0, textRect.top - borderWidth),
+              bottom: math.max(0, textBottomInset - borderWidth),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -578,13 +581,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           if (canToggle)
             Positioned(
               left: item.isLeft
-                  ? MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingH
+                  ? MindMapLayoutConfig.nodeBorderReserve +
+                        MindMapLayoutConfig.nodePaddingH -
+                        borderWidth
                   : null,
               right: item.isLeft
                   ? null
-                  : MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingH,
+                  : MindMapLayoutConfig.nodeBorderReserve +
+                        MindMapLayoutConfig.nodePaddingH -
+                        borderWidth,
               // 折叠按钮与首行文本垂直对齐，避免卡片变高后按钮下沉到附加内容处
-              top: textRect.top + textRect.height / 2 - 8,
+              top: textRect.top + textRect.height / 2 - 8 - borderWidth,
               child: _buildCollapseButton(item),
             ),
         ],
@@ -913,7 +920,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Widget _buildHint() {
     final String text = PlatformCapabilities.isMobile
         ? '长按节点拖动 · 双指缩放'
-        : '拖动节点移动 · 拖动空白平移 · Shift+拖动框选 · 滚轮缩放 · 右键更多';
+        : '鼠标左键拖动画布 · Shift+鼠标左键拖动框选 · 长按节点抓起 · 滚轮缩放 · 右键更多';
     return IgnorePointer(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1024,6 +1031,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return KeyEventResult.ignored;
     }
 
+    // 方向键只在选中态切换选中节点，其余情况吞掉按键，避免焦点被带出画布
+    if (_isArrowKey(event.logicalKey)) return _handleArrowKey(event);
+
     if (event is! KeyDownEvent || widget.delegate.readOnly || _selectedNodeIds.length != 1) {
       return KeyEventResult.ignored;
     }
@@ -1056,11 +1066,115 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       _startEditing(nodeId);
       return KeyEventResult.handled;
     }
+    if (event.logicalKey == LogicalKeyboardKey.space) {
+      _startEditing(nodeId);
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       _updateSelection({});
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  static bool _isArrowKey(LogicalKeyboardKey key) =>
+      key == LogicalKeyboardKey.arrowUp ||
+      key == LogicalKeyboardKey.arrowDown ||
+      key == LogicalKeyboardKey.arrowLeft ||
+      key == LogicalKeyboardKey.arrowRight;
+
+  /// 方向键切换选中节点
+  ///
+  /// 未选中节点或带修饰键时不做任何处理，但同样吞掉按键，
+  /// 否则按键会冒泡到上层被当作焦点切换，把焦点移出画布。
+  KeyEventResult _handleArrowKey(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.handled;
+    if (_selectedNodeIds.length != 1) return KeyEventResult.handled;
+    if (HardwareKeyboard.instance.isShiftPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.handled;
+    }
+    final String? next = _neighborNodeId(_selectedNodeIds.first, event.logicalKey);
+    if (next == null) return KeyEventResult.handled;
+    _focusNode.requestFocus();
+    _updateSelection({next});
+    _ensureNodeVisible(next);
+    return KeyEventResult.handled;
+  }
+
+  /// 按方向找相邻节点
+  ///
+  /// 上下取同侧同层（同一列）中纵向最近的节点，兄弟节点自然优先；
+  /// 左右向外取子节点、向内取父节点，父节点是中心主题时不再移动。
+  String? _neighborNodeId(String fromId, LogicalKeyboardKey key) {
+    final MindMapLayout? layout = _lastLayout;
+    final MindMapNodeLayout? from = layout?.byId[fromId];
+    if (layout == null || from == null || from.isTitle) return null;
+
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      final bool upward = key == LogicalKeyboardKey.arrowUp;
+      MindMapNodeLayout? nearest;
+      double nearestDistance = double.infinity;
+      for (final node in layout.nodes) {
+        if (node.isTitle || node.id == from.id) continue;
+        if (node.depth != from.depth || node.isLeft != from.isLeft) continue;
+        final double distance = upward
+            ? from.rect.center.dy - node.rect.center.dy
+            : node.rect.center.dy - from.rect.center.dy;
+        if (distance <= 0 || distance >= nearestDistance) continue;
+        nearest = node;
+        nearestDistance = distance;
+      }
+      return nearest?.id;
+    }
+
+    final bool outward =
+        key == (from.isLeft ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight);
+    if (outward) {
+      MindMapNodeLayout? nearest;
+      double nearestDistance = double.infinity;
+      for (final node in layout.nodes) {
+        if (node.parentId != from.id) continue;
+        final double distance = (node.rect.center.dy - from.rect.center.dy).abs();
+        if (distance >= nearestDistance) continue;
+        nearest = node;
+        nearestDistance = distance;
+      }
+      return nearest?.id;
+    }
+
+    final MindMapNodeLayout? parent = layout.byId[from.parentId];
+    return parent == null || parent.isTitle ? null : parent.id;
+  }
+
+  /// 选中节点不在视口内时平移画布，使其完整可见
+  void _ensureNodeVisible(String nodeId) {
+    final MindMapNodeLayout? node = _lastLayout?.byId[nodeId];
+    final Size viewport = _viewportSize;
+    if (node == null || viewport.isEmpty) return;
+    const double margin = 32;
+    final Rect rect = Rect.fromLTRB(
+      node.rect.left * _scale + _offset.dx,
+      node.rect.top * _scale + _offset.dy,
+      node.rect.right * _scale + _offset.dx,
+      node.rect.bottom * _scale + _offset.dy,
+    );
+    double dx = 0;
+    double dy = 0;
+    if (rect.left < margin) {
+      dx = margin - rect.left;
+    } else if (rect.right > viewport.width - margin) {
+      dx = viewport.width - margin - rect.right;
+    }
+    if (rect.top < margin) {
+      dy = margin - rect.top;
+    } else if (rect.bottom > viewport.height - margin) {
+      dy = viewport.height - margin - rect.bottom;
+    }
+    if (dx == 0 && dy == 0) return;
+    setState(() => _offset += Offset(dx, dy));
   }
 
   /// 滚轮缩放是否让位：编辑节点或右键菜单打开时，滚轮交给输入框与菜单

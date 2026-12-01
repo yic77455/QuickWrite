@@ -3262,8 +3262,8 @@ class OutlineEditorState extends State<OutlineEditor>
   ///   无子节点时新节点在下方承载后半部分；
   /// - 光标在末尾：有子节点时在子节点列表开头插入新子节点，无子节点时在下方插入同级空节点。
   ///
-  /// 空白且无子节点的节点位于同级末尾时，换行改为提升该节点的层级。
-  void _createSibling(String nodeId) {
+  /// [promoteEmptyNode] 控制空白末尾节点是否提升层级，仅大纲模式为 true。
+  void _createSibling(String nodeId, {bool promoteEmptyNode = true}) {
     final location = _findLocation(nodeId);
     if (location == null) return;
 
@@ -3275,7 +3275,7 @@ class OutlineEditorState extends State<OutlineEditor>
     final hasChildren = currentNode.children.isNotEmpty;
 
     // 空白节点位于同级末尾时，换行视为提升该空行的层级，而不是继续新增同级空节点
-    if (text.isEmpty && !hasChildren && location.index == siblings.length - 1) {
+    if (promoteEmptyNode && text.isEmpty && !hasChildren && location.index == siblings.length - 1) {
       final canOutdent = location.parent != null && !_isTopicTopLevelNode(nodeId);
       if (canOutdent) {
         _outdentNode(nodeId);
@@ -3997,7 +3997,7 @@ class OutlineEditorState extends State<OutlineEditor>
       case MindMapNodeAction.edit:
         _focusNodeWithSelection(nodeId, moveCursorToEnd: true, ensureVisible: false);
       case MindMapNodeAction.createSibling:
-        _createSibling(nodeId);
+        _createSibling(nodeId, promoteEmptyNode: false);
       case MindMapNodeAction.createChild:
         _createChildForMindMap(nodeId);
       case MindMapNodeAction.indent:

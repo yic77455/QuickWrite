@@ -38,6 +38,9 @@ class MindMapNodeLayout {
   /// 卡片内的文本矩形，预览与编辑共用同一个坐标与尺寸
   final Rect textRect;
 
+  /// 文本相对行框中心上移的距离，供卡片内边距还原同一偏移
+  final double textOpticalShift;
+
   /// 是否存在子节点（含已折叠的）
   final bool hasChildren;
 
@@ -61,6 +64,7 @@ class MindMapNodeLayout {
     required this.rect,
     required this.lineCount,
     required this.textRect,
+    required this.textOpticalShift,
     required this.hasChildren,
     required this.isExpanded,
     required this.isTitle,
@@ -160,6 +164,12 @@ class MindMapLayoutConfig {
 
   /// 节点文本最大行数
   static const int maxTextLines = 12;
+
+  /// 文本视觉居中补偿系数：中文字形中心略低于行框中心，按字号比例上移回补
+  static const double textOpticalShiftRatio = 0.03;
+
+  /// 文本在卡片内需要上移的距离，使字形在卡片中视觉居中
+  static double textOpticalShift(double fontSize) => fontSize * textOpticalShiftRatio;
 
   /// 由卡片实际宽度反推文本区宽度，供预览与编辑态共用
   static double contentWidth(double cardWidth, {required bool hasChildren}) => math.max(
@@ -464,7 +474,14 @@ MindMapLayout _placeMindMap(
         (measure.hasChildren && !measure.isTitle && measure.isLeft
             ? MindMapLayoutConfig.collapseButtonSpace
             : 0);
-    final double textTop = MindMapLayoutConfig.nodeBorderReserve + MindMapLayoutConfig.nodePaddingV;
+    // 字形在行框内偏低，文本区整体上移补偿量，卡片高度保持不变
+    final double opticalShift = MindMapLayoutConfig.textOpticalShift(
+      measure.textSpan.style?.fontSize ?? 16,
+    );
+    final double textTop =
+        MindMapLayoutConfig.nodeBorderReserve +
+        MindMapLayoutConfig.nodePaddingV -
+        opticalShift;
     final double extraHeight = measure.extraHeight;
     final double textHeight = math.max(
       1,
@@ -489,6 +506,7 @@ MindMapLayout _placeMindMap(
       ),
       lineCount: measure.lineCount,
       textRect: Rect.fromLTWH(textLeft, textTop, contentWidth, textHeight),
+      textOpticalShift: opticalShift,
       hasChildren: measure.hasChildren,
       isExpanded: measure.node?.isExpanded ?? true,
       isTitle: measure.isTitle,
