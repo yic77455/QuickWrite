@@ -2735,7 +2735,18 @@ class OutlineEditorState extends State<OutlineEditor>
   void applyUndoSnapshot(OutlineTreeSnapshot snapshot) {
     // 备注内容变化时，撤销/恢复的落点应是备注区；记录变化前的备注文本用于定位光标
     final String? noteNodeId = snapshot.noteEditingNodeId;
-    final String noteBefore = noteNodeId == null ? '' : (_findNode(noteNodeId)?.note ?? '');
+    final OutlineNode? previousNoteNode = noteNodeId == null ? null : _findNode(noteNodeId);
+    final String noteBefore = previousNoteNode?.note ?? '';
+    final OutlineNode? snapshotNoteNode =
+        noteNodeId == null ? null : _findNodeInRoots(snapshot.roots, noteNodeId);
+    final bool noteChanged = previousNoteNode != null &&
+        snapshotNoteNode != null &&
+        previousNoteNode.note != snapshotNoteNode.note;
+
+    // 导图下主题正文未变化时只选中主题，不把光标放进输入框
+    final bool selectTopicOnly = _viewMode == OutlineViewMode.mindMap &&
+        !noteChanged &&
+        _isMindMapTopicOnlyChange(snapshot);
 
     // 深拷贝快照中的树，避免后续修改污染原快照
     // （applyUndoSnapshot 后，_roots 会持有节点引用，onChanged 等回调会直接修改节点，
@@ -2762,7 +2773,7 @@ class OutlineEditorState extends State<OutlineEditor>
     // 快照记录着备注编辑状态且备注文本确实变化时，把焦点交还给该备注区；
     // 其余情况收起备注，焦点跟随正文节点
     final OutlineNode? noteNode = noteNodeId == null ? null : _findNode(noteNodeId);
-    final bool focusNote = noteNode != null && noteNode.note != noteBefore;
+    final bool focusNote = noteChanged && noteNode != null;
     final bool noteEditorSwitched = _noteEditingNodeId != (focusNote ? noteNodeId : null);
     _noteEditingNodeId = focusNote ? noteNodeId : null;
 
@@ -2779,7 +2790,7 @@ class OutlineEditorState extends State<OutlineEditor>
       );
     } else {
       // 同步恢复焦点和选区，不依赖 post-frame，避免多次撤销/重做时回调交叉
-      _restoreFocusFromSnapshot(snapshot);
+      _restoreFocusFromSnapshot(snapshot, selectTopicOnly: selectTopicOnly);
     }
     // 撤销可能移除正在编辑的表格等控件，焦点丢失时交还编辑器保证快捷键可用
     _restoreEditorFocusIfIdle();
@@ -2836,11 +2847,32 @@ class OutlineEditorState extends State<OutlineEditor>
     return afterText.length - suffixLength;
   }
 
+  /// 在指定树中查找节点
+  OutlineNode? _findNodeInRoots(List<OutlineNode> roots, String id) {
+    for (final node in roots) {
+      if (node.id == id) return node;
+      final found = _findNodeInRoots(node.children, id);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  /// 导图快照的目标节点正文未变时视为主题级变动
+  bool _isMindMapTopicOnlyChange(OutlineTreeSnapshot snapshot) {
+    final String? focusedId = snapshot.focusedNodeId;
+    if (focusedId == null) return false;
+    final OutlineNode? current = _findNode(focusedId);
+    final OutlineNode? target = _findNodeInRoots(snapshot.roots, focusedId);
+    final String? currentText = _controllers[focusedId]?.text ?? current?.text;
+    final String? targetText = target?.text;
+    return currentText == null || targetText == null || currentText == targetText;
+  }
+
   /// 从快照恢复焦点和文本选区
   ///
   /// 同步执行焦点请求和选区设置，确保撤销/重做后光标位置正确。
   /// 同时注册一个 post-frame 回调作为兜底，防止 TextField 内部行为覆盖选区。
-  void _restoreFocusFromSnapshot(OutlineTreeSnapshot snapshot) {
+  void _restoreFocusFromSnapshot(OutlineTreeSnapshot snapshot, {bool selectTopicOnly = false}) {
     // 移动端不主动唤起输入法，仅在桌面端恢复焦点，移动端只恢复选区
     final bool canRequestFocus = !PlatformCapabilities.isMobile;
     final focusedId = snapshot.focusedNodeId;
@@ -2864,6 +2896,13 @@ class OutlineEditorState extends State<OutlineEditor>
 
     // 导图模式下先确保输入框挂载，焦点才能在帧末成功落到该节点
     _syncMindMapFocusSelection(focusedId);
+
+    // 主题级变动只选中主题，焦点留给画布
+    if (selectTopicOnly) {
+      _releaseTextInputFocus();
+      _mindMapController.requestFocus();
+      return;
+    }
 
     // 同步请求焦点
     if (canRequestFocus) {
@@ -3263,20 +3302,39 @@ class OutlineEditorState extends State<OutlineEditor>
   ///   无子节点时新节点在下方承载后半部分；
   /// - 光标在末尾：有子节点时在子节点列表开头插入新子节点，无子节点时在下方插入同级空节点。
   ///
-  /// [promoteEmptyNode] 控制空白末尾节点是否提升层级，仅大纲模式为 true。
-  void _createSibling(String nodeId, {bool promoteEmptyNode = true}) {
+  /// [mindMapMode] 为 true 时忽略光标位置，始终在当前主题后新建同级空主题。
+  void _createSibling(String nodeId, {bool mindMapMode = false}) {
     final location = _findLocation(nodeId);
     if (location == null) return;
 
     final siblings = location.parent?.children ?? _roots;
     final currentNode = siblings[location.index];
     final controller = _controllers[nodeId]!;
+
+    // 导图回车与大纲的光标就近规则无关，避免有子主题时误建子节点
+    if (mindMapMode) {
+      _focusNodes[nodeId]?.unfocus();
+      _undoManager.beginBatch();
+      final newNode = _createNode('');
+      _ensureResources(newNode);
+      siblings.insert(location.index + 1, newNode);
+
+      _scheduleRevealBeforePaint(newNode.id);
+      setState(() {});
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _focusNodeWithSelection(newNode.id, moveCursorToEnd: false);
+        _endBatchAndNotify(description: '创建同级节点', focusNodeId: newNode.id, focusSelection: _selectionAtStart());
+      });
+      return;
+    }
+
     final selection = controller.selection;
     final text = controller.text;
     final hasChildren = currentNode.children.isNotEmpty;
 
     // 空白节点位于同级末尾时，换行视为提升该空行的层级，而不是继续新增同级空节点
-    if (promoteEmptyNode && text.isEmpty && !hasChildren && location.index == siblings.length - 1) {
+    if (text.isEmpty && !hasChildren && location.index == siblings.length - 1) {
       final canOutdent = location.parent != null && !_isTopicTopLevelNode(nodeId);
       if (canOutdent) {
         _outdentNode(nodeId);
@@ -3533,19 +3591,22 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 删除节点
   ///
-  /// 子节点提升到当前节点的位置。
-  /// 最后一个无子节点的根节点不可删除，始终保持至少一个节点存在。
+  /// 导图模式连同全部子孙节点一起删除；大纲模式只在空节点上调用，仅删除自身。
+  /// 始终保持至少一个节点存在。
   void _deleteNode(String nodeId, {bool focusNext = false}) {
     final location = _findLocation(nodeId);
     if (location == null) return;
 
+    final bool mindMap = _viewMode == OutlineViewMode.mindMap;
     final siblings = location.parent?.children ?? _roots;
     if (siblings.isEmpty) return;
 
     final nodeToDelete = siblings[location.index];
 
-    // 最后一个无子节点的根节点不可删除，始终保持至少一个节点存在
-    if (location.parent == null && nodeToDelete.children.isEmpty && _roots.length == 1) {
+    // 导图递归删除会清空整棵树时保留最后一个根节点；大纲模式仅禁止删除无子节点的孤根
+    if (location.parent == null &&
+        _roots.length == 1 &&
+        (mindMap || nodeToDelete.children.isEmpty)) {
       return;
     }
 
@@ -3562,7 +3623,6 @@ class OutlineEditorState extends State<OutlineEditor>
 
     // 焦点目标需在移除节点前确定并同步转移：当前节点销毁时焦点会回退到上一个聚焦过的
     // 历史节点，留到帧末再聚焦会先闪到那个节点；导图删除后保持未选中，不再把焦点交给相邻节点
-    final bool mindMap = _viewMode == OutlineViewMode.mindMap;
     final bool focusNextNode = !mindMap && focusNext && nextNodeId != null;
     final bool moveCursorToEnd = !focusNextNode;
     final String? targetId = mindMap ? null : (focusNextNode ? nextNodeId : previousNodeId);
@@ -3570,23 +3630,17 @@ class OutlineEditorState extends State<OutlineEditor>
       _transferFocusBeforeRemoval(targetId, moveCursorToEnd: moveCursorToEnd);
     }
 
-    // 将子节点提升到当前节点的位置
-    siblings.removeAt(location.index);
-    for (int i = 0; i < nodeToDelete.children.length; i++) {
-      siblings.insert(location.index + i, nodeToDelete.children[i]);
+    if (mindMap) {
+      // 导图删除主题时连同全部子孙节点一起移除
+      final Set<String> deletedIds = _collectSubtreeIds(nodeId).toSet();
+      siblings.removeWhere((node) => deletedIds.contains(node.id));
+      for (final id in deletedIds) {
+        _releaseNodeResources(id);
+      }
+    } else {
+      siblings.removeAt(location.index);
+      _releaseNodeResources(nodeId);
     }
-
-    // 释放被删除节点的资源（子节点资源保留，因为子节点被提升了）
-    final deletedController = _controllers[nodeToDelete.id];
-    if (deletedController != null) {
-      _undoManager.unregisterController(nodeToDelete.id, deletedController);
-      deletedController.dispose();
-      _controllers.remove(nodeToDelete.id);
-    }
-    _focusNodes[nodeToDelete.id]?.dispose();
-    _focusNodes.remove(nodeToDelete.id);
-    _nodeTileKeys.remove(nodeToDelete.id);
-    _selectedNodeIds.remove(nodeToDelete.id);
 
     // 导图删除后不把光标交给相邻节点，保持未选中状态
     if (mindMap) {
@@ -3634,6 +3688,20 @@ class OutlineEditorState extends State<OutlineEditor>
         _endBatchAndNotify(description: '删除节点');
       });
     }
+  }
+
+  /// 释放节点对应的控制器、焦点与选区资源
+  void _releaseNodeResources(String id) {
+    final controller = _controllers[id];
+    if (controller != null) {
+      _undoManager.unregisterController(id, controller);
+      controller.dispose();
+      _controllers.remove(id);
+    }
+    _focusNodes[id]?.dispose();
+    _focusNodes.remove(id);
+    _nodeTileKeys.remove(id);
+    _selectedNodeIds.remove(id);
   }
 
   /// 移除节点前把焦点同步交给目标节点
@@ -4006,7 +4074,7 @@ class OutlineEditorState extends State<OutlineEditor>
       case MindMapNodeAction.edit:
         _focusNodeWithSelection(nodeId, moveCursorToEnd: true, ensureVisible: false);
       case MindMapNodeAction.createSibling:
-        _createSibling(nodeId, promoteEmptyNode: false);
+        _createSibling(nodeId, mindMapMode: true);
       case MindMapNodeAction.createChild:
         _createChildForMindMap(nodeId);
       case MindMapNodeAction.indent:
