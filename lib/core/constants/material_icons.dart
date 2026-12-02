@@ -27,4 +27,5 @@ class MaterialIcons {
   static const IconData view_column = IconData(0xe8ec, fontFamily: 'MaterialIconsRounded');
   static const IconData book_4 = IconData(0xf53c, fontFamily: 'MaterialIconsRounded');
   static const IconData account_tree = IconData(0xe97a, fontFamily: 'MaterialIconsRounded');
+  static const IconData flowchart = IconData(0xf38d, fontFamily: 'MaterialIconsRounded');
 }

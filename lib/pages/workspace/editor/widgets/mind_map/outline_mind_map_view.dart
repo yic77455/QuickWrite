@@ -36,6 +36,9 @@ class OutlineMindMapView extends StatefulWidget {
   /// 切换视图时继承的焦点节点，进入导图后居中显示
   final String? focusNodeId;
 
+  /// 当前进入的主题节点 ID，切换主题时重新适应画布
+  final String? rootNodeId;
+
   /// 新建主题的节点 ID：重排后把该节点摆到参考主题旧位置的下方并保证可见
   final String? revealNodeId;
 
@@ -55,6 +58,7 @@ class OutlineMindMapView extends StatefulWidget {
     required this.delegate,
     this.controller,
     this.focusNodeId,
+    this.rootNodeId,
     this.revealNodeId,
     this.selectedNodeIds = const <String>{},
     this.direction = MindMapLayoutDirection.balanced,
@@ -236,6 +240,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _contentRevision++;
     if (widget.loading && !oldWidget.loading) _hasFitted = false;
     if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
+    // 进入或退出主题后整张图已换掉，重新适应画布
+    if (widget.rootNodeId != oldWidget.rootNodeId) {
+      _hasFitted = false;
+      _focusCentered = true;
+    }
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
       widget.controller?.bind(

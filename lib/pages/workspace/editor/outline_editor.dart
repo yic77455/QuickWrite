@@ -1001,6 +1001,8 @@ class OutlineEditorState extends State<OutlineEditor>
       _selectAllLevel = 0;
       _selectionAnchorIndex = null;
       _lastFocusedNodeId = null;
+      _mindMapSelectedIds = {};
+      _mindMapEditingNodeId = null;
     });
     // 主题切换改变了可见节点行，丢弃进行中的折叠动画，避免残留过渡
     _clearFoldAnimations();
@@ -3949,9 +3951,8 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    // 导图始终展示整棵树，节点树模式只处理当前主题视图
-    final roots = _viewMode == OutlineViewMode.mindMap ? _roots : _visibleRoots;
-    for (final root in roots) {
+    // 导图与节点树都只处理当前主题视图
+    for (final root in _visibleRoots) {
       walk(root);
     }
     setState(() {});
@@ -3969,9 +3970,8 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    // 导图始终展示整棵树，节点树模式只处理当前主题视图
-    final roots = _viewMode == OutlineViewMode.mindMap ? _roots : _visibleRoots;
-    for (final root in roots) {
+    // 导图与节点树都只处理当前主题视图
+    for (final root in _visibleRoots) {
       walk(root);
     }
     setState(() {});
@@ -4180,9 +4180,9 @@ class OutlineEditorState extends State<OutlineEditor>
     final siblings = location.parent?.children ?? _roots;
     final node = siblings.removeAt(originalIndex);
 
-    // 落到中心主题：提升为一级分支
+    // 落到中心主题：提升为当前视图的一级分支
     if (target.targetNodeId == kMindMapTitleNodeId) {
-      _roots.insert(target.insertIndex.clamp(0, _roots.length), node);
+      _visibleRoots.insert(target.insertIndex.clamp(0, _visibleRoots.length), node);
       setState(() {});
       _endBatchAndNotify(
         description: '拖拽排序节点',
@@ -4321,10 +4321,9 @@ class OutlineEditorState extends State<OutlineEditor>
     final bool hasMultiSelection = _mindMapSelectedIds.length > 1;
     return [
       ContextMenuItem(
-        labelText: '编辑主题',
-        icon: Icons.edit_outlined,
-        enabled: editable,
-        onTap: () => _performMindMapAction(MindMapNodeAction.edit, nodeId),
+        labelText: '进入主题',
+        icon: MaterialIcons.flowchart,
+        onTap: () => _performMindMapAction(MindMapNodeAction.focusTopic, nodeId),
       ),
       ContextMenuItem(
         labelText: '添加同级主题',
@@ -6434,7 +6433,7 @@ class OutlineEditorState extends State<OutlineEditor>
     if (selectedId != null && parent == null) return;
 
     _undoManager.beginBatch();
-    final List<OutlineNode> siblings = parent?.children ?? _roots;
+    final List<OutlineNode> siblings = parent?.children ?? _visibleRoots;
     for (final newNode in pastedNodes) {
       _ensureResourcesForNode(newNode);
       siblings.add(newNode);
@@ -9027,12 +9026,15 @@ class OutlineEditorState extends State<OutlineEditor>
     final bool enableEditorSelection = !PlatformCapabilities.isMobile;
 
     // 思维导图视图按需构建，节点树模式下返回 null
+    final OutlineNode? focusNode = _focusNode;
     final Widget? mindMapView = _viewMode == OutlineViewMode.mindMap
         ? OutlineMindMapView(
             colorScheme: colorScheme,
             backgroundColor: editorAreaColor,
-            title: _titleController.text,
-            roots: _roots,
+            // 进入主题后以该主题为中心主题，只展示它的子主题
+            title: focusNode == null ? _titleController.text : _nodeDisplayText(focusNode),
+            roots: _visibleRoots,
+            rootNodeId: _focusNodeId,
             textOf: _nodeDisplayText,
             delegate: _buildMindMapDelegate(),
             controller: _mindMapController,
@@ -9069,7 +9071,7 @@ class OutlineEditorState extends State<OutlineEditor>
             settingsButtonKey: _settingsButtonKey,
             isSettingsCardVisible: _isSettingsCardVisible,
             onOpenSettings: _showSettingsCard,
-            topicPath: _viewMode == OutlineViewMode.outline ? _breadcrumbTitles : const [],
+            topicPath: _breadcrumbTitles,
             onTopicPathTap: _onBreadcrumbTap,
           ),
           // 大纲列表 / 思维导图视图
