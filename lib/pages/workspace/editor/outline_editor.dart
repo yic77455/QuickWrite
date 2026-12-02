@@ -7382,6 +7382,23 @@ class OutlineEditorState extends State<OutlineEditor>
     if (widget.readOnly || event is! KeyDownEvent) return null;
     final LogicalKeyboardKey key = event.logicalKey;
 
+    // 单独按下修饰键不应影响文字选区
+    final Set<LogicalKeyboardKey> modifierKeys = {
+      LogicalKeyboardKey.control,
+      LogicalKeyboardKey.controlLeft,
+      LogicalKeyboardKey.controlRight,
+      LogicalKeyboardKey.alt,
+      LogicalKeyboardKey.altLeft,
+      LogicalKeyboardKey.altRight,
+      LogicalKeyboardKey.shift,
+      LogicalKeyboardKey.shiftLeft,
+      LogicalKeyboardKey.shiftRight,
+      LogicalKeyboardKey.meta,
+      LogicalKeyboardKey.metaLeft,
+      LogicalKeyboardKey.metaRight,
+    };
+    if (modifierKeys.contains(key)) return null;
+
     // Ctrl/Cmd+C / X / V：复制、剪切、粘贴主题；粘贴在无选中时也要可用
     if (isCommand && !isAlt && !isShift) {
       if (key == LogicalKeyboardKey.keyC) {
@@ -7401,30 +7418,33 @@ class OutlineEditorState extends State<OutlineEditor>
     final List<String> targetIds = _mindMapTargetNodeIds;
     if (targetIds.isEmpty) return null;
     final bool isSingle = targetIds.length == 1;
-    // 导图格式快捷键作用于整个节点，先收起残留的文字选区
-    if (isSingle) _collapseMindMapTextSelection(targetIds.first);
+    // 导图格式快捷键作用于整个节点，只在快捷键命中时收起残留的文字选区
+    KeyEventResult handledShortcut() {
+      if (isSingle) _collapseMindMapTextSelection(targetIds.first);
+      return KeyEventResult.handled;
+    }
 
     // Ctrl/Cmd+B / I / U：加粗、斜体、下划线；Ctrl/Cmd+Enter：删除线；Ctrl/Cmd+=：应用样式到同级
     if (isCommand && !isAlt) {
       if (key == LogicalKeyboardKey.keyB) {
         _toggleTextStyle(targetIds, TextStyleFlags.toggleBold);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (key == LogicalKeyboardKey.keyI) {
         _toggleTextStyle(targetIds, TextStyleFlags.toggleItalic);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (key == LogicalKeyboardKey.keyU) {
         _toggleTextStyle(targetIds, TextStyleFlags.toggleUnderline);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (key == LogicalKeyboardKey.enter) {
         _toggleTextStyle(targetIds, TextStyleFlags.toggleStrikethrough);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (key == LogicalKeyboardKey.equal && isSingle) {
         _applyStyleToSiblings(targetIds.first);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
     }
 
@@ -7434,7 +7454,7 @@ class OutlineEditorState extends State<OutlineEditor>
       if (level != null) {
         final List<String> ids = isSingle && isShift ? _getSiblingNodeIds(targetIds.first) : targetIds;
         _setHeadingLevel(ids, level);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (OutlineShortcutKeys.isColorLetterKey(key)) {
         if (OutlineShortcutKeys.isClearColorKey(key)) {
@@ -7442,7 +7462,7 @@ class OutlineEditorState extends State<OutlineEditor>
         } else {
           _applyColor(targetIds, foregroundColor: OutlineShortcutKeys.foregroundColor(key));
         }
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
     }
 
@@ -7454,11 +7474,11 @@ class OutlineEditorState extends State<OutlineEditor>
         } else {
           _applyColor(targetIds, backgroundColor: OutlineShortcutKeys.backgroundColor(key));
         }
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (OutlineShortcutKeys.isTableKey(key)) {
         if (isSingle) _insertTableForNode(targetIds.first);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
     }
 
@@ -7466,11 +7486,11 @@ class OutlineEditorState extends State<OutlineEditor>
     if (isCommand && !isAlt) {
       if (OutlineShortcutKeys.isKeywordKey(key)) {
         if (isSingle) _showKeywordCard(targetIds.first);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (OutlineShortcutKeys.isLinkKey(key)) {
         if (isSingle) _showLinkDialog(targetIds.first);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
     }
 
@@ -7478,11 +7498,11 @@ class OutlineEditorState extends State<OutlineEditor>
     if (!isCommand && key == LogicalKeyboardKey.enter) {
       if (isShift && !isAlt) {
         if (isSingle) _startNoteEditing(targetIds.first);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
       if (isAlt && !isShift) {
         if (isSingle) _pickImageForNode(targetIds.first);
-        return KeyEventResult.handled;
+        return handledShortcut();
       }
     }
 
