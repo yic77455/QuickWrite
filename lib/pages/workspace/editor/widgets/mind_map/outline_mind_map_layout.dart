@@ -200,8 +200,8 @@ class MindMapLayoutConfig {
   /// 文档标题节点的固定 ID
   static const String titleNodeId = kMindMapTitleNodeId;
 
-  /// 相邻层级之间的水平间距
-  static const double horizontalGap = 48;
+  /// 相邻层级之间的水平间距（即连接线长度）
+  static const double horizontalGap = 24;
 
   /// 同级节点之间的垂直间距
   static const double verticalGap = 12;
@@ -230,31 +230,30 @@ class MindMapLayoutConfig {
   /// 卡片最小宽度按一个中文字符计算
   static const String minWidthSample = '中';
 
-  static String? _minWidthKey;
-  static double _minWidthValue = 0;
-  static double get minNodeWidth {
+  static final Map<String, double> _minWidthCache = {};
+  static double minNodeWidth(int depth) {
     final SettingsService settings = SettingsService.instance;
-    final String key = '${settings.outlineFontFamily}/${settings.outlineFontSize}';
-    if (key != _minWidthKey) {
+    final String key = '${settings.outlineFontFamily}/${settings.outlineFontSize}/$depth';
+    return _minWidthCache.putIfAbsent(key, () {
+      final double fontSize = math.max(
+        10.0,
+        settings.outlineFontSize * mindMapDepthFontScale(depth),
+      );
       final TextPainter painter = TextPainter(
         text: TextSpan(
           text: minWidthSample,
-          style: TextStyle(
-            fontFamily: settings.outlineFontFamily,
-            fontSize: settings.outlineFontSize,
-          ),
+          style: TextStyle(fontFamily: settings.outlineFontFamily, fontSize: fontSize),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      _minWidthValue =
+      final double width =
           painter.width +
-          nodePaddingH * 2 +
+          horizontalPadding(depth) * 2 +
           nodeBorderReserve * 2 +
           textWidthSlack;
       painter.dispose();
-      _minWidthKey = key;
-    }
-    return _minWidthValue;
+      return width;
+    });
   }
 
   /// 节点水平内边距
@@ -262,6 +261,13 @@ class MindMapLayoutConfig {
 
   /// 节点垂直内边距
   static const double nodePaddingV = 8;
+
+  /// 二级及更深主题的内边距
+  static const double deepNodePaddingH = 8;
+  static const double deepNodePaddingV = 5;
+
+  static double horizontalPadding(int depth) => depth >= 2 ? deepNodePaddingH : nodePaddingH;
+  static double verticalPadding(int depth) => depth >= 2 ? deepNodePaddingV : nodePaddingV;
 
   /// 节点边框宽度
   static const double nodeBorderWidth = 1;
@@ -288,9 +294,9 @@ class MindMapLayoutConfig {
   static double textOpticalShift(double fontSize) => fontSize * textOpticalShiftRatio;
 
   /// 由卡片实际宽度反推文本区宽度，供预览与编辑态共用
-  static double contentWidth(double cardWidth) => math.max(
+  static double contentWidth(double cardWidth, {int depth = 0}) => math.max(
     1,
-    cardWidth - nodePaddingH * 2 - nodeBorderReserve * 2,
+    cardWidth - horizontalPadding(depth) * 2 - nodeBorderReserve * 2,
   ).toDouble();
 }
 
@@ -502,29 +508,26 @@ MindMapLayout _placeMindMap(
   final double leftHeight = _stackHeight(leftRoots);
   final double rightHeight = _stackHeight(rightRoots);
 
-  // 左右两侧各自的列宽
-  final List<double> leftWidths = [];
-  final List<double> rightWidths = [];
-  for (final root in leftRoots) {
-    _collectColumns(root, leftWidths);
-  }
-  for (final root in rightRoots) {
-    _collectColumns(root, rightWidths);
-  }
-
-  final double leftTotalWidth = _totalColumnWidth(leftWidths);
-  final double rightTotalWidth = _totalColumnWidth(rightWidths);
+  // 每层间距固定：子节点紧跟父节点，不受同层其他节点宽度影响
+  double branchWidth(_MeasureNode root) =>
+      root.size.width + _subtreeWidth(root);
+  final double leftExtent = leftRoots.fold<double>(
+    0,
+    (max, root) => math.max(max, branchWidth(root)),
+  );
+  final double rightExtent = rightRoots.fold<double>(
+    0,
+    (max, root) => math.max(max, branchWidth(root)),
+  );
 
   // 标题水平位置与画布宽度
   final double titleX =
       MindMapLayoutConfig.padding +
-      leftTotalWidth +
-      (leftTotalWidth > 0 ? MindMapLayoutConfig.horizontalGap : 0);
+      (leftExtent > 0 ? MindMapLayoutConfig.horizontalGap + leftExtent : 0);
   final double canvasWidth =
       titleX +
       titleSize.width +
-      (rightTotalWidth > 0 ? MindMapLayoutConfig.horizontalGap : 0) +
-      rightTotalWidth +
+      (rightExtent > 0 ? MindMapLayoutConfig.horizontalGap + rightExtent : 0) +
       MindMapLayoutConfig.padding;
 
   final double contentHeight = math.max(
@@ -535,23 +538,6 @@ MindMapLayout _placeMindMap(
 
   titleMeasure.left = titleX;
   titleMeasure.top = MindMapLayoutConfig.padding + (contentHeight - titleSize.height) / 2;
-
-  // 左侧列由标题向左展开
-  final List<double> leftColumnLefts = [];
-  double cursorX = titleX - MindMapLayoutConfig.horizontalGap;
-  for (int i = 0; i < leftWidths.length; i++) {
-    cursorX -= leftWidths[i];
-    leftColumnLefts.add(cursorX);
-    cursorX -= MindMapLayoutConfig.horizontalGap;
-  }
-
-  // 右侧列由标题向右展开
-  final List<double> rightColumnLefts = [];
-  cursorX = titleX + titleSize.width + MindMapLayoutConfig.horizontalGap;
-  for (int i = 0; i < rightWidths.length; i++) {
-    rightColumnLefts.add(cursorX);
-    cursorX += rightWidths[i] + MindMapLayoutConfig.horizontalGap;
-  }
 
   double leftTop = MindMapLayoutConfig.padding + (contentHeight - leftHeight) / 2;
   for (final root in leftRoots) {
@@ -565,24 +551,25 @@ MindMapLayout _placeMindMap(
   }
 
   for (final root in leftRoots) {
-    _assignX(root, leftColumnLefts, leftWidths, true);
+    _assignX(root, titleX - MindMapLayoutConfig.horizontalGap - root.size.width);
   }
   for (final root in rightRoots) {
-    _assignX(root, rightColumnLefts, rightWidths, false);
+    _assignX(root, titleX + titleSize.width + MindMapLayoutConfig.horizontalGap);
   }
 
   final List<MindMapNodeLayout> nodes = [];
   final Map<String, MindMapNodeLayout> byId = {};
 
   void collect(_MeasureNode measure, String parentId, int siblingIndex) {
+    final int depth = measure.depth;
     final double contentWidth = math.max(
       1,
-      MindMapLayoutConfig.contentWidth(measure.size.width),
+      MindMapLayoutConfig.contentWidth(measure.size.width, depth: depth),
     );
     // 文字照常左对齐；仅文字撑开卡片时才用 textInset 均分测量余量
     final double textLeft =
         MindMapLayoutConfig.nodeBorderReserve +
-        MindMapLayoutConfig.nodePaddingH +
+        MindMapLayoutConfig.horizontalPadding(depth) +
         measure.textInset;
     // 字形在行框内偏低，文本区整体上移补偿量，卡片高度保持不变
     final double opticalShift = MindMapLayoutConfig.textOpticalShift(
@@ -590,13 +577,13 @@ MindMapLayout _placeMindMap(
     );
     final double textTop =
         MindMapLayoutConfig.nodeBorderReserve +
-        MindMapLayoutConfig.nodePaddingV -
+        MindMapLayoutConfig.verticalPadding(depth) -
         opticalShift;
     final double extraHeight = measure.extraHeight;
     final double textHeight = math.max(
       1,
       measure.size.height -
-          MindMapLayoutConfig.nodePaddingV * 2 -
+          MindMapLayoutConfig.verticalPadding(depth) * 2 -
           MindMapLayoutConfig.nodeBorderReserve * 2 -
           extraHeight,
     );
@@ -710,6 +697,7 @@ _MeasureNode _buildMeasureNode(
     colorScheme: colorScheme,
     node: node,
     textColor: cardTextColor,
+    depth: depth,
   );
   final TextSpan span = buildMindMapNodeTextSpan(
     node: node,
@@ -729,6 +717,7 @@ _MeasureNode _buildMeasureNode(
     extraDesiredWidth: mindMapExtraDesiredWidth(node),
     isEmptyText: rawText.trim().isEmpty,
     maxWidth: maxWidth,
+    depth: depth,
   );
   final _MeasureNode measure = _MeasureNode(
     id: node.id,
@@ -767,6 +756,7 @@ _MeasureNode _buildMeasureNode(
   double extraDesiredWidth = 0,
   bool isEmptyText = false,
   double? maxWidth,
+  int depth = 0,
 }) {
   final double limit = maxWidth ?? MindMapLayoutConfig.maxNodeWidth;
   final StrutStyle strutStyle = StrutStyle.fromTextStyle(
@@ -784,9 +774,9 @@ _MeasureNode _buildMeasureNode(
   natural.dispose();
 
   final double insets =
-      MindMapLayoutConfig.nodePaddingH * 2 +
+      MindMapLayoutConfig.horizontalPadding(depth) * 2 +
       MindMapLayoutConfig.nodeBorderReserve * 2;
-  final double minCardWidth = math.max(MindMapLayoutConfig.minNodeWidth, minWidth);
+  final double minCardWidth = math.max(MindMapLayoutConfig.minNodeWidth(depth), minWidth);
   final double desiredWidth =
       math.max(naturalWidth, extraDesiredWidth) +
       insets +
@@ -803,7 +793,10 @@ _MeasureNode _buildMeasureNode(
     ellipsis: '…',
     strutStyle: strutStyle,
   );
-  final double availableWidth = math.max(1, MindMapLayoutConfig.contentWidth(width));
+  final double availableWidth = math.max(
+    1,
+    MindMapLayoutConfig.contentWidth(width, depth: depth),
+  );
   painter.layout(maxWidth: availableWidth);
   final List<LineMetrics> lines = painter.computeLineMetrics();
   // 空文本也要保留一行高度，编辑时才能正常显示光标
@@ -814,7 +807,7 @@ _MeasureNode _buildMeasureNode(
   }
   final double height =
       math.max(painter.height, painter.preferredLineHeight) +
-      MindMapLayoutConfig.nodePaddingV * 2 +
+      MindMapLayoutConfig.verticalPadding(depth) * 2 +
       MindMapLayoutConfig.nodeBorderReserve * 2 +
       extraHeight;
   painter.dispose();
@@ -875,37 +868,24 @@ double _stackHeight(List<_MeasureNode> nodes) {
   return total;
 }
 
-/// 收集每一层最宽的节点宽度
-void _collectColumns(_MeasureNode node, List<double> widths) {
-  final int index = node.depth - 1;
-  if (widths.length <= index) {
-    widths.add(0);
-  }
-  widths[index] = math.max(widths[index], node.size.width);
+/// 子树向子节点方向延伸的最大宽度（不含节点自身）
+double _subtreeWidth(_MeasureNode node) {
+  double extent = 0;
   for (final child in node.children) {
-    _collectColumns(child, widths);
+    extent = math.max(
+      extent,
+      MindMapLayoutConfig.horizontalGap + child.size.width + _subtreeWidth(child),
+    );
   }
-}
-
-/// 计算一列宽度总和（含列间距）
-double _totalColumnWidth(List<double> widths) {
-  double total = 0;
-  for (int i = 0; i < widths.length; i++) {
-    total += widths[i];
-    if (i < widths.length - 1) {
-      total += MindMapLayoutConfig.horizontalGap;
-    }
-  }
-  return total;
+  return extent;
 }
 
 /// 自顶向下分配节点纵坐标
 ///
-/// 父节点在子节点组合高度内居中，叶子节点占据自身高度。
+/// 父节点对齐到中间子节点的中心，使父子连线落在同一条水平线上。
 void _assignY(_MeasureNode node, double top) {
-  node.top = top;
-
   if (node.children.isEmpty) {
+    node.top = top;
     return;
   }
 
@@ -915,34 +895,31 @@ void _assignY(_MeasureNode node, double top) {
     childrenHeight += node.children[i].subtreeHeight;
   }
 
-  final double parentOffset = childrenHeight >= node.size.height
-      ? (childrenHeight - node.size.height) / 2
-      : 0;
-  node.top = top + parentOffset;
-
   double childTop = childrenHeight >= node.size.height
       ? top
       : top + (node.size.height - childrenHeight) / 2;
+  final List<double> centers = [];
   for (final child in node.children) {
     _assignY(child, childTop);
+    centers.add(child.top + child.size.height / 2);
     childTop += child.subtreeHeight + MindMapLayoutConfig.verticalGap;
   }
+  final int middle = centers.length ~/ 2;
+  final double targetCenter = centers.length.isOdd
+      ? centers[middle]
+      : (centers[middle - 1] + centers[middle]) / 2;
+  node.top = math.max(top, targetCenter - node.size.height / 2);
 }
 
-/// 按列分配节点横坐标
-///
-/// 右侧节点左对齐，左侧节点右对齐，使同一侧节点靠向标题的一边齐平。
-void _assignX(
-  _MeasureNode node,
-  List<double> columnLefts,
-  List<double> columnWidths,
-  bool isLeft,
-) {
-  final int index = node.depth - 1;
-  node.left = isLeft
-      ? columnLefts[index] + (columnWidths[index] - node.size.width)
-      : columnLefts[index];
+/// 按父节点边缘加固定间距分配横坐标，使每层连接线长度一致
+void _assignX(_MeasureNode node, double left) {
+  node.left = left;
   for (final child in node.children) {
-    _assignX(child, columnLefts, columnWidths, isLeft);
+    _assignX(
+      child,
+      node.isLeft
+          ? left - MindMapLayoutConfig.horizontalGap - child.size.width
+          : left + node.size.width + MindMapLayoutConfig.horizontalGap,
+    );
   }
 }

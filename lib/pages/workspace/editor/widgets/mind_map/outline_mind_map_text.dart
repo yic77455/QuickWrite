@@ -1,8 +1,12 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
+
+/// 导图深度对应的字号缩放：标题与一级保持原样，二级及更深统一缩小
+double mindMapDepthFontScale(int depth) => depth >= 2 ? 0.8 : 1.0;
 
 /// 思维导图节点基础文字样式
 ///
@@ -13,13 +17,18 @@ TextStyle mindMapNodeTextStyle({
   OutlineNode? node,
   bool isTitle = false,
   Color? textColor,
+  int depth = 0,
 }) {
   final settings = SettingsService.instance;
   final int level = node?.headingLevel ?? 0;
   final double headingOffset = level == 0 ? 0 : (3 - level + 1) * 2;
-  final double fontSize = isTitle
+  double fontSize = isTitle
       ? settings.outlineFontSize + 10
       : settings.outlineFontSize + headingOffset;
+  // 二级及更深主题统一缩小字号，保持标题与一级主题原大小
+  if (!isTitle && depth >= 2) {
+    fontSize = math.max(10.0, fontSize * mindMapDepthFontScale(depth));
+  }
   return TextStyle(
     inherit: false,
     fontFamily: settings.outlineFontFamily,

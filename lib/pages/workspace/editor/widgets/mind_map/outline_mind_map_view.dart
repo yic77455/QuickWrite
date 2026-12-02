@@ -664,7 +664,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     // 边框会被 Container 并入内边距，需从内边距中扣除，卡片高度才与布局矩形一致
     final double textBottomInset =
         MindMapLayoutConfig.nodeBorderReserve +
-        MindMapLayoutConfig.nodePaddingV +
+        MindMapLayoutConfig.verticalPadding(item.depth) +
         item.textOpticalShift;
 
     final Widget cardBody = Container(
@@ -885,6 +885,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           colorScheme: widget.colorScheme,
           node: item.node,
           textColor: cardTextColor,
+          depth: item.depth,
         );
         // 复用大纲行输入框，样式与行数与预览一致
         return OutlineNodeTextField(
@@ -914,6 +915,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       colorScheme: widget.colorScheme,
       node: item.node,
       textColor: cardTextColor,
+      depth: item.depth,
     );
     final OutlineNode node = item.node!;
     final String text = widget.delegate.controllerFor(item.id)?.text ?? node.text;
@@ -1742,6 +1744,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           isLeft: edge.child.isLeft,
           color: color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
+          elbow: edge.child.depth >= 2,
+          groupKey: 'p-${edge.parent.id}',
         ),
       );
     }
@@ -1757,6 +1761,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           isLeft: edge.child.isLeft,
           color: color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
+          elbow: edge.child.depth >= 2,
+          groupKey: 'f-${edge.parent.id}',
         ),
       );
     }
@@ -1785,6 +1791,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           width: 2.2,
           halo: true,
           dashed: !becomesChild,
+          elbow: target.depth >= 2,
+          groupKey: 'active',
         ),
       );
     }
