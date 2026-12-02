@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/font_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
@@ -8,6 +9,7 @@ import 'package:quick_write/core/utils/code_line_selection_utils.dart';
 import 'package:quick_write/core/utils/paragraph_formatter.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
+import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/toolbar/widgets/chapter_title_format_panel.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
@@ -81,7 +83,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
           const SizedBox(width: 16),
 
           // 功能区
-          _buildFunctionSection(context),
+          _buildFunctionSection(context, isOutlineTab: isOutlineTab),
 
           const SizedBox(width: 16),
 
@@ -333,7 +335,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
   }
 
   /// 构建功能区（大图标）
-  Widget _buildFunctionSection(BuildContext context) {
+  Widget _buildFunctionSection(BuildContext context, {required bool isOutlineTab}) {
     final workspaceProvider = context.watch<WorkspaceProvider>();
     final rightSidebarType = workspaceProvider.rightSidebarType;
     final isRightSidebarExpanded = workspaceProvider.isRightSidebarExpanded;
@@ -361,14 +363,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
           },
         ),
         const SizedBox(width: 8),
-        LargeToolbarButton(
-          icon: Icons.format_align_left_rounded,
-          label: '段落整理',
-          tooltip: '根据排版设置一键整理段落',
-          onPressed: () {
-            _handleFormatParagraph(context);
-          },
-        ),
+        _buildParagraphOrBalanceButton(context, isOutlineTab: isOutlineTab),
         const SizedBox(width: 8),
         ToggleLargeToolbarButton(
           icon: Icons.history_rounded,
@@ -381,6 +376,37 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
           },
         ),
       ],
+    );
+  }
+
+  /// 段落整理 / 平衡布局
+  ///
+  /// 正文编辑器显示可用的段落整理，大纲编辑器置灰，
+  /// 大纲切到思维导图后同一位置改为平衡左右布局。
+  Widget _buildParagraphOrBalanceButton(BuildContext context, {required bool isOutlineTab}) {
+    final workspaceProvider = context.read<WorkspaceProvider>();
+    return ValueListenableBuilder<int>(
+      valueListenable: workspaceProvider.outlineViewModeNotifier,
+      builder: (context, _, _) {
+        final tab = workspaceProvider.currentTab;
+        final state = tab?.editorKey.currentState;
+        final OutlineEditorState? outlineState = state is OutlineEditorState ? state : null;
+        if (isOutlineTab && outlineState != null && outlineState.viewMode == OutlineViewMode.mindMap) {
+          return LargeToolbarButton(
+            icon: Icons.balance,
+            label: '平衡布局',
+            tooltip: '按两侧高度重新分配一级主题',
+            onPressed: outlineState.rebalanceMindMap,
+          );
+        }
+        return LargeToolbarButton(
+          icon: Icons.format_align_left_rounded,
+          label: '段落整理',
+          tooltip: isOutlineTab ? '大纲编辑器不支持段落整理' : '根据排版设置一键整理段落',
+          onPressed: isOutlineTab ? null : () => _handleFormatParagraph(context),
+          enabled: !isOutlineTab,
+        );
+      },
     );
   }
 

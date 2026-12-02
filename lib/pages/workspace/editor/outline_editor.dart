@@ -138,6 +138,11 @@ class OutlineEditor extends StatefulWidget {
   /// 为空时不启用关键词功能（如未提供工作台的场景）。
   final OutlineKeywordService? keywordService;
 
+  /// 视图模式变化回调（节点树 ↔ 思维导图）
+  ///
+  /// 顶部工具栏据此在「段落整理」与「平衡布局」之间切换功能按钮。
+  final ValueChanged<OutlineViewMode>? onViewModeChanged;
+
   const OutlineEditor({
     super.key,
     required this.colorScheme,
@@ -157,6 +162,7 @@ class OutlineEditor extends StatefulWidget {
     this.restoreLastEditPosition = false,
     this.isActive = true,
     this.keywordService,
+    this.onViewModeChanged,
   });
 
   @override
@@ -430,11 +436,20 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 默认取全局设置，打开文件后由视图状态文件覆盖
   OutlineViewMode _viewMode = OutlineViewMode.outline;
 
+  /// 当前视图模式，供顶部工具栏判断是否显示平衡布局
+  OutlineViewMode get viewMode => _viewMode;
+
+  /// 触发导图左右平衡（仅思维导图模式有效）
+  void rebalanceMindMap() => _mindMapController.rebalanceLayout();
+
   /// 进入导图时继承的焦点节点，导图内选中变化不再重新居中画布
   String? _mindMapEntryFocusId;
 
   /// 导图当前挂载行内输入框的节点，避免「焦点 -> 输入框挂载」循环依赖
   String? _mindMapEditingNodeId;
+
+  /// 导图刚新建的主题：重排后由视图摆到参考主题旧位置的下方并保证可见
+  String? _mindMapRevealNodeId;
 
   /// 导图当前选中的节点集合（框选可多选）
   Set<String> _mindMapSelectedIds = {};
@@ -1531,10 +1546,12 @@ class OutlineEditorState extends State<OutlineEditor>
     final dynamic rawMode = data['viewMode'];
     final OutlineViewMode mode = OutlineViewMode.fromValue(rawMode is String ? rawMode : null);
     if (!mounted) return;
+    final OutlineViewMode previousMode = _viewMode;
     setState(() {
       _applyCollapsedState(collapsed);
       _viewMode = mode;
     });
+    if (mode != previousMode) widget.onViewModeChanged?.call(mode);
 
     // 旧文件迁移到新文件名，避免两处状态并存
     if (legacyPath != null && !widget.readOnly) {
@@ -3319,6 +3336,7 @@ class OutlineEditorState extends State<OutlineEditor>
       _ensureResources(newNode);
       siblings.insert(location.index + 1, newNode);
 
+      _mindMapRevealNodeId = newNode.id;
       _scheduleRevealBeforePaint(newNode.id);
       setState(() {});
 
@@ -3884,6 +3902,7 @@ class OutlineEditorState extends State<OutlineEditor>
     } else {
       _roots.add(newNode);
     }
+    if (_viewMode == OutlineViewMode.mindMap) _mindMapRevealNodeId = newNode.id;
     _scheduleRevealBeforePaint(newNode.id);
     setState(() {});
 
@@ -3954,6 +3973,7 @@ class OutlineEditorState extends State<OutlineEditor>
       _viewMode = next;
       // 导图视图随切换重建，选框从空开始
       _mindMapSelectedIds = {};
+      _mindMapRevealNodeId = null;
       // 导图模式未执行大纲定位，切回时直接恢复内容绘制
       if (next == OutlineViewMode.outline) {
         _deferContentPaint = false;
@@ -3971,6 +3991,7 @@ class OutlineEditorState extends State<OutlineEditor>
       });
     }
     _saveViewState();
+    widget.onViewModeChanged?.call(next);
   }
 
   /// 切换思维导图中节点的展开状态
@@ -4111,6 +4132,7 @@ class OutlineEditorState extends State<OutlineEditor>
     _ensureResources(newNode);
     parent.children.add(newNode);
     parent.isExpanded = true;
+    _mindMapRevealNodeId = newNode.id;
     setState(() {});
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -6423,6 +6445,7 @@ class OutlineEditorState extends State<OutlineEditor>
     // 只选中粘贴出的主题，不聚焦输入框
     _mindMapSelectedIds = pastedNodes.map((node) => node.id).toSet();
     _mindMapEditingNodeId = null;
+    _mindMapRevealNodeId = pastedNodes.first.id;
     setState(() {});
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -8970,6 +8993,7 @@ class OutlineEditorState extends State<OutlineEditor>
             delegate: _buildMindMapDelegate(),
             controller: _mindMapController,
             focusNodeId: _mindMapEntryFocusId,
+            revealNodeId: _mindMapRevealNodeId,
             selectedNodeIds: _mindMapSelectedIds,
             loading: !_isContentReady,
           )

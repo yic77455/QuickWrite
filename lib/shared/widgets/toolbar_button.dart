@@ -99,6 +99,9 @@ class LargeToolbarButton extends StatelessWidget {
   /// 点击回调
   final VoidCallback? onPressed;
 
+  /// 是否可用，不可用时置灰且不响应点击
+  final bool enabled;
+
   /// 图标大小，默认 22
   final double iconSize;
 
@@ -111,6 +114,7 @@ class LargeToolbarButton extends StatelessWidget {
     required this.label,
     required this.tooltip,
     this.onPressed,
+    this.enabled = true,
     this.iconSize = 28,
     this.size = 60,
   });
@@ -118,13 +122,16 @@ class LargeToolbarButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final Color contentColor = enabled
+        ? colorScheme.onSurfaceVariant
+        : colorScheme.onSurfaceVariant.withValues(alpha: 0.35);
 
     return CursorTooltipTarget(
       tooltipContent: Text(tooltip),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onPressed,
+          onTap: enabled ? onPressed : null,
           borderRadius: BorderRadius.circular(8),
           child: SizedBox(
             width: size,
@@ -132,9 +139,9 @@ class LargeToolbarButton extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: iconSize, color: colorScheme.onSurfaceVariant),
+                Icon(icon, size: iconSize, color: contentColor),
                 const SizedBox(height: 4),
-                Text(label, style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+                Text(label, style: context.bodySmall?.copyWith(color: contentColor)),
               ],
             ),
           ),

@@ -95,6 +95,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 仅通知顶部操作栏刷新撤销与恢复按钮的禁用态。
   final ValueNotifier<int> editHistoryNotifier = ValueNotifier<int>(0);
 
+  /// 大纲视图模式变化通知器
+  ///
+  /// 仅通知顶部工具栏在「段落整理」与「平衡布局」之间切换，避免全局重建。
+  final ValueNotifier<int> outlineViewModeNotifier = ValueNotifier<int>(0);
+
   // ================= Getters =================
 
   bool get isFindReplaceVisible => _isFindReplaceVisible;
@@ -1985,6 +1990,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     editHistoryNotifier.value++;
   }
 
+  /// 通知大纲视图模式变化（节点树 ↔ 思维导图）
+  ///
+  /// 顶部工具栏据此在「段落整理」与「平衡布局」之间切换功能按钮。
+  void notifyOutlineViewModeChanged() {
+    if (_isDisposed) return;
+    outlineViewModeNotifier.value++;
+  }
+
   // ================= 标签页会话持久化 =================
 
   /// 保存当前打开的标签页会话到缓存
@@ -2528,5 +2541,6 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     // 释放字数统计通知器与撤销/恢复可用状态通知器
     wordCountNotifier.dispose();
     editHistoryNotifier.dispose();
+    outlineViewModeNotifier.dispose();
   }
 }

@@ -34,6 +34,9 @@ class OutlineMindMapView extends StatefulWidget {
   /// 切换视图时继承的焦点节点，进入导图后居中显示
   final String? focusNodeId;
 
+  /// 新建主题的节点 ID：重排后把该节点摆到参考主题旧位置的下方并保证可见
+  final String? revealNodeId;
+
   /// 选中节点集合，由编辑器持有：新建节点、撤销恢复等场景选框需要跟随焦点
   final Set<String> selectedNodeIds;
 
@@ -50,6 +53,7 @@ class OutlineMindMapView extends StatefulWidget {
     required this.delegate,
     this.controller,
     this.focusNodeId,
+    this.revealNodeId,
     this.selectedNodeIds = const <String>{},
     this.direction = MindMapLayoutDirection.balanced,
     this.loading = false,
@@ -92,13 +96,17 @@ class _DragSession {
 }
 
 class _OutlineMindMapViewState extends State<OutlineMindMapView>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const double _minScale = 0.2;
   static const double _maxScale = 2.5;
   static const double _dropGapThreshold = 120;
   static const double _autoPanEdge = 56;
   static const double _autoPanSpeed = 11;
   static const Duration _reflowDuration = Duration(milliseconds: 150);
+  static const Curve _reflowCurve = Curves.easeOutCubic;
+
+  /// 重排时让新节点完整露出的视口留白
+  static const double _revealMargin = 32;
 
   double _scale = 1.0;
   Offset _offset = Offset.zero;
@@ -109,6 +117,20 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   MindMapLayout? _lastLayout;
   final GlobalKey _canvasKey = GlobalKey();
+
+  /// 画布补正动画：与节点位置动画同曲线同时长，使锚点节点在重排中纹丝不动
+  late final AnimationController _offsetController;
+  Offset _offsetFrom = Offset.zero;
+  Offset _offsetTo = Offset.zero;
+
+  /// 下一次布局变化时优先保持屏幕位置的节点（如刚点开的折叠按钮）
+  String? _anchorOverrideId;
+
+  /// 等待下一次布局变化定位的新建节点
+  String? _pendingRevealNodeId;
+
+  /// 下一次布局丢弃旧的左右分配，按两侧高度重新平衡一级主题
+  bool _rebalanceRequested = false;
 
   bool _isPanning = false;
   bool _isSelecting = false;
@@ -172,9 +194,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   void initState() {
     super.initState();
     _autoPanTicker = createTicker(_onAutoPanTick);
+    _offsetController = AnimationController(vsync: this, duration: _reflowDuration)
+      ..addListener(_onOffsetTick);
     _selectedNodeIds = Set.of(widget.selectedNodeIds);
     _syncTextListeners();
-    widget.controller?.bind(_requestFocus);
+    widget.controller?.bind(requestFocus: _requestFocus, rebalanceLayout: _rebalanceLayout);
     SettingsService.instance.addListener(_onSettingsChanged);
     // 抓取光标加载完成后刷新拖拽时的鼠标样式
     DragCursor.notifier.addListener(_onDragCursorChanged);
@@ -188,11 +212,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
-      widget.controller?.bind(_requestFocus);
+      widget.controller?.bind(requestFocus: _requestFocus, rebalanceLayout: _rebalanceLayout);
     }
     // 编辑器侧的选区变化（新建节点、撤销恢复）同步到视图，选框跟随焦点节点
     if (!setEquals(widget.selectedNodeIds, oldWidget.selectedNodeIds)) {
       _selectedNodeIds = Set.of(widget.selectedNodeIds);
+    }
+    // 新建主题时记录节点，重排后把它摆到参考主题旧位置的下方
+    if (widget.revealNodeId != null && widget.revealNodeId != oldWidget.revealNodeId) {
+      _pendingRevealNodeId = widget.revealNodeId;
     }
     _pruneExtraHeights();
     _syncTextListeners();
@@ -206,6 +234,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _restoreEditorTimer?.cancel();
     _clearTextListeners();
     _autoPanTicker.dispose();
+    _offsetController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -224,6 +253,30 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 把键盘焦点交还画布
   void _requestFocus() {
     if (mounted) _focusNode.requestFocus();
+  }
+
+  /// 画布补正动画的每帧偏移：只在 Transform 内重建，不触发整棵树重排
+  void _onOffsetTick() {
+    _offset = Offset.lerp(
+      _offsetFrom,
+      _offsetTo,
+      _reflowCurve.transform(_offsetController.value),
+    )!;
+  }
+
+  /// 平移画布到目标偏移，带与节点重排一致的回弹动画
+  void _animateOffsetTo(Offset target) {
+    // 动画途中以目标值为基准，避免连续重排时把同一目标当成新目标重启
+    final Offset reference = _offsetController.isAnimating ? _offsetTo : _offset;
+    if ((target - reference).distance < 0.5) return;
+    _offsetFrom = _offset;
+    _offsetTo = target;
+    _offsetController.forward(from: 0);
+  }
+
+  /// 用户主动平移、缩放时立即接管画布，中断进行中的补正动画
+  void _stopOffsetAnimation() {
+    if (_offsetController.isAnimating) _offsetController.stop();
   }
 
   void _unlistenTextController(String id) {
@@ -282,10 +335,22 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return Container(color: widget.backgroundColor, child: _buildLoading());
     }
 
-    // 文本变化重排时沿用上次的左右分配，避免节点跳侧
-    final Map<String, bool> previousSides = {
-      for (final item in _lastLayout?.nodes ?? const <MindMapNodeLayout>[]) item.id: item.isLeft,
-    };
+    // 文本变化重排时沿用上次的左右分配，避免节点跳侧；重新平衡时丢弃旧分配
+    Map<String, bool>? previousSides;
+    if (!_rebalanceRequested) {
+      previousSides = {
+        for (final item in _lastLayout?.nodes ?? const <MindMapNodeLayout>[]) item.id: item.isLeft,
+      };
+    }
+    // 新建一级主题时沿用参考主题所在的侧，否则均衡分配可能把它甩到标题另一侧
+    final MindMapLayout? lastLayout = _lastLayout;
+    final String? revealId = _pendingRevealNodeId;
+    if (previousSides != null && lastLayout != null && revealId != null) {
+      final String? anchorId = widget.delegate.editingNodeId ??
+          (_selectedNodeIds.length == 1 ? _selectedNodeIds.first : null);
+      final MindMapNodeLayout? anchor = anchorId == null ? null : lastLayout.byId[anchorId];
+      if (anchor != null) previousSides[revealId] = anchor.isLeft;
+    }
     final MindMapMeasuredTree? tree =
         _dragTree ??
         measureMindMap(
@@ -305,19 +370,32 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           final Size viewport = constraints.biggest;
           _viewportSize = viewport;
 
-          if (tree == null) return _buildEmpty();
+          if (tree == null) {
+            _rebalanceRequested = false;
+            return _buildEmpty();
+          }
 
           final MindMapLayout layout = placeMindMap(tree, direction: widget.direction);
+          // 平衡已生效，后续重排继续沿用这次的分配
+          _rebalanceRequested = false;
+          final MindMapLayout? previousLayout = _lastLayout;
           _lastLayout = layout;
 
+          bool viewAdjusted = false;
           if (!_hasFitted && !layout.isEmpty) {
             _hasFitted = true;
             _applyFit(layout, viewport);
+            viewAdjusted = true;
           }
           // 拖拽期间不跟随焦点移动画布，避免落点随平移跳动
           if (!_focusCentered && widget.focusNodeId != null && !layout.isEmpty && _drag == null) {
             _focusCentered = true;
             _centerOnNode(layout, widget.focusNodeId!, viewport);
+            viewAdjusted = true;
+          }
+          // 内容重排后把正在操作的节点留在原处，避免用户到画布别处寻找工作区
+          if (!viewAdjusted && !layout.isEmpty) {
+            _applyViewportAnchor(previousLayout, layout);
           }
           if (layout.isEmpty) return _buildEmpty();
 
@@ -339,10 +417,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             );
           }
           final MindMapLayout effective = preview ?? layout;
-
-          final Matrix4 matrix = Matrix4.identity()
-            ..translateByDouble(_offset.dx, _offset.dy, 0, 1)
-            ..scaleByDouble(_scale, _scale, 1, 1);
 
           return Focus(
             focusNode: _focusNode,
@@ -383,9 +457,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                               maxWidth: double.infinity,
                               minHeight: 0,
                               maxHeight: double.infinity,
-                              child: Transform(
-                                transform: matrix,
-                                alignment: Alignment.topLeft,
+                              child: AnimatedBuilder(
+                                animation: _offsetController,
+                                builder: (context, child) {
+                                  final Matrix4 matrix = Matrix4.identity()
+                                    ..translateByDouble(_offset.dx, _offset.dy, 0, 1)
+                                    ..scaleByDouble(_scale, _scale, 1, 1);
+                                  return Transform(
+                                    transform: matrix,
+                                    alignment: Alignment.topLeft,
+                                    child: child,
+                                  );
+                                },
                                 child: SizedBox(
                                   width: layout.size.width,
                                   height: layout.size.height,
@@ -496,15 +579,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   Widget _positionedNode(MindMapNodeLayout item, Rect rect, {required bool floating}) {
-    final bool editing = !floating && widget.delegate.editingNodeId == item.id;
-    return AnimatedPositioned(
+    return _AnimatedNodePosition(
       key: ValueKey<String>(item.id),
-      // 被拖节点必须跟手，编辑中的节点不能让尺寸动画拖慢光标
-      duration: floating || editing ? Duration.zero : _reflowDuration,
-      curve: Curves.easeOutCubic,
+      // 被拖节点必须跟手
       left: rect.left,
       top: rect.top,
       width: rect.width,
+      duration: floating ? Duration.zero : _reflowDuration,
+      curve: _reflowCurve,
       child: _buildNode(item, floating: floating),
     );
   }
@@ -958,7 +1040,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       onExit: (_) => _setHoveredToggle(null),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => widget.delegate.perform(MindMapNodeAction.toggleExpand, item.id),
+        onTap: () {
+          // 折叠或展开后被点击的节点留在原处，不让重排把它带走
+          _anchorOverrideId = item.id;
+          widget.delegate.perform(MindMapNodeAction.toggleExpand, item.id);
+        },
         child: Center(
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(begin: 0, end: 1),
@@ -1245,6 +1331,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       dy = viewport.height - margin - rect.bottom;
     }
     if (dx == 0 && dy == 0) return;
+    _stopOffsetAnimation();
     setState(() => _offset += Offset(dx, dy));
   }
 
@@ -1307,7 +1394,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _gestureStartScale = _scale;
     _lastFocalPoint = details.localFocalPoint;
     if (_drag != null) return;
-    if (PlatformCapabilities.isMobile) return;
+    if (PlatformCapabilities.isMobile) {
+      // 移动端手势同时承担平移与缩放，触摸即接管画布
+      _stopOffsetAnimation();
+      return;
+    }
 
     // Shift + 左键拉框选节点
     if (HardwareKeyboard.instance.isShiftPressed) {
@@ -1330,6 +1421,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (_isPanning) {
       final Offset delta = focal - _lastFocalPoint;
       _lastFocalPoint = focal;
+      _stopOffsetAnimation();
       setState(() => _offset += delta);
       return;
     }
@@ -1403,6 +1495,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (layout == null || box == null || node == null) return;
 
     _restoreEditorTimer?.cancel();
+    _stopOffsetAnimation();
     final Offset viewportPoint = box.globalToLocal(globalPosition);
     final Set<String> ids = _descendantIds(nodeId, layout)..add(nodeId);
     final Map<String, MindMapNodeLayout> subtree = {
@@ -1687,6 +1780,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final double nextScale = (_scale * factor).clamp(_minScale, _maxScale).toDouble();
     if ((nextScale - _scale).abs() < 0.0001) return;
     final Offset scenePoint = (focal - _offset) / _scale;
+    _stopOffsetAnimation();
     setState(() {
       _scale = nextScale;
       _offset = focal - scenePoint * nextScale;
@@ -1705,6 +1799,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         )
         .clamp(_minScale, _maxScale)
         .toDouble();
+    _stopOffsetAnimation();
     _scale = scale;
     _offset = Offset(
       (viewport.width - layout.size.width * scale) / 2,
@@ -1716,10 +1811,96 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final MindMapNodeLayout? node = layout.byId[nodeId];
     if (node == null || viewport.isEmpty) return;
     final Offset center = node.rect.center;
+    _stopOffsetAnimation();
     _offset = Offset(
       viewport.width / 2 - center.dx * _scale,
       viewport.height / 2 - center.dy * _scale,
     );
+  }
+
+  /// 按两侧高度重新分配一级主题
+  void _rebalanceLayout() {
+    if (_lastLayout == null) return;
+    // 平衡时让中心主题留在原处，避免整张图被平移出视野
+    _anchorOverrideId = kMindMapTitleNodeId;
+    setState(() => _rebalanceRequested = true);
+  }
+
+  /// 重排后把正在操作的节点留在原屏幕位置
+  ///
+  /// 新建主题时再把新节点拉回视口，使它落在参考主题旧位置的下方。
+  void _applyViewportAnchor(MindMapLayout? previous, MindMapLayout layout) {
+    if (previous == null || previous.isEmpty) return;
+    if (_viewportSize.isEmpty) return;
+    // 拖拽期间与刚落位时节点应停在落点，不跟随旧位置
+    if (_drag != null) return;
+    final DateTime? dragEndAt = _lastDragEndAt;
+    if (dragEndAt != null && DateTime.now().difference(dragEndAt).inMilliseconds < 260) return;
+
+    final String? overrideId = _anchorOverrideId;
+    _anchorOverrideId = null;
+    final String? revealId = _pendingRevealNodeId;
+    _pendingRevealNodeId = null;
+
+    Offset shift = Offset.zero;
+    final String? anchorId = overrideId ?? _anchorNodeId(layout);
+    final MindMapNodeLayout? before = anchorId == null ? null : previous.byId[anchorId];
+    final MindMapNodeLayout? after = anchorId == null ? null : layout.byId[anchorId];
+    if (before != null && after != null) {
+      // 缩进、提升等主动改层级的操作要让节点真的挪到新位置，只保证仍然可见
+      if (before.depth != after.depth || before.parentId != after.parentId) {
+        final Offset reveal = _revealShift(after, _offset);
+        if (reveal.distance >= 0.5) _animateOffsetTo(_offset + reveal);
+        return;
+      }
+      // 左置节点靠向标题的是右边缘，右置节点是左边缘，按这一侧对齐更稳定
+      final bool isLeft = after.isLeft;
+      final Offset beforePoint = isLeft ? before.rect.topRight : before.rect.topLeft;
+      final Offset afterPoint = isLeft ? after.rect.topRight : after.rect.topLeft;
+      shift = (beforePoint - afterPoint) * _scale;
+    }
+
+    final MindMapNodeLayout? reveal = revealId == null ? null : layout.byId[revealId];
+    if (reveal != null) shift += _revealShift(reveal, _offset + shift);
+
+    if (shift.distance < 0.5) return;
+    _animateOffsetTo(_offset + shift);
+  }
+
+  /// 锚点节点：优先正在编辑的节点，其次单选节点
+  String? _anchorNodeId(MindMapLayout layout) {
+    final String? editing = widget.delegate.editingNodeId;
+    if (editing != null && layout.byId.containsKey(editing)) return editing;
+    if (_selectedNodeIds.length == 1) {
+      final String id = _selectedNodeIds.first;
+      if (layout.byId.containsKey(id)) return id;
+    }
+    return null;
+  }
+
+  /// 新节点超出视口时需要的额外平移量，优先保证节点完整可见
+  Offset _revealShift(MindMapNodeLayout node, Offset offset) {
+    final Size viewport = _viewportSize;
+    final double left = node.rect.left * _scale + offset.dx;
+    final double top = node.rect.top * _scale + offset.dy;
+    final double right = left + node.rect.width * _scale;
+    final double bottom = top + node.rect.height * _scale;
+
+    double dx = 0;
+    double dy = 0;
+    if (left < _revealMargin) {
+      dx = _revealMargin - left;
+    } else if (right > viewport.width - _revealMargin) {
+      dx = viewport.width - _revealMargin - right;
+      if (left + dx < _revealMargin) dx = _revealMargin - left;
+    }
+    if (top < _revealMargin) {
+      dy = _revealMargin - top;
+    } else if (bottom > viewport.height - _revealMargin) {
+      dy = viewport.height - _revealMargin - bottom;
+      if (top + dy < _revealMargin) dy = _revealMargin - top;
+    }
+    return Offset(dx, dy);
   }
 
   List<Color> _branchColors() {
@@ -1746,5 +1927,86 @@ class _MindMapScaleGestureRecognizer extends ScaleGestureRecognizer {
   bool isPointerAllowed(PointerDownEvent event) {
     if (shouldSkipPointer?.call(event.position) ?? false) return false;
     return super.isPointerAllowed(event);
+  }
+}
+
+/// 节点位置动画：只对左上角做隐式动画，宽度立即生效
+///
+/// 位置动画与画布补正同曲线同时长，重排时锚点节点在屏幕上保持不动。
+class _AnimatedNodePosition extends StatefulWidget {
+  final double left;
+  final double top;
+  final double width;
+  final Duration duration;
+  final Curve curve;
+  final Widget child;
+
+  const _AnimatedNodePosition({
+    super.key,
+    required this.left,
+    required this.top,
+    required this.width,
+    required this.duration,
+    required this.curve,
+    required this.child,
+  });
+
+  @override
+  State<_AnimatedNodePosition> createState() => _AnimatedNodePositionState();
+}
+
+class _AnimatedNodePositionState extends State<_AnimatedNodePosition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  Offset _from = Offset.zero;
+  Offset _to = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: widget.duration);
+    _to = Offset(widget.left, widget.top);
+    _from = _to;
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedNodePosition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _controller.duration = widget.duration;
+    final Offset target = Offset(widget.left, widget.top);
+    if (target == _to) return;
+    if (widget.duration == Duration.zero) {
+      _controller.stop();
+      _from = target;
+      _to = target;
+      return;
+    }
+    _from = _current;
+    _to = target;
+    _controller.forward(from: 0);
+  }
+
+  Offset get _current => _controller.isAnimating
+      ? Offset.lerp(_from, _to, widget.curve.transform(_controller.value))!
+      : _to;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) => Positioned(
+        left: _current.dx,
+        top: _current.dy,
+        width: widget.width,
+        child: child!,
+      ),
+      child: widget.child,
+    );
   }
 }

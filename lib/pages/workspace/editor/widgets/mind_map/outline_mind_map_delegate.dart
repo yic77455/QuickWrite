@@ -46,18 +46,28 @@ class MindMapDropTarget {
 /// 导图视图控制器
 ///
 /// 供编辑器在右键菜单关闭等场景主动把键盘焦点交还画布，
-/// 视图挂载后通过 [bind] 注册焦点请求入口。
+/// 视图挂载后通过 [bind] 注册焦点请求与布局操作入口。
 class OutlineMindMapController {
   VoidCallback? _requestFocus;
+  VoidCallback? _rebalanceLayout;
 
   /// 请求画布获取键盘焦点
   void requestFocus() => _requestFocus?.call();
 
-  /// 视图挂载时注册焦点请求入口
-  void bind(VoidCallback requestFocus) => _requestFocus = requestFocus;
+  /// 按两侧高度重新分配一级主题
+  void rebalanceLayout() => _rebalanceLayout?.call();
+
+  /// 视图挂载时注册焦点请求与布局操作入口
+  void bind({required VoidCallback requestFocus, required VoidCallback rebalanceLayout}) {
+    _requestFocus = requestFocus;
+    _rebalanceLayout = rebalanceLayout;
+  }
 
   /// 视图卸载时解除绑定
-  void unbind() => _requestFocus = null;
+  void unbind() {
+    _requestFocus = null;
+    _rebalanceLayout = null;
+  }
 }
 
 /// 导图节点附加内容与编辑器的交互接口
