@@ -138,6 +138,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Rect? _selectionRect;
   String? _pointerDownNodeId;
 
+  /// 框选是否已经拖开，避免收尾落在节点上被当成点击
+  bool _marqueeDragged = false;
+
   /// 抓取光标：与大纲拖拽圆点时一致
   MouseCursor _dragCursor = DragCursor.current;
 
@@ -215,7 +218,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       widget.controller?.bind(requestFocus: _requestFocus, rebalanceLayout: _rebalanceLayout);
     }
     // 编辑器侧的选区变化（新建节点、撤销恢复）同步到视图，选框跟随焦点节点
-    if (!setEquals(widget.selectedNodeIds, oldWidget.selectedNodeIds)) {
+    // 与视图自身选区比较：编辑器侧的旧 widget 可能带着未重建的脏值
+    if (!setEquals(_selectedNodeIds, widget.selectedNodeIds)) {
       _selectedNodeIds = Set.of(widget.selectedNodeIds);
     }
     // 新建主题时记录节点，重排后把它摆到参考主题旧位置的下方
@@ -721,7 +725,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         : SecondaryTapRegion(
             shouldHandle: (position) => _shouldHandleNodeSecondaryTap(item.id, position),
             onSecondaryTapDown: (position) {
-              _updateSelection({item.id});
+              _updateSelection(_selectionForContextTap(item.id));
               widget.delegate.onSecondaryTap!.call(item.id, position);
             },
             child: cardBody,
@@ -819,6 +823,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           }
           if (onAttachment) return;
           if (wasDragging || item.isTitle || editing || widget.delegate.readOnly) return;
+          if (_marqueeDragged) return;
           if (_lastDragEndAt != null &&
               DateTime.now().difference(_lastDragEndAt!).inMilliseconds < 200) {
             return;
@@ -1092,7 +1097,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Widget _buildHint() {
     final String text = PlatformCapabilities.isMobile
         ? '长按节点拖动 · 双指缩放'
-        : '鼠标左键拖动画布 · Shift+鼠标左键拖动框选 · 长按节点抓起 · 滚轮缩放 · 右键菜单';
+        : '鼠标左键拖动画布 · Ctrl/Shift+点击多选 · Shift+拖动框选 · 长按节点抓起 · 滚轮缩放 · 右键菜单';
     return IgnorePointer(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1179,6 +1184,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   void _onPointerDown(PointerDownEvent event) {
     final MindMapLayout? layout = _lastLayout;
     if (layout == null) return;
+    _marqueeDragged = false;
     _pointerDownNodeId = _hitTestNode(event.localPosition, layout);
   }
 
@@ -1206,14 +1212,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     // 方向键只在选中态切换选中节点，其余情况吞掉按键，避免焦点被带出画布
     if (_isArrowKey(event.logicalKey)) return _handleArrowKey(event);
 
-    if (event is! KeyDownEvent || widget.delegate.readOnly || _selectedNodeIds.length != 1) {
-      return KeyEventResult.ignored;
-    }
-    final String nodeId = _selectedNodeIds.first;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final bool isShift = HardwareKeyboard.instance.isShiftPressed;
     final bool isAlt = HardwareKeyboard.instance.isAltPressed;
     final bool isCommand =
         HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+    if (event.logicalKey == LogicalKeyboardKey.escape && !isShift && !isAlt && !isCommand) {
+      _updateSelection({});
+      return KeyEventResult.handled;
+    }
+    if (widget.delegate.readOnly || _selectedNodeIds.length != 1) return KeyEventResult.ignored;
+    final String nodeId = _selectedNodeIds.first;
     if (isCommand) return KeyEventResult.ignored;
 
     // 带修饰键的 Enter 留给编辑器处理（Shift+Enter 备注、Alt+Enter 图片等）
@@ -1241,10 +1250,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
     if (event.logicalKey == LogicalKeyboardKey.space) {
       _startEditing(nodeId);
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      _updateSelection({});
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -1375,11 +1380,21 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     widget.delegate.perform(MindMapNodeAction.edit, nodeId);
   }
 
-  /// 节点单击：选中并挂载输入框（不聚焦），再次点击由输入框接管光标定位
+  /// 节点单击：按住 Ctrl/Shift 点击增减多选，否则单选
   void _onNodeTapUp(String nodeId) {
     if (_drag != null) return;
     _focusNode.requestFocus();
-    _updateSelection({nodeId});
+    final bool isMultiSelect =
+        HardwareKeyboard.instance.isShiftPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    if (!isMultiSelect) {
+      _updateSelection({nodeId});
+      return;
+    }
+    final Set<String> ids = Set<String>.of(_selectedNodeIds);
+    if (!ids.add(nodeId)) ids.remove(nodeId);
+    _updateSelection(ids);
   }
 
   /// 画布空白处单击：清除选中并接管键盘焦点
@@ -1397,8 +1412,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final MindMapLayout? layout = _lastLayout;
     if (layout == null) return;
     final String? id = _hitTestNode(details.localPosition, layout);
-    if (id != null) _updateSelection({id});
+    if (id != null) _updateSelection(_selectionForContextTap(id));
   }
+
+  /// 右键已选中的节点时保留多选，供批量删除使用
+  Set<String> _selectionForContextTap(String nodeId) =>
+      _selectedNodeIds.contains(nodeId) ? Set<String>.of(_selectedNodeIds) : <String>{nodeId};
 
   void _updateSelection(Set<String> ids) {
     if (_selectedNodeIds.length == ids.length && _selectedNodeIds.containsAll(ids)) return;
@@ -1445,7 +1464,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       final Rect rect = Rect.fromPoints(_selectionStart, focal);
       setState(() => _selectionRect = rect);
       // 拖动过程中实时命中，选框扫过的节点立即进入选中态
-      if (_isSelectionMeaningful(rect)) _updateSelection(_hitNodesInRect(rect));
+      if (_isSelectionMeaningful(rect)) {
+        _marqueeDragged = true;
+        _updateSelection(_hitNodesInRect(rect));
+      }
       return;
     }
     if (PlatformCapabilities.isMobile) {

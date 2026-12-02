@@ -2738,6 +2738,7 @@ class OutlineEditorState extends State<OutlineEditor>
       focusedNodeId: focusedNodeId,
       focusedSelection: focusedSelection,
       selectedNodeIds: Set<String>.from(_selectedNodeIds),
+      mindMapSelectedNodeIds: Set<String>.from(_mindMapSelectedIds),
       selectAllLevel: _selectAllLevel,
       selectionAnchorIndex: _selectionAnchorIndex,
       noteEditingNodeId: _noteEditingNodeId,
@@ -2774,6 +2775,17 @@ class OutlineEditorState extends State<OutlineEditor>
 
     // 同步控制器/焦点节点/全局键与新的树结构
     _syncResourcesWithTree();
+
+    // 批量删除等操作会先清空选区，撤销/重做时按快照把选中的主题还原回来；
+    // 快照未记录选区时沿用当前选区，并剔除已不在树中的主题
+    if (_viewMode == OutlineViewMode.mindMap) {
+      final Set<String> source = snapshot.mindMapSelectedNodeIds.isEmpty
+          ? _mindMapSelectedIds
+          : snapshot.mindMapSelectedNodeIds;
+      final Set<String> restored = source.where((id) => _findNode(id) != null).toSet();
+      _mindMapSelectedIds = restored;
+      _mindMapEditingNodeId = restored.length == 1 ? restored.first : null;
+    }
 
     // 恢复多节点选区状态
     _selectedNodeIds
@@ -2908,6 +2920,13 @@ class OutlineEditorState extends State<OutlineEditor>
       if (_selectedNodeIds.isNotEmpty && canRequestFocus) {
         _editorFocusNode.requestFocus();
       }
+      return;
+    }
+
+    // 导图多选时保持多选：单选同步会把选区压成焦点主题，焦点交还画布即可
+    if (_viewMode == OutlineViewMode.mindMap && _mindMapSelectedIds.length > 1) {
+      _releaseTextInputFocus();
+      if (canRequestFocus) _mindMapController.requestFocus();
       return;
     }
 
@@ -4061,10 +4080,15 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 导图选中节点即挂载输入框，但不主动聚焦；再次点击由输入框接管光标定位
   void _onMindMapSelectionChanged(Set<String> ids) {
+    final bool sameSelection = _mindMapSelectedIds.length == ids.length &&
+        _mindMapSelectedIds.containsAll(ids);
     _mindMapSelectedIds = Set.of(ids);
     final String? next = ids.length == 1 ? ids.first : null;
     final String? previous = _mindMapEditingNodeId;
-    if (next == previous && (next == null || _lastFocusedNodeId == next)) return;
+    // 选区集合变化时必须重建，否则画布拿到的 selectedNodeIds 会停在旧值上
+    if (sameSelection && next == previous && (next == null || _lastFocusedNodeId == next)) {
+      return;
+    }
     setState(() {
       _mindMapEditingNodeId = next;
       if (next != null) _lastFocusedNodeId = next;
@@ -4294,6 +4318,7 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 导图选中状态下的主题操作菜单项
   List<ContextMenuItem> _buildMindMapTopicActionItems(String nodeId, {required bool editable}) {
+    final bool hasMultiSelection = _mindMapSelectedIds.length > 1;
     return [
       ContextMenuItem(
         labelText: '编辑主题',
@@ -4315,11 +4340,13 @@ class OutlineEditorState extends State<OutlineEditor>
       ),
       ContextMenuItem.divider(),
       ContextMenuItem(
-        labelText: '删除主题',
+        labelText: hasMultiSelection ? '删除选中主题' : '删除主题',
         icon: Icons.delete_outline,
         labelColor: Colors.redAccent,
         enabled: editable,
-        onTap: () => _performMindMapAction(MindMapNodeAction.delete, nodeId),
+        onTap: () => hasMultiSelection
+            ? _deleteSelectedNodes(targetIds: Set<String>.of(_mindMapSelectedIds), mindMap: true)
+            : _performMindMapAction(MindMapNodeAction.delete, nodeId),
       ),
     ];
   }
@@ -7393,6 +7420,15 @@ class OutlineEditorState extends State<OutlineEditor>
     KeyEventResult handledShortcut() {
       if (isSingle) _collapseMindMapTextSelection(targetIds.first);
       return KeyEventResult.handled;
+    }
+
+    // Delete/Backspace/X：删除多选主题（单选由导图视图处理）
+    if (!isCommand && !isAlt && !isShift && !isSingle &&
+        (key == LogicalKeyboardKey.delete ||
+            key == LogicalKeyboardKey.backspace ||
+            key == LogicalKeyboardKey.keyX)) {
+      _deleteSelectedNodes(targetIds: targetIds.toSet(), mindMap: true);
+      return handledShortcut();
     }
 
     // Ctrl/Cmd+B / I / U：加粗、斜体、下划线；Ctrl/Cmd+Enter：删除线；Ctrl/Cmd+=：应用样式到同级

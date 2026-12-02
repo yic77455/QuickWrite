@@ -18,6 +18,9 @@ class OutlineTreeSnapshot {
   /// 多节点选中的节点 ID 集合
   final Set<String> selectedNodeIds;
 
+  /// 导图模式下多选的主题 ID 集合
+  final Set<String> mindMapSelectedNodeIds;
+
   /// 全选级别（0=未全选，1=主题，2=文档）
   final int selectAllLevel;
 
@@ -34,6 +37,7 @@ class OutlineTreeSnapshot {
     this.focusedNodeId,
     this.focusedSelection,
     required this.selectedNodeIds,
+    this.mindMapSelectedNodeIds = const <String>{},
     required this.selectAllLevel,
     this.selectionAnchorIndex,
     this.noteEditingNodeId,
@@ -378,6 +382,7 @@ class OutlineUndoManager {
         focusedNodeId: after.focusedNodeId,
         focusedSelection: TextSelection.collapsed(offset: changeEndIndex),
         selectedNodeIds: after.selectedNodeIds,
+        mindMapSelectedNodeIds: after.mindMapSelectedNodeIds,
         selectAllLevel: after.selectAllLevel,
         selectionAnchorIndex: after.selectionAnchorIndex,
         noteEditingNodeId: after.noteEditingNodeId,
