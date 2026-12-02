@@ -1,10 +1,96 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/models/app_settings.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'outline_mind_map_attachment.dart';
 import 'outline_mind_map_delegate.dart';
 import 'outline_mind_map_text.dart';
+
+/// 思维导图配色方案及选项
+class MindMapBranchPalette {
+  MindMapBranchPalette._();
+
+  /// 下拉框选项：方案 ID 与显示名称
+  static const List<({String id, String label})> options = [
+    (id: AppSettings.mindMapColorSchemeDefault, label: '默认'),
+    (id: AppSettings.mindMapColorSchemeRainbow, label: '彩虹'),
+    (id: AppSettings.mindMapColorSchemeVivid, label: '鲜艳'),
+    (id: AppSettings.mindMapColorSchemeMorandi, label: '莫兰迪'),
+    (id: AppSettings.mindMapColorSchemeOcean, label: '海洋'),
+    (id: AppSettings.mindMapColorSchemeWarm, label: '暖色'),
+  ];
+
+  /// 各方案的一级主题配色，按顺序循环使用
+  static const Map<String, List<Color>> colors = {
+    AppSettings.mindMapColorSchemeRainbow: [
+      Color(0xFFE0574E),
+      Color(0xFFE58535),
+      Color(0xFFD8A32C),
+      Color(0xFF4E9E63),
+      Color(0xFF2F9C9C),
+      Color(0xFF4B7FC4),
+      Color(0xFF9269BC),
+    ],
+    AppSettings.mindMapColorSchemeVivid: [
+      Color(0xFFF5433C),
+      Color(0xFFFF7A1A),
+      Color(0xFFF2C300),
+      Color(0xFF16B24A),
+      Color(0xFF00A9A9),
+      Color(0xFF2E6FE6),
+      Color(0xFF9B30D9),
+    ],
+    AppSettings.mindMapColorSchemeMorandi: [
+      Color(0xFFB07975),
+      Color(0xFFAC8B63),
+      Color(0xFF8B9B75),
+      Color(0xFF72959C),
+      Color(0xFF8C82A8),
+      Color(0xFFA77F92),
+    ],
+    AppSettings.mindMapColorSchemeOcean: [
+      Color(0xFF3E7CB1),
+      Color(0xFF2F9C95),
+      Color(0xFF5599C6),
+      Color(0xFF4A78A1),
+      Color(0xFF357F77),
+      Color(0xFF778FB4),
+    ],
+    AppSettings.mindMapColorSchemeWarm: [
+      Color(0xFFD45C4A),
+      Color(0xFFDE8A3C),
+      Color(0xFFC2A02F),
+      Color(0xFFB67443),
+      Color(0xFFC46B72),
+      Color(0xFFA4694E),
+    ],
+  };
+}
+
+/// 当前方案的一级主题颜色序列
+List<Color> mindMapBranchColors(ColorScheme colorScheme) {
+  final String scheme = SettingsService.instance.mindMapColorScheme;
+  if (scheme == AppSettings.mindMapColorSchemeDefault) return [colorScheme.primary];
+  return MindMapBranchPalette.colors[scheme] ?? [colorScheme.primary];
+}
+
+/// 取某个一级分支的颜色
+Color mindMapBranchColor(ColorScheme colorScheme, int branchIndex) {
+  final List<Color> colors = mindMapBranchColors(colorScheme);
+  return colors[branchIndex % colors.length];
+}
+
+/// 一级卡片用分支实色，二级卡片取同色减淡底色
+Color mindMapCardColor(ColorScheme colorScheme, Color branch, {required bool subdued}) {
+  if (!subdued) return branch;
+  final double amount = colorScheme.brightness == Brightness.dark ? 0.26 : 0.14;
+  return Color.lerp(colorScheme.surface, branch, amount) ?? branch;
+}
+
+/// 按卡片底色取可读文字色
+Color mindMapOnColor(Color background) =>
+    background.computeLuminance() < 0.55 ? Colors.white : const Color(0xFF20242C);
 
 /// 思维导图节点布局结果
 class MindMapNodeLayout {
@@ -617,12 +703,19 @@ _MeasureNode _buildMeasureNode(
   Map<String, double>? extraHeights,
 ) {
   final String rawText = textOf(node);
-  final TextStyle baseStyle = mindMapNodeTextStyle(colorScheme: colorScheme, node: node);
+  final Color? cardTextColor = depth == 1 && node.foregroundColor == null
+      ? mindMapOnColor(mindMapBranchColor(colorScheme, branchIndex))
+      : null;
+  final TextStyle baseStyle = mindMapNodeTextStyle(
+    colorScheme: colorScheme,
+    node: node,
+    textColor: cardTextColor,
+  );
   final TextSpan span = buildMindMapNodeTextSpan(
     node: node,
     text: rawText,
     baseStyle: baseStyle,
-    linkColor: colorScheme.primary,
+    linkColor: cardTextColor ?? colorScheme.primary,
   );
   // 附加内容高度优先取实测值，尚未测量时使用估算值
   final double extraHeight = extraHeights?[node.id] ?? mindMapAttachmentEstimate(node);

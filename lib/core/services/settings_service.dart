@@ -457,6 +457,9 @@ class SettingsService extends ChangeNotifier {
   /// 获取思维导图主题（节点卡片）最大宽度
   double get mindMapTopicWidth => _settings.mindMapTopicWidth;
 
+  /// 获取思维导图配色方案
+  String get mindMapColorScheme => _settings.mindMapColorScheme;
+
   /// 更新是否显示章节标题
   Future<bool> updateShowChapterTitle(bool value) async {
     final newSettings = _settings.copyWith(showChapterTitle: value);
@@ -608,6 +611,12 @@ class SettingsService extends ChangeNotifier {
   Future<bool> updateMindMapTopicWidth(double value, {bool debounce = false}) async {
     final newSettings = _settings.copyWith(mindMapTopicWidth: value);
     return updateSettings(newSettings, debounce: debounce);
+  }
+
+  /// 更新思维导图配色方案
+  Future<bool> updateMindMapColorScheme(String value) {
+    final newSettings = _settings.copyWith(mindMapColorScheme: value);
+    return updateSettings(newSettings);
   }
 
   // ================= 排版设置相关（右侧边栏 - 排版设置面板）=================
@@ -1079,6 +1088,7 @@ class SettingsService extends ChangeNotifier {
       outlineBottomHintEnabled: _platformDefaults.outlineBottomHintEnabled,
       outlineShowTitle: _platformDefaults.outlineShowTitle,
       mindMapTopicWidth: AppSettings.defaults.mindMapTopicWidth,
+      mindMapColorScheme: AppSettings.defaults.mindMapColorScheme,
     );
     return updateSettings(newSettings);
   }

@@ -173,6 +173,9 @@ class AppSettings {
   /// 思维导图主题（节点卡片）最大宽度（单位：像素）
   final double mindMapTopicWidth;
 
+  /// 思维导图配色方案：default、rainbow、vivid、morandi、ocean、warm
+  final String mindMapColorScheme;
+
   // ================= 排版设置（右侧边栏 - 排版设置面板）=================
   
   /// 字间距（单位：像素，负值表示紧凑）
@@ -324,6 +327,24 @@ class AppSettings {
   /// 章节标题对齐方式：向左对齐
   static const String chapterTitleAlignLeft = 'left';
 
+  /// 思维导图配色方案：跟随主题色
+  static const String mindMapColorSchemeDefault = 'default';
+
+  /// 思维导图配色方案：彩虹
+  static const String mindMapColorSchemeRainbow = 'rainbow';
+
+  /// 思维导图配色方案：鲜艳彩虹
+  static const String mindMapColorSchemeVivid = 'vivid';
+
+  /// 思维导图配色方案：莫兰迪
+  static const String mindMapColorSchemeMorandi = 'morandi';
+
+  /// 思维导图配色方案：海洋
+  static const String mindMapColorSchemeOcean = 'ocean';
+
+  /// 思维导图配色方案：暖色
+  static const String mindMapColorSchemeWarm = 'warm';
+
   /// 应用默认设置常量
   static const AppSettings defaults = AppSettings();
 
@@ -378,6 +399,7 @@ class AppSettings {
     this.outlineBottomHintEnabled = true, // 是否显示大纲编辑器底部的快捷键提示
     this.outlineShowTitle = false, // 是否在大纲编辑器第一个节点上方显示大纲标题
     this.mindMapTopicWidth = 560, // 思维导图主题（节点卡片）最大宽度（单位：像素）
+    this.mindMapColorScheme = mindMapColorSchemeDefault, // 思维导图配色方案
     // 工作台排版设置
     this.letterSpacing = 0.7, // 字间距（单位：像素，负值表示紧凑）
     this.lineHeight = 1.8, // 行间距倍数（1.0 = 单倍行距）
@@ -506,6 +528,8 @@ class AppSettings {
       outlineShowTitle: outlineLayoutJson['showTitle'] as bool? ?? defaults.outlineShowTitle,
       mindMapTopicWidth:
           (mindMapLayoutJson['topicWidth'] as num?)?.toDouble() ?? defaults.mindMapTopicWidth,
+      mindMapColorScheme:
+          mindMapLayoutJson['colorScheme'] as String? ?? defaults.mindMapColorScheme,
 
       // 排版设置（编辑器）
       letterSpacing: (typographyJson['letterSpacing'] as num?)?.toDouble() ?? defaults.letterSpacing,
@@ -667,6 +691,7 @@ class AppSettings {
           },
           'mindMap': {
             'topicWidth': mindMapTopicWidth,
+            'colorScheme': mindMapColorScheme,
           },
         },
         // 排版设置
@@ -774,6 +799,7 @@ class AppSettings {
     bool? outlineBottomHintEnabled,
     bool? outlineShowTitle,
     double? mindMapTopicWidth,
+    String? mindMapColorScheme,
     // 排版设置（右侧边栏 - 排版设置面板）
     double? letterSpacing,
     double? lineHeight,
@@ -869,6 +895,7 @@ class AppSettings {
       outlineBottomHintEnabled: outlineBottomHintEnabled ?? this.outlineBottomHintEnabled,
       outlineShowTitle: outlineShowTitle ?? this.outlineShowTitle,
       mindMapTopicWidth: mindMapTopicWidth ?? this.mindMapTopicWidth,
+      mindMapColorScheme: mindMapColorScheme ?? this.mindMapColorScheme,
       // 排版设置（右侧边栏 - 排版设置面板）
       letterSpacing: letterSpacing ?? this.letterSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
@@ -999,6 +1026,7 @@ class AppSettings {
            other.outlineBottomHintEnabled == outlineBottomHintEnabled &&
            other.outlineShowTitle == outlineShowTitle &&
            other.mindMapTopicWidth == mindMapTopicWidth &&
+           other.mindMapColorScheme == mindMapColorScheme &&
            // 排版设置（右侧边栏 - 排版设置面板）
            other.letterSpacing == letterSpacing &&
            other.lineHeight == lineHeight &&
@@ -1102,6 +1130,7 @@ class AppSettings {
         outlineBottomHintEnabled,
         outlineShowTitle,
         mindMapTopicWidth,
+        mindMapColorScheme,
       ),
       // 排版设置（右侧边栏 - 排版设置面板）
       Object.hash(

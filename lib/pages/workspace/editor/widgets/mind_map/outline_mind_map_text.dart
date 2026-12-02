@@ -12,6 +12,7 @@ TextStyle mindMapNodeTextStyle({
   required ColorScheme colorScheme,
   OutlineNode? node,
   bool isTitle = false,
+  Color? textColor,
 }) {
   final settings = SettingsService.instance;
   final int level = node?.headingLevel ?? 0;
@@ -31,7 +32,7 @@ TextStyle mindMapNodeTextStyle({
     textBaseline: TextBaseline.alphabetic,
     color: isTitle
         ? colorScheme.onInverseSurface
-        : (node?.foregroundColor ?? colorScheme.onSurface),
+        : (textColor ?? node?.foregroundColor ?? colorScheme.onSurface),
   );
 }
 

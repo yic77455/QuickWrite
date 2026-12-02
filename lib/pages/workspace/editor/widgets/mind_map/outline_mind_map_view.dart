@@ -335,6 +335,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return Container(color: widget.backgroundColor, child: _buildLoading());
     }
 
+    final List<Color> branchColors = mindMapBranchColors(widget.colorScheme);
+
     // 文本变化重排时沿用上次的左右分配，避免节点跳侧；重新平衡时丢弃旧分配
     Map<String, bool>? previousSides;
     if (!_rebalanceRequested) {
@@ -478,13 +480,13 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                       Positioned.fill(
                                         child: CustomPaint(
                                           painter: MindMapConnectionPainter(
-                                            edges: _buildEdgePaints(effective, drag),
+                                            edges: _buildEdgePaints(effective, drag, branchColors),
                                           ),
                                         ),
                                       ),
                                       if (drag != null && preview != null)
                                         _buildDropSlot(preview.byId[drag.nodeId]?.rect),
-                                      ..._buildNodeWidgets(effective, drag),
+                                      ..._buildNodeWidgets(effective, drag, branchColors),
                                     ],
                                   ),
                                 ),
@@ -519,17 +521,21 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   /// 布局变化时让其余节点滑动让位，而不是瞬间跳动
-  List<Widget> _buildNodeWidgets(MindMapLayout effective, _DragSession? drag) {
+  List<Widget> _buildNodeWidgets(
+    MindMapLayout effective,
+    _DragSession? drag,
+    List<Color> branchColors,
+  ) {
     final Set<String> floating = drag == null ? const <String>{} : drag.subtree.keys.toSet();
     final List<Widget> widgets = [];
     for (final item in effective.nodes) {
       if (floating.contains(item.id)) continue;
-      widgets.add(_positionedNode(item, item.rect, floating: false));
+      widgets.add(_positionedNode(item, item.rect, branchColors, floating: false));
     }
     // 浮动子树放最后，保证画在最上层
     if (drag != null) {
       for (final item in drag.subtree.values) {
-        widgets.add(_positionedNode(item, item.rect.shift(drag.delta), floating: true));
+        widgets.add(_positionedNode(item, item.rect.shift(drag.delta), branchColors, floating: true));
       }
     }
     // 折叠按钮压在卡片边框上，需排在节点之后才能盖住边框与连接线
@@ -578,7 +584,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     );
   }
 
-  Widget _positionedNode(MindMapNodeLayout item, Rect rect, {required bool floating}) {
+  Widget _positionedNode(
+    MindMapNodeLayout item,
+    Rect rect,
+    List<Color> branchColors, {
+    required bool floating,
+  }) {
     return _AnimatedNodePosition(
       key: ValueKey<String>(item.id),
       // 被拖节点必须跟手
@@ -587,7 +598,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       width: rect.width,
       duration: floating ? Duration.zero : _reflowDuration,
       curve: _reflowCurve,
-      child: _buildNode(item, floating: floating),
+      child: _buildNode(item, branchColors, floating: floating),
     );
   }
 
@@ -608,10 +619,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   /// 构建单个导图节点
-  Widget _buildNode(MindMapNodeLayout item, {bool floating = false}) {
+  Widget _buildNode(MindMapNodeLayout item, List<Color> branchColors, {bool floating = false}) {
     final bool selected = _selectedNodeIds.contains(item.id);
-    final bool isTopLevel = !item.isTitle && item.depth <= 2;
+    final bool isFirstLevel = !item.isTitle && item.depth == 1;
+    final bool isSecondLevel = !item.isTitle && item.depth == 2;
     final bool editing = !floating && !item.isTitle && widget.delegate.editingNodeId == item.id;
+    final Color branchColor = item.isTitle
+        ? widget.colorScheme.primary
+        : branchColors[item.branchIndex % branchColors.length];
 
     final MindMapDropTarget? target = _drag?.target;
     final bool isDropInside =
@@ -620,21 +635,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         target.placement == MindMapDropPlacement.inside;
 
     final Color background = isDropInside
-        ? widget.colorScheme.primary.withValues(alpha: 0.12)
+        ? branchColor.withValues(alpha: 0.14)
         : item.isTitle
         ? widget.colorScheme.inverseSurface
-        : isTopLevel
-        ? widget.colorScheme.primary.withValues(alpha: 0.08)
+        : isFirstLevel
+        ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
+        : isSecondLevel
+        ? mindMapCardColor(widget.colorScheme, branchColor, subdued: true)
         : Colors.transparent;
-    final Color borderColor = isDropInside
-        ? widget.colorScheme.primary
-        : floating
-        ? widget.colorScheme.primary.withValues(alpha: 0.5)
-        : item.isTitle
-        ? widget.colorScheme.onInverseSurface.withValues(alpha: 0.2)
-        : isTopLevel
-        ? widget.colorScheme.primary
-        : Colors.transparent;
+    // 卡片本身不描边，仅在拖入目标时给出落点提示
+    final Color borderColor = isDropInside ? branchColor : Colors.transparent;
 
     // 编辑态补回输入框的光标预留宽度，使换行位置与预览一致
     final Rect textRect = editing
@@ -648,7 +658,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     final Widget? extra = _buildNodeExtra(item);
     final Widget textContent = _buildNodeContent(item, editing);
-    final double borderWidth = isDropInside || floating ? 2 : MindMapLayoutConfig.nodeBorderWidth;
+    final double borderWidth = isDropInside ? 2 : MindMapLayoutConfig.nodeBorderWidth;
     // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
     final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
     // 边框会被 Container 并入内边距，需从内边距中扣除，卡片高度才与布局矩形一致
@@ -729,16 +739,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         children: [
           if (!floating && (selected || isDropInside))
             Positioned(
-              left: -4,
-              top: -4,
-              right: -4,
-              bottom: -4,
+              left: -2,
+              top: -2,
+              right: -2,
+              bottom: -2,
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: widget.colorScheme.primary.withValues(alpha: 0.35),
+                      color: widget.colorScheme.primary.withValues(alpha: 0.6),
                       width: 2,
                     ),
                   ),
@@ -852,6 +862,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 节点文本：未选中用轻量 Text.rich，选中后仅该节点挂载输入框
   Widget _buildNodeContent(MindMapNodeLayout item, bool editing) {
+    final Color? cardTextColor =
+        !item.isTitle && item.depth == 1 && item.node?.foregroundColor == null
+        ? mindMapOnColor(mindMapBranchColor(widget.colorScheme, item.branchIndex))
+        : null;
     if (item.isTitle) {
       return Text.rich(
         item.textSpan,
@@ -870,6 +884,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         final TextStyle style = mindMapNodeTextStyle(
           colorScheme: widget.colorScheme,
           node: item.node,
+          textColor: cardTextColor,
         );
         // 复用大纲行输入框，样式与行数与预览一致
         return OutlineNodeTextField(
@@ -898,6 +913,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final TextStyle style = mindMapNodeTextStyle(
       colorScheme: widget.colorScheme,
       node: item.node,
+      textColor: cardTextColor,
     );
     final OutlineNode node = item.node!;
     final String text = widget.delegate.controllerFor(item.id)?.text ?? node.text;
@@ -906,7 +922,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       node: node,
       text: text,
       baseStyle: style,
-      linkColor: widget.colorScheme.primary,
+      linkColor: cardTextColor ?? widget.colorScheme.primary,
     );
     // 与 EditableText 内部的重绘边界对齐，避免缩放时半像素取整差异
     return RepaintBoundary(
@@ -1708,8 +1724,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   void _cancelNodeDrag() => _endNodeDrag(commit: false);
 
   /// 连接线：普通连线 + 浮动子树内部连线 + 拖拽中的活动连线
-  List<MindMapEdgePaint> _buildEdgePaints(MindMapLayout effective, _DragSession? drag) {
-    final List<Color> colors = _branchColors();
+  List<MindMapEdgePaint> _buildEdgePaints(
+    MindMapLayout effective,
+    _DragSession? drag,
+    List<Color> colors,
+  ) {
     final Set<String> floating = drag == null ? const <String>{} : drag.subtree.keys.toSet();
     final List<MindMapEdgePaint> result = [];
 
@@ -1721,7 +1740,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           parentRect: edge.parent.rect,
           childRect: edge.child.rect,
           isLeft: edge.child.isLeft,
-          color: color.withValues(alpha: 0.55),
+          color: color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
         ),
       );
@@ -1736,7 +1755,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           parentRect: edge.parent.rect.shift(drag.delta),
           childRect: edge.child.rect.shift(drag.delta),
           isLeft: edge.child.isLeft,
-          color: color.withValues(alpha: 0.75),
+          color: color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
         ),
       );
@@ -1754,12 +1773,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       final bool isLeft = parent.isTitle
           ? floatingRect.center.dx < parent.rect.center.dx
           : parent.isLeft;
+      final Color parentColor = parent.isTitle
+          ? widget.colorScheme.primary
+          : colors[parent.branchIndex % colors.length];
       result.add(
         MindMapEdgePaint(
           parentRect: parent.rect,
           childRect: floatingRect,
           isLeft: isLeft,
-          color: widget.colorScheme.primary.withValues(alpha: becomesChild ? 0.85 : 0.5),
+          color: parentColor.withValues(alpha: becomesChild ? 1 : 0.6),
           width: 2.2,
           halo: true,
           dashed: !becomesChild,
@@ -1903,16 +1925,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     return Offset(dx, dy);
   }
 
-  List<Color> _branchColors() {
-    final HSLColor base = HSLColor.fromColor(widget.colorScheme.primary);
-    return [
-      base.toColor(),
-      base.withHue((base.hue + 48) % 360).toColor(),
-      base.withHue((base.hue + 110) % 360).toColor(),
-      base.withHue((base.hue + 180) % 360).toColor(),
-      base.withHue((base.hue + 250) % 360).toColor(),
-    ];
-  }
 }
 
 /// 画布缩放/平移手势
