@@ -110,6 +110,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 重排时让新节点完整露出的视口留白
   static const double _revealMargin = 32;
 
+  /// 视口裁剪外扩距离（画布坐标），避免边缘节点在平移时闪烁
+  static const double _cullMargin = 480;
+
   double _scale = 1.0;
   Offset _offset = Offset.zero;
   Size _viewportSize = Size.zero;
@@ -119,6 +122,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   MindMapLayout? _lastLayout;
   final GlobalKey _canvasKey = GlobalKey();
+
+  /// 节点测量缓存：文本未变化时跳过文本测量
+  final MindMapMeasureCache _measureCache = MindMapMeasureCache();
+
+  /// 上次布局的内容签名与测量树，内容未变化时直接复用布局
+  int? _layoutSignature;
+  MindMapMeasuredTree? _layoutTree;
+
+  /// 内容版本号：结构、文本、设置或附加高度变化时递增，用于跳过重复的签名计算
+  int _contentRevision = 0;
+  int? _layoutRevision;
 
   /// 画布补正动画：与节点位置动画同曲线同时长，使锚点节点在重排中纹丝不动
   late final AnimationController _offsetController;
@@ -200,7 +214,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     super.initState();
     _autoPanTicker = createTicker(_onAutoPanTick);
     _offsetController = AnimationController(vsync: this, duration: _reflowDuration)
-      ..addListener(_onOffsetTick);
+      ..addListener(_onOffsetTick)
+      ..addStatusListener(_onOffsetStatus);
     _selectedNodeIds = Set.of(widget.selectedNodeIds);
     _syncTextListeners();
     widget.controller?.bind(
@@ -217,6 +232,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   @override
   void didUpdateWidget(covariant OutlineMindMapView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 父级重建可能修改了节点内容，交给签名比较确认是否真的需要重排
+    _contentRevision++;
     if (widget.loading && !oldWidget.loading) _hasFitted = false;
     if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
     if (!identical(widget.controller, oldWidget.controller)) {
@@ -255,7 +272,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 字号或字体变化后重新测量节点宽度
   void _onSettingsChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _contentRevision++;
+    setState(() {});
   }
 
   /// 抓取光标加载完成，切换到自定义光标
@@ -276,6 +295,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       _offsetTo,
       _reflowCurve.transform(_offsetController.value),
     )!;
+  }
+
+  /// 补正动画结束后按最终偏移刷新视口裁剪范围
+  void _onOffsetStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && mounted) setState(() {});
   }
 
   /// 平移画布到目标偏移，带与节点重排一致的回弹动画
@@ -340,7 +364,114 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final controller = _textControllers[id];
     if (controller == null || controller.text == _textSnapshots[id]) return;
     _textSnapshots[id] = controller.text;
+    _contentRevision++;
     if (mounted) setState(() {});
+  }
+
+  /// 解析当前布局：内容未变化时复用上一次的测量树与布局
+  ({MindMapLayout? layout, MindMapLayout? previous}) _resolveLayout() {
+    final MindMapLayout? previous = _lastLayout;
+    final int revision = _contentRevision;
+    final bool revisionChanged = revision != _layoutRevision;
+    // 平移、缩放、悬停等不改变内容，跳过签名计算直接复用布局
+    final int signature = revisionChanged ? _layoutContentSignature() : (_layoutSignature ?? 0);
+    final bool reusable = !_rebalanceRequested &&
+        _layoutTree != null &&
+        previous != null &&
+        (!revisionChanged || signature == _layoutSignature);
+    if (reusable) {
+      _layoutRevision = revision;
+      return (layout: previous, previous: previous);
+    }
+
+    // 文本变化重排时沿用上次的左右分配，避免节点跳侧；重新平衡时丢弃旧分配
+    Map<String, bool>? previousSides;
+    if (!_rebalanceRequested) {
+      previousSides = {
+        for (final item in previous?.nodes ?? const <MindMapNodeLayout>[]) item.id: item.isLeft,
+      };
+    }
+    // 新建一级主题时沿用参考主题所在的侧，否则均衡分配可能把它甩到标题另一侧
+    final String? revealId = _pendingRevealNodeId;
+    if (previousSides != null && previous != null && revealId != null) {
+      final String? anchorId = widget.delegate.editingNodeId ??
+          (_selectedNodeIds.length == 1 ? _selectedNodeIds.first : null);
+      final MindMapNodeLayout? anchor = anchorId == null ? null : previous.byId[anchorId];
+      if (anchor != null) previousSides[revealId] = anchor.isLeft;
+    }
+
+    final MindMapMeasuredTree? tree = measureMindMap(
+      roots: widget.roots,
+      title: widget.title,
+      textOf: widget.textOf,
+      colorScheme: widget.colorScheme,
+      previousSides: previousSides,
+      extraHeights: _extraHeights,
+      cache: _measureCache,
+    );
+    final MindMapLayout? layout =
+        tree == null ? null : placeMindMap(tree, direction: widget.direction);
+    _layoutTree = tree;
+    _layoutSignature = signature;
+    _layoutRevision = revision;
+    _lastLayout = layout;
+    return (layout: layout, previous: previous);
+  }
+
+  /// 布局输入签名：内容、设置或附加内容高度变化时才重新测量与排版
+  int _layoutContentSignature() {
+    final SettingsService settings = SettingsService.instance;
+    int hash = Object.hash(
+      widget.title,
+      widget.direction,
+      settings.outlineFontFamily,
+      settings.outlineFontSize,
+      settings.mindMapTopicWidth,
+    );
+    for (final entry in _extraHeights.entries) {
+      hash = Object.hash(hash, entry.key, entry.value);
+    }
+    void visit(OutlineNode node) {
+      hash = Object.hash(
+        hash,
+        node.id,
+        widget.textOf(node),
+        node.isExpanded,
+        node.headingLevel,
+        node.children.length,
+        node.styleRanges.length,
+        node.keywords.length,
+        node.note,
+        node.imageFileName,
+        node.table == null,
+      );
+      for (final range in node.styleRanges) {
+        hash = Object.hash(hash, range.start, range.end, range.flags);
+      }
+      for (final keyword in node.keywords) {
+        hash = Object.hash(hash, keyword.keyword, keyword.color);
+      }
+      final table = node.table;
+      if (table != null) {
+        hash = Object.hash(hash, table.columnCount, table.columnWidths.length);
+        for (final width in table.columnWidths) {
+          hash = Object.hash(hash, width);
+        }
+        for (final row in table.rows) {
+          for (final cell in row) {
+            hash = Object.hash(hash, cell.text, cell.headingLevel, cell.flags);
+          }
+        }
+      }
+      for (final child in node.children) {
+        visit(child);
+      }
+    }
+
+    for (final root in widget.roots) {
+      visit(root);
+    }
+    return hash;
   }
 
   @override
@@ -350,33 +481,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
 
     final List<Color> branchColors = mindMapBranchColors(widget.colorScheme);
-
-    // 文本变化重排时沿用上次的左右分配，避免节点跳侧；重新平衡时丢弃旧分配
-    Map<String, bool>? previousSides;
-    if (!_rebalanceRequested) {
-      previousSides = {
-        for (final item in _lastLayout?.nodes ?? const <MindMapNodeLayout>[]) item.id: item.isLeft,
-      };
-    }
-    // 新建一级主题时沿用参考主题所在的侧，否则均衡分配可能把它甩到标题另一侧
-    final MindMapLayout? lastLayout = _lastLayout;
-    final String? revealId = _pendingRevealNodeId;
-    if (previousSides != null && lastLayout != null && revealId != null) {
-      final String? anchorId = widget.delegate.editingNodeId ??
-          (_selectedNodeIds.length == 1 ? _selectedNodeIds.first : null);
-      final MindMapNodeLayout? anchor = anchorId == null ? null : lastLayout.byId[anchorId];
-      if (anchor != null) previousSides[revealId] = anchor.isLeft;
-    }
-    final MindMapMeasuredTree? tree =
-        _dragTree ??
-        measureMindMap(
-          roots: widget.roots,
-          title: widget.title,
-          textOf: widget.textOf,
-          colorScheme: widget.colorScheme,
-          previousSides: previousSides,
-          extraHeights: _extraHeights,
-        );
+    final ({MindMapLayout? layout, MindMapLayout? previous}) resolved = _resolveLayout();
+    final MindMapLayout? layout = resolved.layout;
+    // 平衡已生效，后续重排继续沿用这次的分配
+    _rebalanceRequested = false;
 
     return Container(
       key: _canvasKey,
@@ -386,34 +494,24 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           final Size viewport = constraints.biggest;
           _viewportSize = viewport;
 
-          if (tree == null) {
-            _rebalanceRequested = false;
-            return _buildEmpty();
-          }
-
-          final MindMapLayout layout = placeMindMap(tree, direction: widget.direction);
-          // 平衡已生效，后续重排继续沿用这次的分配
-          _rebalanceRequested = false;
-          final MindMapLayout? previousLayout = _lastLayout;
-          _lastLayout = layout;
+          if (layout == null || layout.isEmpty) return _buildEmpty();
 
           bool viewAdjusted = false;
-          if (!_hasFitted && !layout.isEmpty) {
+          if (!_hasFitted) {
             _hasFitted = true;
             _applyFit(layout, viewport);
             viewAdjusted = true;
           }
           // 拖拽期间不跟随焦点移动画布，避免落点随平移跳动
-          if (!_focusCentered && widget.focusNodeId != null && !layout.isEmpty && _drag == null) {
+          if (!_focusCentered && widget.focusNodeId != null && _drag == null) {
             _focusCentered = true;
             _centerOnNode(layout, widget.focusNodeId!, viewport);
             viewAdjusted = true;
           }
           // 内容重排后把正在操作的节点留在原处，避免用户到画布别处寻找工作区
-          if (!viewAdjusted && !layout.isEmpty) {
-            _applyViewportAnchor(previousLayout, layout);
+          if (!viewAdjusted) {
+            _applyViewportAnchor(resolved.previous, layout);
           }
-          if (layout.isEmpty) return _buildEmpty();
 
           if (!_focusRequested) {
             _focusRequested = true;
@@ -423,16 +521,19 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           }
 
           final _DragSession? drag = _drag;
+          final MindMapMeasuredTree? dragTree = _dragTree;
           MindMapLayout? preview;
-          if (drag != null && drag.target != null) {
+          if (drag != null && drag.target != null && dragTree != null) {
             preview = placeMindMapWithMove(
-              tree,
+              dragTree,
               nodeId: drag.nodeId,
               target: drag.target!,
               direction: widget.direction,
             );
           }
           final MindMapLayout effective = preview ?? layout;
+          // 视口裁剪范围：只构建与绘制可见范围内的节点与连线
+          final Rect? visibleScene = _visibleSceneRect();
 
           return Focus(
             focusNode: _focusNode,
@@ -494,13 +595,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                       Positioned.fill(
                                         child: CustomPaint(
                                           painter: MindMapConnectionPainter(
-                                            edges: _buildEdgePaints(effective, drag, branchColors),
+                                            edges: _buildEdgePaints(
+                                              effective,
+                                              drag,
+                                              branchColors,
+                                              visibleScene,
+                                            ),
                                           ),
                                         ),
                                       ),
                                       if (drag != null && preview != null)
                                         _buildDropSlot(preview.byId[drag.nodeId]?.rect),
-                                      ..._buildNodeWidgets(effective, drag, branchColors),
+                                      ..._buildNodeWidgets(effective, drag, branchColors, visibleScene),
                                     ],
                                   ),
                                 ),
@@ -539,11 +645,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     MindMapLayout effective,
     _DragSession? drag,
     List<Color> branchColors,
+    Rect? visibleScene,
   ) {
     final Set<String> floating = drag == null ? const <String>{} : drag.subtree.keys.toSet();
+    final String? editingId = widget.delegate.editingNodeId;
+    // 编辑中的节点即使移出视口也保持挂载，避免输入框被回收
+    bool onScreen(MindMapNodeLayout item) =>
+        visibleScene == null || visibleScene.overlaps(item.rect) || item.id == editingId;
     final List<Widget> widgets = [];
     for (final item in effective.nodes) {
-      if (floating.contains(item.id)) continue;
+      if (floating.contains(item.id) || !onScreen(item)) continue;
       widgets.add(_positionedNode(item, item.rect, branchColors, floating: false));
     }
     // 浮动子树放最后，保证画在最上层
@@ -555,10 +666,25 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     // 折叠按钮压在卡片边框上，需排在节点之后才能盖住边框与连接线
     if (drag == null) {
       for (final item in effective.nodes) {
+        if (!onScreen(item)) continue;
         if (_isToggleVisible(item)) widgets.add(_positionedToggle(item));
       }
     }
     return widgets;
+  }
+
+  /// 视口在画布坐标系中的范围，四周外扩避免平移时边缘节点闪烁
+  ///
+  /// 画布补正动画期间不做裁剪：动画只重建 Transform，裁剪范围不会随之更新。
+  Rect? _visibleSceneRect() {
+    if (_viewportSize.isEmpty || _offsetController.isAnimating) return null;
+    final Rect visible = Rect.fromLTWH(
+      -_offset.dx / _scale,
+      -_offset.dy / _scale,
+      _viewportSize.width / _scale,
+      _viewportSize.height / _scale,
+    );
+    return visible.inflate(_cullMargin);
   }
 
   /// 折叠按钮是否显示：移动端无悬停，常显；桌面端悬停或已折叠时显示
@@ -1025,6 +1151,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (!mounted) return;
     final double? previous = _extraHeights[nodeId];
     if (previous != null && (previous - height).abs() < 0.5) return;
+    _contentRevision++;
     setState(() => _extraHeights[nodeId] = height);
   }
 
@@ -1573,12 +1700,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _focusNode.requestFocus();
 
     setState(() {
+      // 沿用当前左右分配，使试算布局与画布上一致；测量缓存复用文本尺寸
       _dragTree = measureMindMap(
         roots: widget.roots,
         title: widget.title,
         textOf: widget.textOf,
         colorScheme: widget.colorScheme,
+        previousSides: {
+          for (final item in layout.nodes) item.id: item.isLeft,
+        },
         extraHeights: _extraHeights,
+        cache: _measureCache,
       );
       _drag = _DragSession(
         nodeId: nodeId,
@@ -1771,12 +1903,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     MindMapLayout effective,
     _DragSession? drag,
     List<Color> colors,
+    Rect? visibleScene,
   ) {
     final Set<String> floating = drag == null ? const <String>{} : drag.subtree.keys.toSet();
     final List<MindMapEdgePaint> result = [];
 
     for (final MindMapEdge edge in effective.edges) {
       if (floating.contains(edge.child.id)) continue;
+      // 视口裁剪：两端都在视口外的连线不绘制
+      if (visibleScene != null &&
+          !edge.parent.rect.expandToInclude(edge.child.rect).overlaps(visibleScene)) {
+        continue;
+      }
       final Color color = colors[edge.child.branchIndex % colors.length];
       result.add(
         MindMapEdgePaint(

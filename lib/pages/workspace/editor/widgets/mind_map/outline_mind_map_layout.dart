@@ -324,10 +324,50 @@ class MindMapMeasuredTree {
   }
 }
 
+/// 节点测量缓存
+///
+/// 文本、样式与附加内容未变化时复用上一次的测量结果，
+/// 避免每次布局都为所有节点创建 TextPainter。
+class MindMapMeasureCache {
+  final Map<String, _CachedMeasure> _entries = {};
+  final Set<String> _activeIds = {};
+
+  /// 读取缓存，同时记录本轮测量出现过的节点
+  _CachedMeasure? _read(String id, int signature) {
+    _activeIds.add(id);
+    final _CachedMeasure? cached = _entries[id];
+    return cached != null && cached.signature == signature ? cached : null;
+  }
+
+  void _write(String id, _CachedMeasure measure) => _entries[id] = measure;
+
+  /// 一轮测量开始
+  void beginPass() => _activeIds.clear();
+
+  /// 一轮测量结束，丢弃本轮未出现的节点缓存（删除、折叠等）
+  void endPass() => _entries.removeWhere((id, _) => !_activeIds.contains(id));
+}
+
+/// 单个节点的测量结果
+class _CachedMeasure {
+  final int signature;
+  final Size size;
+  final int lineCount;
+  final double textInset;
+
+  const _CachedMeasure({
+    required this.signature,
+    required this.size,
+    required this.lineCount,
+    required this.textInset,
+  });
+}
+
 /// 测量导图节点文本，得到可反复重排的中间结构
 ///
 /// [extraHeights] 为附加内容（关键词、图片、备注、表格）实测高度，
 /// 由视图在附加内容完成布局后回传；缺失时按内容估算。
+/// [cache] 命中时跳过文本测量，只重建位置。
 MindMapMeasuredTree? measureMindMap({
   required List<OutlineNode> roots,
   required String title,
@@ -335,15 +375,36 @@ MindMapMeasuredTree? measureMindMap({
   required ColorScheme colorScheme,
   Map<String, bool>? previousSides,
   Map<String, double>? extraHeights,
+  MindMapMeasureCache? cache,
 }) {
   final String trimmedTitle = title.trim();
   if (roots.isEmpty && trimmedTitle.isEmpty) return null;
 
+  cache?.beginPass();
   final String displayTitle = trimmedTitle.isEmpty ? '未命名文档' : trimmedTitle;
   final TextStyle titleStyle = mindMapNodeTextStyle(colorScheme: colorScheme, isTitle: true);
   final TextSpan titleSpan = TextSpan(text: displayTitle, style: titleStyle);
-  final ({Size size, int lineCount, double textInset}) titleMetrics =
-      _measureSpan(titleSpan);
+  final int titleSignature = _titleMeasureSignature(displayTitle);
+  final _CachedMeasure? cachedTitle = cache?._read(MindMapLayoutConfig.titleNodeId, titleSignature);
+  final ({Size size, int lineCount, double textInset}) titleMetrics;
+  if (cachedTitle != null) {
+    titleMetrics = (
+      size: cachedTitle.size,
+      lineCount: cachedTitle.lineCount,
+      textInset: cachedTitle.textInset,
+    );
+  } else {
+    titleMetrics = _measureSpan(titleSpan);
+    cache?._write(
+      MindMapLayoutConfig.titleNodeId,
+      _CachedMeasure(
+        signature: titleSignature,
+        size: titleMetrics.size,
+        lineCount: titleMetrics.lineCount,
+        textInset: titleMetrics.textInset,
+      ),
+    );
+  }
 
   final _MeasureNode titleMeasure = _MeasureNode(
     id: MindMapLayoutConfig.titleNodeId,
@@ -360,7 +421,7 @@ MindMapMeasuredTree? measureMindMap({
 
   for (int i = 0; i < roots.length; i++) {
     titleMeasure.children.add(
-      _buildMeasureNode(roots[i], 1, i, textOf, colorScheme, extraHeights),
+      _buildMeasureNode(roots[i], 1, i, textOf, colorScheme, extraHeights, cache),
     );
   }
 
@@ -375,6 +436,7 @@ MindMapMeasuredTree? measureMindMap({
   }
 
   register(titleMeasure);
+  cache?.endPass();
   final MindMapMeasuredTree tree = MindMapMeasuredTree._(titleMeasure, byId, parentOf);
   if (previousSides != null) tree.applySides(previousSides);
   return tree;
@@ -688,6 +750,7 @@ _MeasureNode _buildMeasureNode(
   String Function(OutlineNode node) textOf,
   ColorScheme colorScheme,
   Map<String, double>? extraHeights,
+  MindMapMeasureCache? cache,
 ) {
   final String rawText = textOf(node);
   final Color? cardTextColor = depth == 1 && node.foregroundColor == null
@@ -710,15 +773,41 @@ _MeasureNode _buildMeasureNode(
   final double maxWidth = node.table != null
       ? MindMapLayoutConfig.tableMaxNodeWidth
       : MindMapLayoutConfig.maxNodeWidth;
-  final ({Size size, int lineCount, double textInset}) metrics = _measureSpan(
-    span,
-    extraHeight: extraHeight,
-    minWidth: mindMapAttachmentMinWidth(node),
-    extraDesiredWidth: mindMapExtraDesiredWidth(node),
-    isEmptyText: rawText.trim().isEmpty,
-    maxWidth: maxWidth,
+  final int signature = _nodeMeasureSignature(
+    node: node,
     depth: depth,
+    text: rawText,
+    extraHeight: extraHeight,
+    maxWidth: maxWidth,
   );
+  final _CachedMeasure? cached = cache?._read(node.id, signature);
+  final ({Size size, int lineCount, double textInset}) metrics;
+  if (cached != null) {
+    metrics = (
+      size: cached.size,
+      lineCount: cached.lineCount,
+      textInset: cached.textInset,
+    );
+  } else {
+    metrics = _measureSpan(
+      span,
+      extraHeight: extraHeight,
+      minWidth: mindMapAttachmentMinWidth(node),
+      extraDesiredWidth: mindMapExtraDesiredWidth(node),
+      isEmptyText: rawText.trim().isEmpty,
+      maxWidth: maxWidth,
+      depth: depth,
+    );
+    cache?._write(
+      node.id,
+      _CachedMeasure(
+        signature: signature,
+        size: metrics.size,
+        lineCount: metrics.lineCount,
+        textInset: metrics.textInset,
+      ),
+    );
+  }
   final _MeasureNode measure = _MeasureNode(
     id: node.id,
     node: node,
@@ -736,7 +825,15 @@ _MeasureNode _buildMeasureNode(
   if (node.isExpanded) {
     for (int i = 0; i < node.children.length; i++) {
       measure.children.add(
-        _buildMeasureNode(node.children[i], depth + 1, branchIndex, textOf, colorScheme, extraHeights),
+        _buildMeasureNode(
+          node.children[i],
+          depth + 1,
+          branchIndex,
+          textOf,
+          colorScheme,
+          extraHeights,
+          cache,
+        ),
       );
     }
   }
@@ -823,6 +920,57 @@ _MeasureNode _buildMeasureNode(
     lineCount: lineCount,
     textInset: textInset,
   );
+}
+
+/// 标题测量签名：标题文字或字号设置变化时重测
+int _titleMeasureSignature(String displayTitle) {
+  final SettingsService settings = SettingsService.instance;
+  return Object.hash(
+    displayTitle,
+    settings.outlineFontFamily,
+    settings.outlineFontSize,
+    MindMapLayoutConfig.maxNodeWidth,
+  );
+}
+
+/// 节点测量签名：文本、样式、附加内容或设置变化时重测
+int _nodeMeasureSignature({
+  required OutlineNode node,
+  required int depth,
+  required String text,
+  required double extraHeight,
+  required double maxWidth,
+}) {
+  final SettingsService settings = SettingsService.instance;
+  int hash = Object.hash(
+    text,
+    depth,
+    node.headingLevel,
+    settings.outlineFontFamily,
+    settings.outlineFontSize,
+    maxWidth,
+    extraHeight,
+  );
+  for (final range in node.styleRanges) {
+    hash = Object.hash(hash, range.start, range.end, range.flags);
+  }
+  for (final keyword in node.keywords) {
+    hash = Object.hash(hash, keyword.keyword, keyword.color);
+  }
+  hash = Object.hash(hash, node.note, node.imageFileName, node.table == null);
+  final table = node.table;
+  if (table != null) {
+    hash = Object.hash(hash, table.columnCount, table.columnWidths.length);
+    for (final width in table.columnWidths) {
+      hash = Object.hash(hash, width);
+    }
+    for (final row in table.rows) {
+      for (final cell in row) {
+        hash = Object.hash(hash, cell.text, cell.headingLevel, cell.flags);
+      }
+    }
+  }
+  return hash;
 }
 
 /// 递归标记节点位于标题左侧还是右侧
