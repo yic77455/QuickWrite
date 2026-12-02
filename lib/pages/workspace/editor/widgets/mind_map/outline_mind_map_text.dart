@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 
@@ -87,4 +88,43 @@ TextSpan buildMindMapNodeTextSpan({
   }
   if (children.isEmpty) return TextSpan(text: text, style: baseStyle);
   return TextSpan(style: baseStyle, children: children);
+}
+
+/// 在节点富文本上叠加查找匹配底色
+///
+/// [matches] 与 [currentMatchIndex] 使用节点本地偏移量，由编辑器按节点拆分后下发；
+/// 非编辑态节点没有输入框的匹配绘制器，需要在这里直接着色。
+TextSpan highlightMindMapFindMatches({
+  required TextSpan base,
+  required List<TextSelection> matches,
+  required int currentMatchIndex,
+  required Color matchColor,
+  required Color currentMatchColor,
+}) {
+  if (matches.isEmpty) return base;
+
+  // 富文本按样式分段，拍平为纯文本段后再按匹配边界重新切分
+  final List<TextSpan> leaves = [];
+  void collect(TextSpan span) {
+    final String? text = span.text;
+    if (text != null && text.isNotEmpty) {
+      leaves.add(TextSpan(text: text, style: span.style));
+    }
+    for (final InlineSpan child in span.children ?? const <InlineSpan>[]) {
+      if (child is TextSpan) collect(child);
+    }
+  }
+
+  collect(base);
+  if (leaves.isEmpty) return base;
+  return TextSpan(
+    style: base.style,
+    children: FindMatchHighlighter.apply(
+      spans: leaves,
+      matches: matches,
+      currentMatchIndex: currentMatchIndex,
+      matchColor: matchColor,
+      currentMatchColor: currentMatchColor,
+    ),
+  );
 }

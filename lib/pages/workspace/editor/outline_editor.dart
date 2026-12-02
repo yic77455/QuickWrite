@@ -8658,9 +8658,18 @@ class OutlineEditorState extends State<OutlineEditor>
     final sel = selection;
     final nodesWithOffsets = _flattenAllWithOffsets();
     final resolved = _resolveGlobalOffset(sel.extentOffset, nodesWithOffsets);
-    if (resolved != null) {
-      _scrollToNode(resolved.nodeId);
+    if (resolved == null) return;
+
+    // 导图没有可滚动列表：展开祖先后在下一帧把节点居中到画布
+    if (_viewMode == OutlineViewMode.mindMap) {
+      _ensureAncestorsExpanded(resolved.nodeId);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _mindMapController.revealNode(resolved.nodeId);
+      });
+      return;
     }
+
+    _scrollToNode(resolved.nodeId);
   }
 
   /// 按稳定 ID 或老文件路径定位并聚焦节点
@@ -8719,6 +8728,14 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 光标置于节点文本末尾，便于定位后直接在原有内容之后继续编辑。
   void _revealNode(OutlineNode node) {
     _ensureAncestorsExpanded(node.id);
+    // 导图没有可滚动列表：选中节点后在下一帧把画布居中
+    if (_viewMode == OutlineViewMode.mindMap) {
+      _syncMindMapFocusSelection(node.id);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _mindMapController.revealNode(node.id);
+      });
+      return;
+    }
     _focusAndScrollToNode(node.id, moveCursorToEnd: true);
   }
 

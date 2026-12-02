@@ -7,7 +7,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
 import '../../utils/drag_cursor.dart';
 import '../outline_editor_widgets.dart';
@@ -201,7 +203,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       ..addListener(_onOffsetTick);
     _selectedNodeIds = Set.of(widget.selectedNodeIds);
     _syncTextListeners();
-    widget.controller?.bind(requestFocus: _requestFocus, rebalanceLayout: _rebalanceLayout);
+    widget.controller?.bind(
+      requestFocus: _requestFocus,
+      rebalanceLayout: _rebalanceLayout,
+      revealNode: _revealNode,
+    );
     SettingsService.instance.addListener(_onSettingsChanged);
     // 抓取光标加载完成后刷新拖拽时的鼠标样式
     DragCursor.notifier.addListener(_onDragCursorChanged);
@@ -215,7 +221,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
-      widget.controller?.bind(requestFocus: _requestFocus, rebalanceLayout: _rebalanceLayout);
+      widget.controller?.bind(
+        requestFocus: _requestFocus,
+        rebalanceLayout: _rebalanceLayout,
+        revealNode: _revealNode,
+      );
     }
     // 编辑器侧的选区变化（新建节点、撤销恢复）同步到视图，选框跟随焦点节点
     // 与视图自身选区比较：编辑器侧的旧 widget 可能带着未重建的脏值
@@ -923,14 +933,25 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       depth: item.depth,
     );
     final OutlineNode node = item.node!;
-    final String text = widget.delegate.controllerFor(item.id)?.text ?? node.text;
+    final TextEditingController? controller = widget.delegate.controllerFor(item.id);
+    final String text = controller?.text ?? node.text;
     // 富文本预览由区间样式直接构建，保留字底颜色等字符底纹
-    final TextSpan span = buildMindMapNodeTextSpan(
+    TextSpan span = buildMindMapNodeTextSpan(
       node: node,
       text: text,
       baseStyle: style,
       linkColor: cardTextColor ?? widget.colorScheme.primary,
     );
+    // 叠加查找匹配底色：编辑态由输入框的绘制器负责，此处处理非编辑态
+    if (controller is RichTextEditingController) {
+      span = highlightMindMapFindMatches(
+        base: span,
+        matches: controller.findMatches,
+        currentMatchIndex: controller.currentMatchIndex,
+        matchColor: FindMatchHighlighter.getMatchColor(context),
+        currentMatchColor: FindMatchHighlighter.getCurrentMatchColor(context),
+      );
+    }
     // 与 EditableText 内部的重绘边界对齐，避免缩放时半像素取整差异
     return RepaintBoundary(
       child: RichText(
@@ -1866,6 +1887,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       viewport.width / 2 - center.dx * _scale,
       viewport.height / 2 - center.dy * _scale,
     );
+  }
+
+  /// 把画布居中到指定节点（查找替换与全文搜索定位）
+  ///
+  /// 节点被折叠隐藏时先由编辑器展开祖先，本方法只在当前布局中居中。
+  void _revealNode(String nodeId) {
+    final MindMapLayout? layout = _lastLayout;
+    final Size viewport = _viewportSize;
+    if (layout == null || viewport.isEmpty || layout.byId[nodeId] == null) return;
+    setState(() => _centerOnNode(layout, nodeId, viewport));
   }
 
   /// 按两侧高度重新分配一级主题

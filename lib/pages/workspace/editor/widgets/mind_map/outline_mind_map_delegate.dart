@@ -48,6 +48,7 @@ class MindMapDropTarget {
 class OutlineMindMapController {
   VoidCallback? _requestFocus;
   VoidCallback? _rebalanceLayout;
+  void Function(String nodeId)? _revealNode;
 
   /// 请求画布获取键盘焦点
   void requestFocus() => _requestFocus?.call();
@@ -55,16 +56,25 @@ class OutlineMindMapController {
   /// 按两侧高度重新分配一级主题
   void rebalanceLayout() => _rebalanceLayout?.call();
 
+  /// 把画布居中到指定节点（查找替换与全文搜索定位）
+  void revealNode(String nodeId) => _revealNode?.call(nodeId);
+
   /// 视图挂载时注册焦点请求与布局操作入口
-  void bind({required VoidCallback requestFocus, required VoidCallback rebalanceLayout}) {
+  void bind({
+    required VoidCallback requestFocus,
+    required VoidCallback rebalanceLayout,
+    void Function(String nodeId)? revealNode,
+  }) {
     _requestFocus = requestFocus;
     _rebalanceLayout = rebalanceLayout;
+    _revealNode = revealNode;
   }
 
   /// 视图卸载时解除绑定
   void unbind() {
     _requestFocus = null;
     _rebalanceLayout = null;
+    _revealNode = null;
   }
 }
 
