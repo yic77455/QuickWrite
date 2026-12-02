@@ -81,7 +81,7 @@ class MindMapConnectionPainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
 
     if (edge.dashed) {
-      _drawDashed(canvas, path, paint);
+      _strokeDashedPath(canvas, path, paint, dash: 7, gap: 5);
     } else {
       canvas.drawPath(path, paint);
     }
@@ -202,19 +202,6 @@ class MindMapConnectionPainter extends CustomPainter {
     return path;
   }
 
-  void _drawDashed(Canvas canvas, Path path, Paint paint) {
-    const double dash = 7;
-    const double gap = 5;
-    for (final metric in path.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        final double next = math.min(distance + dash, metric.length);
-        canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance = next + gap;
-      }
-    }
-  }
-
   @override
   bool shouldRepaint(covariant MindMapConnectionPainter oldDelegate) =>
       !identical(oldDelegate.edges, edges);
@@ -240,19 +227,22 @@ class MindMapDropSlotPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
 
-    const double dash = 6;
-    const double gap = 4;
-    for (final metric in path.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        final double next = math.min(distance + dash, metric.length);
-        canvas.drawPath(metric.extractPath(distance, next), paint);
-        distance = next + gap;
-      }
-    }
+    _strokeDashedPath(canvas, path, paint, dash: 6, gap: 4);
   }
 
   @override
   bool shouldRepaint(covariant MindMapDropSlotPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// 按虚线节奏分段绘制路径
+void _strokeDashedPath(Canvas canvas, Path path, Paint paint, {required double dash, required double gap}) {
+  for (final metric in path.computeMetrics()) {
+    double distance = 0;
+    while (distance < metric.length) {
+      final double next = math.min(distance + dash, metric.length);
+      canvas.drawPath(metric.extractPath(distance, next), paint);
+      distance = next + gap;
+    }
+  }
 }

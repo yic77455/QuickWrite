@@ -4,7 +4,7 @@ import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
-import 'package:quick_write/core/utils/text_style_range.dart';
+import '../../utils/outline_text_style.dart';
 
 /// 导图深度对应的字号缩放：标题与一级保持原样，二级及更深统一缩小
 double mindMapDepthFontScale(int depth) => depth >= 2 ? 0.8 : 1.0;
@@ -22,10 +22,9 @@ TextStyle mindMapNodeTextStyle({
 }) {
   final settings = SettingsService.instance;
   final int level = node?.headingLevel ?? 0;
-  final double headingOffset = level == 0 ? 0 : (3 - level + 1) * 2;
   double fontSize = isTitle
-      ? settings.outlineFontSize + 10
-      : settings.outlineFontSize + headingOffset;
+      ? settings.outlineFontSize + kOutlineTitleFontOffset
+      : outlineHeadingFontSize(settings.outlineFontSize, level);
   // 二级及更深主题统一缩小字号，保持标题与一级主题原大小
   if (!isTitle && depth >= 2) {
     fontSize = math.max(10.0, fontSize * mindMapDepthFontScale(depth));
@@ -60,33 +59,13 @@ TextSpan buildMindMapNodeTextSpan({
     return TextSpan(text: text, style: baseStyle);
   }
 
-  final List<TextStyleRange> sorted = List<TextStyleRange>.from(node.styleRanges)
-    ..sort((a, b) => a.start.compareTo(b.start));
-  final List<TextSpan> children = [];
-  int cursor = 0;
-
-  for (final range in sorted) {
-    if (range.start >= range.end || range.flags.isEmpty) continue;
-    final int start = range.start.clamp(0, text.length);
-    final int end = range.end.clamp(0, text.length);
-    if (start >= end) continue;
-
-    if (cursor < start) {
-      children.add(TextSpan(text: text.substring(cursor, start), style: baseStyle));
-    }
-    children.add(
-      TextSpan(
-        text: text.substring(start, end),
-        style: defaultStyleResolver(baseStyle, range.flags, linkColor: linkColor),
-      ),
-    );
-    cursor = end;
-  }
-
-  if (cursor < text.length) {
-    children.add(TextSpan(text: text.substring(cursor), style: baseStyle));
-  }
-  if (children.isEmpty) return TextSpan(text: text, style: baseStyle);
+  final List<TextSpan>? children = buildTextSpanFromRanges(
+    text: text,
+    baseStyle: baseStyle,
+    ranges: node.styleRanges,
+    resolveStyle: (base, flags) => defaultStyleResolver(base, flags, linkColor: linkColor),
+  );
+  if (children == null) return TextSpan(text: text, style: baseStyle);
   return TextSpan(style: baseStyle, children: children);
 }
 

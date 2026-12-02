@@ -6,6 +6,7 @@ import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
+import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
 
 /// 正文大纲关键词悬浮卡片
@@ -30,11 +31,6 @@ class OutlineKeywordHoverCard extends StatelessWidget {
 
   /// 子节点基础字号（正文节点）
   static const double _childFontSize = 13;
-
-  /// 支持的标题级别上限
-  ///
-  /// 与大纲编辑器一致：H1~H3 逐级缩小字号，正文无偏移。
-  static const int _maxHeadingLevel = 3;
 
   /// 子节点图片缩略图的最大宽度
   static const double _childImageMaxWidth = 150;
@@ -129,24 +125,16 @@ class OutlineKeywordHoverCard extends StatelessWidget {
       child.table != null;
 
   /// 子节点字号：基础字号叠加标题级别偏移（H1 最大，正文无偏移）
-  static double _childFontSizeFor(int headingLevel) {
-    if (headingLevel <= 0 || headingLevel > _maxHeadingLevel) {
-      return _childFontSize;
-    }
-    return _childFontSize + (_maxHeadingLevel - headingLevel + 1) * 2;
-  }
+  static double _childFontSizeFor(int headingLevel) =>
+      _childFontSize + outlineHeadingFontOffset(headingLevel);
 
   /// 标题级别带来的额外行高估算
   static double _headingHeightExtra(int headingLevel) =>
       (_childFontSizeFor(headingLevel) - _childFontSize) * 1.5;
 
   /// 表格单元格字号：与子节点一致，标题级别越高字号越大
-  static double _tableCellFontSize(int headingLevel) {
-    if (headingLevel <= 0 || headingLevel > _maxHeadingLevel) {
-      return _childTableFontSize;
-    }
-    return _childTableFontSize + (_maxHeadingLevel - headingLevel + 1) * 2;
-  }
+  static double _tableCellFontSize(int headingLevel) =>
+      _childTableFontSize + outlineHeadingFontOffset(headingLevel);
 
   @override
   Widget build(BuildContext context) {

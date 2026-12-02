@@ -9,6 +9,7 @@ import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
+import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
 import 'package:quick_write/shared/widgets/toolbar_button.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -490,11 +491,6 @@ class OutlineTitleField extends StatelessWidget {
     this.onChanged,
   });
 
-  /// 标题字号相对大纲基础字号的增量
-  ///
-  /// 大纲一级标题为基础字号 +6，标题在此基础上再大 4，形成比一级标题略高的层级
-  static const double _fontSizeOffset = 10.0;
-
   /// 标题行高倍数
   static const double _lineHeightFactor = 1.4;
 
@@ -507,7 +503,7 @@ class OutlineTitleField extends StatelessWidget {
         final settings = SettingsService.instance;
         final TextStyle style = TextStyle(
           fontFamily: settings.outlineFontFamily,
-          fontSize: settings.outlineFontSize + _fontSizeOffset,
+          fontSize: settings.outlineFontSize + kOutlineTitleFontOffset,
           fontWeight: FontWeight.bold,
           height: _lineHeightFactor,
           color: colorScheme.onSurface,
@@ -563,11 +559,6 @@ class OutlineTopicTitleLabel extends StatelessWidget {
 
   const OutlineTopicTitleLabel({super.key, required this.node, required this.colorScheme, required this.leftPadding});
 
-  /// 标题字号相对大纲基础字号的增量
-  ///
-  /// 与文件标题保持相同量级，使主题标题在视觉上明显高于节点内容
-  static const double _fontSizeOffset = 10.0;
-
   /// 标题行高倍数
   static const double _lineHeightFactor = 1.4;
 
@@ -580,7 +571,7 @@ class OutlineTopicTitleLabel extends StatelessWidget {
         final settings = SettingsService.instance;
         final TextStyle style = TextStyle(
           fontFamily: settings.outlineFontFamily,
-          fontSize: settings.outlineFontSize + _fontSizeOffset,
+          fontSize: settings.outlineFontSize + kOutlineTitleFontOffset,
           fontWeight: FontWeight.bold,
           height: _lineHeightFactor,
           color: colorScheme.onSurface,

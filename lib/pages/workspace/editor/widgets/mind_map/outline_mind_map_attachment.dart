@@ -5,7 +5,8 @@ import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
-import '../outline_color_palette.dart';
+import '../../utils/outline_text_style.dart';
+import '../outline_keyword_tag.dart';
 
 /// 导图节点附加内容的尺寸基准
 ///
@@ -86,8 +87,8 @@ double _keywordChipsWidth(List<OutlineKeyword> keywords) {
   double width = 0;
   for (int i = 0; i < visible.length; i++) {
     if (i > 0) width += 4;
-    // 文字宽度 + 水平内边距与描边
-    width += _measureTextWidth(visible[i].keyword, style) + 12;
+    // 文字宽度 + 水平内边距、描边、前置圆点与间距
+    width += _measureTextWidth(visible[i].keyword, style) + 22;
   }
   final int hidden = keywords.length - visible.length;
   if (hidden > 0) width += 4 + _measureTextWidth('+$hidden', style);
@@ -101,7 +102,7 @@ const double _imageDesiredWidth = 204;
 double _noteWidth(String note) {
   final TextStyle style = TextStyle(
     fontFamily: SettingsService.instance.outlineFontFamily,
-    fontSize: (SettingsService.instance.outlineFontSize - 4).clamp(8.0, 72.0).toDouble(),
+    fontSize: outlineNoteFontSize(),
     height: 1.45,
   );
   return _measureTextWidth(_collapsedNoteText(note), style);
@@ -113,8 +114,7 @@ double _noteWidth(String note) {
 /// 并预留边框、拖拽手柄与「+」按钮的空间。
 double _tableDesiredWidth(OutlineTableData table) {
   if (table.rows.isEmpty) return 0;
-  final double baseFontSize =
-      ((SettingsService.instance.outlineFontSize - 4) + 1).clamp(10.0, 40.0).toDouble();
+  final double baseFontSize = (outlineNoteFontSize() + 1).clamp(10.0, 40.0).toDouble();
   const double cellPadding = 26;
   const double minColumnWidth = 96;
   const double maxColumnWidth = 280;
@@ -135,7 +135,7 @@ double _tableDesiredWidth(OutlineTableData table) {
       final TextStyle style = defaultStyleResolver(
         TextStyle(
           fontFamily: SettingsService.instance.outlineFontFamily,
-          fontSize: baseFontSize + (level == 0 ? 0 : (4 - level) * 2),
+          fontSize: baseFontSize + outlineHeadingFontOffset(level),
         ),
         cell.flags,
       );
@@ -210,9 +210,6 @@ class MindMapKeywordChips extends StatelessWidget {
 
   /// 单个关键词标签
   Widget _buildChip(OutlineKeyword keyword) {
-    final bool isDark = colorScheme.brightness == Brightness.dark;
-    final Color accent = OutlineColorPalette.readableTextColor(keyword.color, colorScheme.brightness);
-
     return Tooltip(
       message: keyword.keyword,
       waitDuration: const Duration(milliseconds: 400),
@@ -221,25 +218,10 @@ class MindMapKeywordChips extends StatelessWidget {
         onTap: onTap,
         child: MouseRegion(
           cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: isDark ? 0.18 : 0.10),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: accent.withValues(alpha: 0.24)),
-            ),
-            child: Text(
-              keyword.keyword,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: SettingsService.instance.outlineFontFamily,
-                fontSize: MindMapAttachmentMetrics.chipFontSize,
-                height: 1.1,
-                fontWeight: FontWeight.w500,
-                color: accent,
-              ),
-            ),
+          child: OutlineKeywordTag(
+            keyword: keyword,
+            colorScheme: colorScheme,
+            fontSize: MindMapAttachmentMetrics.chipFontSize,
           ),
         ),
       ),

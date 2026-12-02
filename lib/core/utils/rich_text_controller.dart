@@ -73,51 +73,15 @@ class RichTextEditingController extends TextEditingController {
       return TextSpan(text: '', style: baseStyle);
     }
 
-    // 按 start 排序，确保分段顺序正确
-    final sortedRanges = List<TextStyleRange>.from(_styleRanges)
-      ..sort((a, b) => a.start.compareTo(b.start));
-
-    final children = <TextSpan>[];
-    var currentPos = 0;
-
-    for (final range in sortedRanges) {
-      // 跳过无效区间
-      if (range.start >= range.end || range.flags.isEmpty) continue;
-
-      // 裁剪到文本长度范围内
-      final start = range.start.clamp(0, text.length);
-      final end = range.end.clamp(0, text.length);
-      if (start >= end) continue;
-
-      // 添加无样式的前导段
-      if (currentPos < start) {
-        children.add(TextSpan(
-          text: text.substring(currentPos, start),
-          style: baseStyle,
-        ));
-      }
-
-      // 添加带样式的段
-      children.add(TextSpan(
-        text: text.substring(start, end),
-        // 字底色改由 QwTextFieldPainter 在选区之前绘制
-        style: styleResolver(baseStyle, range.flags).copyWith(
-          background: _transparentBackground,
-        ),
-      ));
-      currentPos = end;
-    }
-
-    // 添加尾部无样式段
-    if (currentPos < text.length) {
-      children.add(TextSpan(
-        text: text.substring(currentPos),
-        style: baseStyle,
-      ));
-    }
-
-    // 无有效分段且无查找匹配时，回退到默认构建
-    if (children.isEmpty && !hasFindMatches) {
+    final List<TextSpan>? children = buildTextSpanFromRanges(
+      text: text,
+      baseStyle: baseStyle,
+      ranges: _styleRanges,
+      // 字底色改由 QwTextFieldPainter 在选区之前绘制
+      resolveStyle: (base, flags) =>
+          styleResolver(base, flags).copyWith(background: _transparentBackground),
+    );
+    if (children == null) {
       return super.buildTextSpan(
         context: context,
         style: style,
@@ -125,14 +89,64 @@ class RichTextEditingController extends TextEditingController {
       );
     }
 
-    // children 为空时（仅有查找匹配），将整段文本作为单一普通段
-    if (children.isEmpty) {
-      children.add(TextSpan(text: text, style: baseStyle));
-    }
-
     // 查找匹配底色改由 QwTextFieldPainter 绘制
     return TextSpan(style: baseStyle, children: children);
   }
+}
+
+/// 将文本按样式区间切分为 TextSpan 列表
+///
+/// 区间覆盖的部分交给 [resolveStyle] 生成样式，其余部分使用 [baseStyle]。
+/// 无有效区间时返回 null，由调用方决定回退方式。
+List<TextSpan>? buildTextSpanFromRanges({
+  required String text,
+  required TextStyle baseStyle,
+  required List<TextStyleRange> ranges,
+  required TextStyle Function(TextStyle baseStyle, TextStyleFlags flags) resolveStyle,
+}) {
+  if (text.isEmpty) return null;
+
+  // 按 start 排序，确保分段顺序正确
+  final sortedRanges = List<TextStyleRange>.from(ranges)
+    ..sort((a, b) => a.start.compareTo(b.start));
+
+  final children = <TextSpan>[];
+  var currentPos = 0;
+
+  for (final range in sortedRanges) {
+    // 跳过无效区间
+    if (range.start >= range.end || range.flags.isEmpty) continue;
+
+    // 裁剪到文本长度范围内
+    final start = range.start.clamp(0, text.length);
+    final end = range.end.clamp(0, text.length);
+    if (start >= end) continue;
+
+    // 添加无样式的前导段
+    if (currentPos < start) {
+      children.add(TextSpan(
+        text: text.substring(currentPos, start),
+        style: baseStyle,
+      ));
+    }
+
+    // 添加带样式的段
+    children.add(TextSpan(
+      text: text.substring(start, end),
+      style: resolveStyle(baseStyle, range.flags),
+    ));
+    currentPos = end;
+  }
+
+  // 添加尾部无样式段
+  if (currentPos < text.length) {
+    children.add(TextSpan(
+      text: text.substring(currentPos),
+      style: baseStyle,
+    ));
+  }
+
+  return children.isEmpty ? null : children;
 }
 
 /// 默认样式解析器：将样式标记位叠加到基础样式

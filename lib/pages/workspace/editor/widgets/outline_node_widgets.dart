@@ -5,9 +5,10 @@ import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
-import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
+import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_connection_painter.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_keyword_tag.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_node_attachment.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_node_text_field.dart';
 
@@ -441,19 +442,11 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
     });
   }
 
-  /// 最大标题级别常量
-  ///
-  /// 用于计算标题字号偏移，扩展标题级别时只需调整此值。
-  static const int _maxHeadingLevel = 3;
-
   /// 当前文字字号（基础字号 + 标题级别偏移）
   ///
-  /// 标题级别数字越低字号越大：H1=+6, H2=+4, H3=+2，正文(0)无偏移。
-  double get _fontSize {
-    final level = widget.node.headingLevel;
-    final offset = level == 0 ? 0 : (_maxHeadingLevel - level + 1) * 2;
-    return SettingsService.instance.outlineFontSize + offset;
-  }
+  /// H1 最大，正文无偏移。
+  double get _fontSize =>
+      outlineHeadingFontSize(SettingsService.instance.outlineFontSize, widget.node.headingLevel);
 
   /// 单行文字高度（字号 × 行高倍数）
   double get _textLineHeight => _fontSize * _lineHeightFactor;
@@ -512,9 +505,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
                   imagePath: widget.imagePath,
                   colorScheme: colorScheme,
                   // 备注字号比设置的大纲字号小 4 号
-                  noteFontSize: (SettingsService.instance.outlineFontSize - 4)
-                      .clamp(8.0, 72.0)
-                      .toDouble(),
+                  noteFontSize: outlineNoteFontSize(),
                   // 对齐节点文字左边缘
                   textLeftInset: _textLeftInset,
                   readOnly: widget.readOnly || widget.isBatchMode,
@@ -787,47 +778,11 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
   }
 
   /// 构建单个关键词标签
-  ///
-  /// 采用胶囊样式：关键词色淡底 + 同色描边 + 前置小圆点与文字，
-  /// 颜色按主题明暗做可读性调整。
-  Widget _buildKeywordTag(OutlineKeyword keyword, ColorScheme colorScheme) {
-    final bool isDark = colorScheme.brightness == Brightness.dark;
-    final Color accent = OutlineColorPalette.readableTextColor(keyword.color, colorScheme.brightness);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: isDark ? 0.18 : 0.10),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: accent.withValues(alpha: 0.24)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 4,
-            height: 4,
-            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              keyword.keyword,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: SettingsService.instance.outlineFontFamily,
-                fontSize: _keywordTagFontSize,
-                height: 1.2,
-                fontWeight: FontWeight.w500,
-                color: accent,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildKeywordTag(OutlineKeyword keyword, ColorScheme colorScheme) => OutlineKeywordTag(
+    keyword: keyword,
+    colorScheme: colorScheme,
+    fontSize: _keywordTagFontSize,
+  );
 
   /// 构建箭头按钮（悬停时显示，叠加在连接线之上）
   ///

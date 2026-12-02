@@ -16,6 +16,7 @@ import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/pages/workspace/editor/utils/outline_shortcut_keys.dart';
+import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_color_swatch_menu.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
@@ -576,7 +577,7 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
   /// 标题级别与节点一致，级别越高字号越大。
   TextStyle _cellTextStyle(OutlineTableCell cell) {
     final int level = cell.headingLevel;
-    final double fontSize = widget.fontSize + (level == 0 ? 0 : (4 - level) * 2);
+    final double fontSize = widget.fontSize + outlineHeadingFontOffset(level);
     final TextStyle base = TextStyle(
       fontFamily: SettingsService.instance.outlineFontFamily,
       fontSize: fontSize,

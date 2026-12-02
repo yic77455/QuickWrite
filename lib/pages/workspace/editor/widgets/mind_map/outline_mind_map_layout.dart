@@ -92,6 +92,17 @@ Color mindMapCardColor(ColorScheme colorScheme, Color branch, {required bool sub
 Color mindMapOnColor(Color background) =>
     background.computeLuminance() < 0.55 ? Colors.white : const Color(0xFF20242C);
 
+/// 一级主题未指定字体颜色时的文字色：与分支实色底色保持对比
+Color? mindMapNodeTextColor({
+  required ColorScheme colorScheme,
+  required OutlineNode? node,
+  required int depth,
+  required int branchIndex,
+}) {
+  if (depth != 1 || node?.foregroundColor != null) return null;
+  return mindMapOnColor(mindMapBranchColor(colorScheme, branchIndex));
+}
+
 /// 思维导图节点布局结果
 class MindMapNodeLayout {
   /// 节点 ID；文档标题使用固定 ID
@@ -753,9 +764,12 @@ _MeasureNode _buildMeasureNode(
   MindMapMeasureCache? cache,
 ) {
   final String rawText = textOf(node);
-  final Color? cardTextColor = depth == 1 && node.foregroundColor == null
-      ? mindMapOnColor(mindMapBranchColor(colorScheme, branchIndex))
-      : null;
+  final Color? cardTextColor = mindMapNodeTextColor(
+    colorScheme: colorScheme,
+    node: node,
+    depth: depth,
+    branchIndex: branchIndex,
+  );
   final TextStyle baseStyle = mindMapNodeTextStyle(
     colorScheme: colorScheme,
     node: node,
@@ -933,23 +947,17 @@ int _titleMeasureSignature(String displayTitle) {
   );
 }
 
-/// 节点测量签名：文本、样式、附加内容或设置变化时重测
-int _nodeMeasureSignature({
-  required OutlineNode node,
-  required int depth,
-  required String text,
-  required double extraHeight,
-  required double maxWidth,
-}) {
-  final SettingsService settings = SettingsService.instance;
+/// 节点内容签名：文字样式、关键词、备注、图片与表格任一变化时改变
+///
+/// 测量缓存与视图重排都以此判断节点内容是否变化。
+int outlineNodeContentHash(OutlineNode node) {
   int hash = Object.hash(
-    text,
-    depth,
     node.headingLevel,
-    settings.outlineFontFamily,
-    settings.outlineFontSize,
-    maxWidth,
-    extraHeight,
+    node.styleRanges.length,
+    node.keywords.length,
+    node.note,
+    node.imageFileName,
+    node.table == null,
   );
   for (final range in node.styleRanges) {
     hash = Object.hash(hash, range.start, range.end, range.flags);
@@ -957,7 +965,6 @@ int _nodeMeasureSignature({
   for (final keyword in node.keywords) {
     hash = Object.hash(hash, keyword.keyword, keyword.color);
   }
-  hash = Object.hash(hash, node.note, node.imageFileName, node.table == null);
   final table = node.table;
   if (table != null) {
     hash = Object.hash(hash, table.columnCount, table.columnWidths.length);
@@ -971,6 +978,26 @@ int _nodeMeasureSignature({
     }
   }
   return hash;
+}
+
+/// 节点测量签名：文本、深度、样式、附加内容或设置变化时重测
+int _nodeMeasureSignature({
+  required OutlineNode node,
+  required int depth,
+  required String text,
+  required double extraHeight,
+  required double maxWidth,
+}) {
+  final SettingsService settings = SettingsService.instance;
+  return Object.hash(
+    text,
+    depth,
+    outlineNodeContentHash(node),
+    settings.outlineFontFamily,
+    settings.outlineFontSize,
+    maxWidth,
+    extraHeight,
+  );
 }
 
 /// 递归标记节点位于标题左侧还是右侧

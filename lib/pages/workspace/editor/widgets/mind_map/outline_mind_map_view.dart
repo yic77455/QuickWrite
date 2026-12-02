@@ -12,6 +12,7 @@ import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
 import '../../utils/drag_cursor.dart';
+import '../../utils/outline_text_style.dart';
 import '../outline_editor_widgets.dart';
 import '../outline_node_attachment.dart';
 import '../outline_node_text_field.dart';
@@ -377,6 +378,17 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (mounted) setState(() {});
   }
 
+  /// 测量导图树，复用测量缓存与附加内容实测高度
+  MindMapMeasuredTree? _measureTree({Map<String, bool>? previousSides}) => measureMindMap(
+    roots: widget.roots,
+    title: widget.title,
+    textOf: widget.textOf,
+    colorScheme: widget.colorScheme,
+    previousSides: previousSides,
+    extraHeights: _extraHeights,
+    cache: _measureCache,
+  );
+
   /// 解析当前布局：内容未变化时复用上一次的测量树与布局
   ({MindMapLayout? layout, MindMapLayout? previous}) _resolveLayout() {
     final MindMapLayout? previous = _lastLayout;
@@ -409,15 +421,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       if (anchor != null) previousSides[revealId] = anchor.isLeft;
     }
 
-    final MindMapMeasuredTree? tree = measureMindMap(
-      roots: widget.roots,
-      title: widget.title,
-      textOf: widget.textOf,
-      colorScheme: widget.colorScheme,
-      previousSides: previousSides,
-      extraHeights: _extraHeights,
-      cache: _measureCache,
-    );
+    final MindMapMeasuredTree? tree = _measureTree(previousSides: previousSides);
     final MindMapLayout? layout =
         tree == null ? null : placeMindMap(tree, direction: widget.direction);
     _layoutTree = tree;
@@ -446,32 +450,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         node.id,
         widget.textOf(node),
         node.isExpanded,
-        node.headingLevel,
         node.children.length,
-        node.styleRanges.length,
-        node.keywords.length,
-        node.note,
-        node.imageFileName,
-        node.table == null,
+        outlineNodeContentHash(node),
       );
-      for (final range in node.styleRanges) {
-        hash = Object.hash(hash, range.start, range.end, range.flags);
-      }
-      for (final keyword in node.keywords) {
-        hash = Object.hash(hash, keyword.keyword, keyword.color);
-      }
-      final table = node.table;
-      if (table != null) {
-        hash = Object.hash(hash, table.columnCount, table.columnWidths.length);
-        for (final width in table.columnWidths) {
-          hash = Object.hash(hash, width);
-        }
-        for (final row in table.rows) {
-          for (final cell in row) {
-            hash = Object.hash(hash, cell.text, cell.headingLevel, cell.flags);
-          }
-        }
-      }
       for (final child in node.children) {
         visit(child);
       }
@@ -1012,10 +993,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 节点文本：未选中用轻量 Text.rich，选中后仅该节点挂载输入框
   Widget _buildNodeContent(MindMapNodeLayout item, bool editing) {
-    final Color? cardTextColor =
-        !item.isTitle && item.depth == 1 && item.node?.foregroundColor == null
-        ? mindMapOnColor(mindMapBranchColor(widget.colorScheme, item.branchIndex))
-        : null;
+    final Color? cardTextColor = mindMapNodeTextColor(
+      colorScheme: widget.colorScheme,
+      node: item.node,
+      depth: item.depth,
+      branchIndex: item.branchIndex,
+    );
     if (item.isTitle) {
       return Text.rich(
         item.textSpan,
@@ -1115,8 +1098,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (!hasKeywords && !hasAttachment) return null;
 
     final ValueChanged<String>? onKeywordTap = widget.delegate.onKeywordTap;
-    final double noteFontSize =
-        (SettingsService.instance.outlineFontSize - 4).clamp(8.0, 72.0).toDouble();
+    final double noteFontSize = outlineNoteFontSize();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1710,17 +1692,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     setState(() {
       // 沿用当前左右分配，使试算布局与画布上一致；测量缓存复用文本尺寸
-      _dragTree = measureMindMap(
-        roots: widget.roots,
-        title: widget.title,
-        textOf: widget.textOf,
-        colorScheme: widget.colorScheme,
-        previousSides: {
-          for (final item in layout.nodes) item.id: item.isLeft,
-        },
-        extraHeights: _extraHeights,
-        cache: _measureCache,
-      );
+      _dragTree = _measureTree(previousSides: {
+        for (final item in layout.nodes) item.id: item.isLeft,
+      });
       _drag = _DragSession(
         nodeId: nodeId,
         startScene: _toScene(viewportPoint),

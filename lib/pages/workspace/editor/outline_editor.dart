@@ -4051,15 +4051,20 @@ class OutlineEditorState extends State<OutlineEditor>
     onExitEdit: _exitMindMapEdit,
   );
 
-  /// 导图节点图片的绝对路径
-  String _mindMapImagePath(String nodeId) {
-    final OutlineNode? node = _findNode(nodeId);
-    if (node == null || node.imageFileName.isEmpty) return '';
+  /// 节点图片的绝对路径（空字符串表示没有图片）
+  String _imagePathForNode(OutlineNode node) {
+    if (node.imageFileName.isEmpty) return '';
     return BookFolderService.settingImageFilePath(
           widget.imageBaseFilePath ?? widget.filePath,
           node.imageFileName,
         ) ??
         '';
+  }
+
+  /// 导图节点图片的绝对路径
+  String _mindMapImagePath(String nodeId) {
+    final OutlineNode? node = _findNode(nodeId);
+    return node == null ? '' : _imagePathForNode(node);
   }
 
   /// 结束导图行内编辑，节点回到选中态
@@ -9650,11 +9655,7 @@ class OutlineEditorState extends State<OutlineEditor>
       onLinkTap: widget.readOnly || _isBatchSelectionMode ? null : _handleLinkTap,
       // 节点附加备注区：图片路径按设定文件所在目录解析
       // 备份预览按原设定项目录解析，避免从备份目录中查找图片副本
-      imagePath: BookFolderService.settingImageFilePath(
-            widget.imageBaseFilePath ?? widget.filePath,
-            flatNode.node.imageFileName,
-          ) ??
-          '',
+      imagePath: _imagePathForNode(flatNode.node),
       isEditingNote: _noteEditingNodeId == flatNode.node.id,
       onNoteChanged: (note) => _onNodeNoteChanged(flatNode.node.id, note),
       onStartNoteEdit: () => _startNoteEditing(flatNode.node.id),
