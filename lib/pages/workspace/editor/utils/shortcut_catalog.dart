@@ -64,89 +64,124 @@ class ShortcutGroup {
   const ShortcutGroup({required this.title, required this.entries});
 }
 
-/// 正文编辑器快捷键列表
+/// 正文编辑器快捷键分组列表
 ///
 /// 由 re_editor 的内置快捷键与工作台覆盖实现共同决定。
-final List<ShortcutEntry> bodyEditorShortcuts = [
-  ShortcutEntry(description: '全选', keys: 'Ctrl+A'),
-  ShortcutEntry(description: '剪切选中/当前行', keys: 'Ctrl+X'),
-  ShortcutEntry(description: '复制选中/当前行', keys: 'Ctrl+C'),
-  ShortcutEntry(description: '粘贴', keys: 'Ctrl+V'),
-  ShortcutEntry(description: '撤销', keys: 'Ctrl+Z'),
-  ShortcutEntry(description: '重做', keys: 'Ctrl+Y / Ctrl+Shift+Z', macOSKeys: '⌘⇧Z'),
-  ShortcutEntry(description: '缩进', keys: 'Tab'),
-  ShortcutEntry(description: '查找', keys: 'Ctrl+F'),
-  ShortcutEntry(description: '替换', keys: 'Ctrl+H / Ctrl+Alt+F', macOSKeys: '⌘⌥F'),
-  ShortcutEntry(description: '保存', keys: 'Ctrl+S'),
-  ShortcutEntry(description: '选中当前行', keys: 'Ctrl+L'),
-  ShortcutEntry(description: '删除当前行', keys: 'Ctrl+D'),
-  ShortcutEntry(description: '移动当前行', keys: 'Alt+↑/↓'),
-  ShortcutEntry(description: '连续选择', keys: 'Shift+↑/↓/←/→'),
-  ShortcutEntry(description: '移动光标', keys: '↑/↓/←/→'),
-  ShortcutEntry(description: '移动光标（单词边界）', keys: 'Alt+←/→'),
-  ShortcutEntry(description: '移动到页首/页尾', keys: 'Ctrl+↑/↓'),
-  ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌘⇧F'),
-  ShortcutEntry(description: '退出全屏', keys: 'Esc'),
-];
-
-/// 大纲编辑器快捷键分组列表
-///
-/// 内容与大纲编辑器节点级键盘事件处理器及编辑器级键盘事件处理器中
-/// 已实现的快捷键保持一致，并包含工作台统一提供的全局快捷键。
-final List<ShortcutGroup> outlineEditorShortcutGroups = [
-  ShortcutGroup(title: '基础导航', entries: [
-    ShortcutEntry(description: '切换到上 / 下一节点', keys: '↑ / ↓'),
-    ShortcutEntry(description: '全选主题，再次按下全选文档', keys: 'Ctrl+A'),
-    ShortcutEntry(description: '清除选区 / 关闭浮窗', keys: 'Esc'),
-  ]),
-  ShortcutGroup(title: '节点编辑', entries: [
-    ShortcutEntry(description: '新建同级节点', keys: 'Enter'),
-    ShortcutEntry(description: '缩进为子节点', keys: 'Tab'),
-    ShortcutEntry(description: '提升层级', keys: 'Shift+Tab'),
-    ShortcutEntry(description: '空节点删除 / 合并到上一节点', keys: 'Backspace'),
-    ShortcutEntry(description: '为节点绑定关键词', keys: 'Ctrl+K'),
-    ShortcutEntry(description: '为选中内容添加关联', keys: 'Ctrl+L'),
-    ShortcutEntry(description: '添加 / 编辑备注', keys: 'Shift+Enter'),
-    ShortcutEntry(description: '插入图片', keys: 'Alt+Enter'),
-    ShortcutEntry(description: '插入表格', keys: 'Ctrl+Alt+T'),
-  ]),
-  ShortcutGroup(title: '文字样式', entries: [
-    ShortcutEntry(description: '加粗', keys: 'Ctrl+B'),
-    ShortcutEntry(description: '斜体', keys: 'Ctrl+I'),
-    ShortcutEntry(description: '下划线', keys: 'Ctrl+U'),
-    ShortcutEntry(description: '删除线', keys: 'Ctrl+Enter'),
-    ShortcutEntry(description: '将当前节点样式应用到同级节点', keys: 'Ctrl+='),
-  ]),
-  ShortcutGroup(title: '标题级别', entries: [
-    ShortcutEntry(description: '设为一级标题', keys: 'Alt+1'),
-    ShortcutEntry(description: '设为二级标题', keys: 'Alt+2'),
-    ShortcutEntry(description: '设为三级标题', keys: 'Alt+3'),
-    ShortcutEntry(description: '设为正文', keys: 'Alt+4'),
-    ShortcutEntry(description: '作用于全部同级节点', keys: 'Shift+Alt+数字'),
-  ]),
-  ShortcutGroup(title: '颜色', entries: [
-    ShortcutEntry(description: '设置字体颜色（红橙黄绿青蓝紫）', keys: 'Alt+R/O/Y/G/C/B/P'),
-    ShortcutEntry(description: '清除字体颜色', keys: 'Alt+D'),
-    ShortcutEntry(description: '设置字底颜色', keys: 'Ctrl+Alt+字母'),
-    ShortcutEntry(description: '清除字底颜色', keys: 'Ctrl+Alt+D'),
-  ]),
-  ShortcutGroup(title: '剪贴板', entries: [
-    ShortcutEntry(description: '复制选中节点', keys: 'Ctrl+C'),
-    ShortcutEntry(description: '剪切选中节点', keys: 'Ctrl+X'),
-    ShortcutEntry(description: '粘贴节点 / 文本', keys: 'Ctrl+V'),
-    ShortcutEntry(description: '删除选中节点', keys: 'Delete'),
-  ]),
-  ShortcutGroup(title: '撤销重做', entries: [
+const List<ShortcutGroup> bodyEditorShortcutGroups = [
+  ShortcutGroup(title: '基础编辑', entries: [
+    ShortcutEntry(description: '全选', keys: 'Ctrl+A'),
+    ShortcutEntry(description: '剪切选中/当前行', keys: 'Ctrl+X'),
+    ShortcutEntry(description: '复制选中/当前行', keys: 'Ctrl+C'),
+    ShortcutEntry(description: '粘贴', keys: 'Ctrl+V'),
     ShortcutEntry(description: '撤销', keys: 'Ctrl+Z'),
     ShortcutEntry(description: '重做', keys: 'Ctrl+Y / Ctrl+Shift+Z', macOSKeys: '⌘⇧Z'),
   ]),
+  ShortcutGroup(title: '行与缩进', entries: [
+    ShortcutEntry(description: '缩进', keys: 'Tab'),
+    ShortcutEntry(description: '选中当前行', keys: 'Ctrl+L'),
+    ShortcutEntry(description: '删除当前行', keys: 'Ctrl+D'),
+    ShortcutEntry(description: '移动当前行', keys: 'Alt+↑/↓'),
+  ]),
+  ShortcutGroup(title: '光标移动', entries: [
+    ShortcutEntry(description: '移动光标（单词边界）', keys: 'Alt+←/→'),
+    ShortcutEntry(description: '移动到页首/页尾', keys: 'Ctrl+↑/↓'),
+  ]),
   ShortcutGroup(title: '查找与保存', entries: [
     ShortcutEntry(description: '查找', keys: 'Ctrl+F'),
-    ShortcutEntry(description: '查找替换', keys: 'Ctrl+H', macOSKeys: '⌘⌥F'),
+    ShortcutEntry(description: '替换', keys: 'Ctrl+H / Ctrl+Alt+F', macOSKeys: '⌘⌥F'),
     ShortcutEntry(description: '保存', keys: 'Ctrl+S'),
   ]),
   ShortcutGroup(title: '窗口', entries: [
     ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌘⇧F'),
     ShortcutEntry(description: '退出全屏', keys: 'Esc'),
   ]),
+];
+
+/// 大纲与导图共用的快捷键分组
+const textStyleShortcutGroup = ShortcutGroup(title: '文字样式', entries: [
+  ShortcutEntry(description: '加粗', keys: 'Ctrl+B'),
+  ShortcutEntry(description: '斜体', keys: 'Ctrl+I'),
+  ShortcutEntry(description: '下划线', keys: 'Ctrl+U'),
+  ShortcutEntry(description: '删除线', keys: 'Ctrl+Enter'),
+  ShortcutEntry(description: '作用于全部同级节点', keys: 'Ctrl+='),
+]);
+const headingLevelShortcutGroup = ShortcutGroup(title: '标题级别', entries: [
+  ShortcutEntry(description: '设为一级标题', keys: 'Alt+1'),
+  ShortcutEntry(description: '设为二级标题', keys: 'Alt+2'),
+  ShortcutEntry(description: '设为三级标题', keys: 'Alt+3'),
+  ShortcutEntry(description: '设为正文', keys: 'Alt+4'),
+  ShortcutEntry(description: '作用于全部同级节点', keys: 'Shift+Alt+数字'),
+]);
+const colorShortcutGroup = ShortcutGroup(title: '颜色', entries: [
+  ShortcutEntry(description: '设置字体颜色（红橙黄绿青蓝紫）', keys: 'Alt+R/O/Y/G/C/B/P'),
+  ShortcutEntry(description: '清除字体颜色', keys: 'Alt+D'),
+  ShortcutEntry(description: '设置字底颜色', keys: 'Ctrl+Alt+字母'),
+  ShortcutEntry(description: '清除字底颜色', keys: 'Ctrl+Alt+D'),
+  ShortcutEntry(description: '作用于全部同级节点', keys: 'Ctrl+='),
+]);
+const contentToolShortcutGroup = ShortcutGroup(title: '内容工具', entries: [
+  ShortcutEntry(description: '绑定关键词', keys: 'Ctrl+K'),
+  ShortcutEntry(description: '添加关联', keys: 'Ctrl+L'),
+  ShortcutEntry(description: '添加备注', keys: 'Shift+Enter'),
+  ShortcutEntry(description: '插入图片', keys: 'Alt+Enter'),
+  ShortcutEntry(description: '插入表格', keys: 'Ctrl+Alt+T'),
+]);
+const undoRedoShortcutGroup = ShortcutGroup(title: '撤销重做', entries: [
+  ShortcutEntry(description: '撤销', keys: 'Ctrl+Z'),
+  ShortcutEntry(description: '重做', keys: 'Ctrl+Y / Ctrl+Shift+Z', macOSKeys: '⌘⇧Z'),
+]);
+const findSaveShortcutGroup = ShortcutGroup(title: '查找与保存', entries: [
+  ShortcutEntry(description: '查找', keys: 'Ctrl+F'),
+  ShortcutEntry(description: '查找替换', keys: 'Ctrl+H', macOSKeys: '⌘⌥F'),
+  ShortcutEntry(description: '保存', keys: 'Ctrl+S'),
+]);
+const clipboardShortcutGroup = ShortcutGroup(title: '剪贴板', entries: [
+  ShortcutEntry(description: '复制', keys: 'Ctrl+C'),
+  ShortcutEntry(description: '剪切', keys: 'Ctrl+X'),
+  ShortcutEntry(description: '粘贴', keys: 'Ctrl+V'),
+]);
+const windowShortcutGroup = ShortcutGroup(title: '窗口', entries: [
+  ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌘⇧F'),
+  ShortcutEntry(description: '退出全屏', keys: 'Esc'),
+]);
+
+/// 大纲编辑器快捷键分组列表
+///
+/// 内容与大纲编辑器节点级键盘事件处理器及编辑器级键盘事件处理器中
+/// 已实现的快捷键保持一致，并包含工作台统一提供的全局快捷键。
+const List<ShortcutGroup> outlineEditorShortcutGroups = [
+  ShortcutGroup(title: '节点编辑', entries: [
+    ShortcutEntry(description: '新建节点', keys: 'Enter'),
+    ShortcutEntry(description: '缩进为子节点', keys: 'Tab'),
+    ShortcutEntry(description: '提升层级', keys: 'Shift+Tab'),
+  ]),
+  textStyleShortcutGroup,
+  headingLevelShortcutGroup,
+  colorShortcutGroup,
+  contentToolShortcutGroup,
+  clipboardShortcutGroup,
+  undoRedoShortcutGroup,
+  findSaveShortcutGroup,
+  windowShortcutGroup,
+];
+
+/// 思维导图编辑器快捷键分组列表
+///
+/// 按导图选中态的按键语义编写：回车新建主题，选中主题时新建子主题。
+const List<ShortcutGroup> mindMapEditorShortcutGroups = [
+  ShortcutGroup(title: '主题编辑', entries: [
+    ShortcutEntry(description: '编辑选中主题', keys: 'F2 / 空格'),
+    ShortcutEntry(description: '新建同级主题', keys: 'Enter'),
+    ShortcutEntry(description: '新建子主题', keys: 'Tab'),
+    ShortcutEntry(description: '提升层级', keys: 'Shift+Tab'),
+    ShortcutEntry(description: '删除选中主题', keys: 'Delete / X'),
+  ]),
+  textStyleShortcutGroup,
+  headingLevelShortcutGroup,
+  colorShortcutGroup,
+  contentToolShortcutGroup,
+  clipboardShortcutGroup,
+  undoRedoShortcutGroup,
+  findSaveShortcutGroup,
+  windowShortcutGroup,
 ];

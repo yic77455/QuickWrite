@@ -46,6 +46,7 @@ import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'utils/drag_cursor.dart';
 import 'utils/outline_shortcut_keys.dart';
+import 'utils/shortcut_catalog.dart';
 import 'widgets/outline_color_palette.dart';
 import 'widgets/outline_color_swatch_menu.dart';
 import 'widgets/outline_connection_painter.dart';
@@ -3819,8 +3820,12 @@ class OutlineEditorState extends State<OutlineEditor>
     setState(() {});
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // 滚动使新节点可见
-      _focusAndScrollToNode(newNode.id, moveCursorToEnd: false);
+      // 导图没有大纲滚动列表，直接聚焦新主题；节点树模式仍滚动到新节点
+      if (_viewMode == OutlineViewMode.mindMap) {
+        _focusNodeWithSelection(newNode.id, moveCursorToEnd: false, ensureVisible: false);
+      } else {
+        _focusAndScrollToNode(newNode.id, moveCursorToEnd: false);
+      }
       _endBatchAndNotify(
         description: focusNode == null ? '添加根节点' : '添加子主题',
         focusNodeId: newNode.id,
@@ -3838,7 +3843,9 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    for (final root in _visibleRoots) {
+    // 导图始终展示整棵树，节点树模式只处理当前主题视图
+    final roots = _viewMode == OutlineViewMode.mindMap ? _roots : _visibleRoots;
+    for (final root in roots) {
       walk(root);
     }
     setState(() {});
@@ -3856,7 +3863,9 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    for (final root in _visibleRoots) {
+    // 导图始终展示整棵树，节点树模式只处理当前主题视图
+    final roots = _viewMode == OutlineViewMode.mindMap ? _roots : _visibleRoots;
+    for (final root in roots) {
       walk(root);
     }
     setState(() {});
@@ -4010,6 +4019,15 @@ class OutlineEditorState extends State<OutlineEditor>
         _toggleMindMapExpand(nodeId);
       case MindMapNodeAction.focusTopic:
         _enterNodeTopic(nodeId);
+    }
+  }
+
+  /// 导图新建主题：选中主题时建子主题，未选中时按大纲逻辑在末尾新建
+  void _addTopicForMindMap() {
+    if (_mindMapSelectedIds.length == 1) {
+      _createChildForMindMap(_mindMapSelectedIds.first);
+    } else {
+      _addRootNode();
     }
   }
 
@@ -4658,11 +4676,12 @@ class OutlineEditorState extends State<OutlineEditor>
   ///
   /// 深度优先遍历整棵树：选中的节点连同其全部子孙节点一并收集，
   /// 存在选中祖先的节点同样收集，用于复制时保留完整的子树结构。
-  List<FlatNode> _getSelectedFlatNodesWithDescendants() {
+  List<FlatNode> _getSelectedFlatNodesWithDescendants({Set<String>? ids}) {
+    final selectedIds = ids ?? _selectedNodeIds;
     final result = <FlatNode>[];
 
     void walk(OutlineNode node, int depth, OutlineNode? parent, bool ancestorSelected) {
-      final selected = ancestorSelected || _selectedNodeIds.contains(node.id);
+      final selected = ancestorSelected || selectedIds.contains(node.id);
       if (selected) {
         result.add(FlatNode(node: node, depth: depth, parent: parent));
       }
@@ -6280,50 +6299,83 @@ class OutlineEditorState extends State<OutlineEditor>
     return buffer.toString();
   }
 
-  /// 复制选中节点到剪贴板（纯文本保留缩进，HTML 保留结构与文字样式）
-  ///
-  /// 复制内容包含选中节点的全部子孙节点，折叠状态下不可见的子节点同样会被复制。
-  void _copySelectedNodes() {
-    final selectedNodes = _getSelectedFlatNodesWithDescendants();
-    if (selectedNodes.isEmpty) return;
-
-    final text = _serializeNodes(selectedNodes);
+  /// 将节点列表写入剪贴板：纯文本保留缩进，HTML 保留结构与文字样式
+  void _writeNodesToClipboard(List<FlatNode> nodes) {
+    if (nodes.isEmpty) return;
     unawaited(RichClipboard.write(
-      plainText: text,
-      htmlFragment: OutlineHtmlCodec.serializeNodes(selectedNodes),
+      plainText: _serializeNodes(nodes),
+      htmlFragment: OutlineHtmlCodec.serializeNodes(nodes),
     ));
     // 同步标记剪贴板已有内容，避免下次右键菜单的"粘贴"项被错误禁用
     ClipboardStateCache.markHasContent();
   }
 
+  /// 复制选中节点到剪贴板（包含全部子孙节点）
+  void _copySelectedNodes() {
+    _writeNodesToClipboard(_getSelectedFlatNodesWithDescendants());
+  }
+
   /// 剪切选中节点：复制后删除
-  ///
-  /// 复制内容包含选中节点的全部子孙节点，折叠状态下不可见的子节点同样会被复制。
   void _cutSelectedNodes() {
     final selectedNodes = _getSelectedFlatNodesWithDescendants();
     if (selectedNodes.isEmpty) return;
-
-    final text = _serializeNodes(selectedNodes);
-    unawaited(RichClipboard.write(
-      plainText: text,
-      htmlFragment: OutlineHtmlCodec.serializeNodes(selectedNodes),
-    ));
-    // 同步标记剪贴板已有内容，避免下次右键菜单的"粘贴"项被错误禁用
-    ClipboardStateCache.markHasContent();
+    _writeNodesToClipboard(selectedNodes);
     _deleteSelectedNodes();
+  }
+
+  /// 复制导图选中主题（包含全部子主题）
+  void _copyMindMapNodes() {
+    _writeNodesToClipboard(_getSelectedFlatNodesWithDescendants(ids: _mindMapSelectedIds));
+  }
+
+  /// 剪切导图选中主题：复制后删除
+  void _cutMindMapNodes() {
+    final selectedNodes = _getSelectedFlatNodesWithDescendants(ids: _mindMapSelectedIds);
+    if (selectedNodes.isEmpty) return;
+    _writeNodesToClipboard(selectedNodes);
+    _deleteSelectedNodes(targetIds: _mindMapSelectedIds, mindMap: true);
+  }
+
+  /// 粘贴剪贴板主题：选中单个主题时作为其子主题，否则作为一级主题
+  Future<void> _pasteMindMapNodes() async {
+    final pastedNodes = await _readClipboardNodes();
+    if (pastedNodes.isEmpty || !mounted) return;
+
+    final String? selectedId = _mindMapSelectedIds.length == 1 ? _mindMapSelectedIds.first : null;
+    final OutlineNode? parent = selectedId == null ? null : _findNode(selectedId);
+    if (selectedId != null && parent == null) return;
+
+    _undoManager.beginBatch();
+    final List<OutlineNode> siblings = parent?.children ?? _roots;
+    for (final newNode in pastedNodes) {
+      _ensureResourcesForNode(newNode);
+      siblings.add(newNode);
+    }
+    if (parent != null) parent.isExpanded = true;
+    // 只选中粘贴出的主题，不聚焦输入框
+    _mindMapSelectedIds = pastedNodes.map((node) => node.id).toSet();
+    _mindMapEditingNodeId = null;
+    setState(() {});
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _mindMapController.requestFocus();
+      _endBatchAndNotify(description: '粘贴主题');
+    });
   }
 
   /// 删除选中节点（连同子节点一起删除，不提升子节点）
   /// 所有根节点都被选中时阻止删除，始终保持至少一个节点存在。
-  void _deleteSelectedNodes() {
-    if (_selectedNodeIds.isEmpty) return;
+  void _deleteSelectedNodes({Set<String>? targetIds, bool mindMap = false}) {
+    final ids = targetIds ?? _selectedNodeIds;
+    if (ids.isEmpty) return;
 
     // 所有根节点都被选中时阻止删除，始终保持至少一个节点存在
-    if (_roots.every((r) => _selectedNodeIds.contains(r.id))) return;
+    if (_roots.every((r) => ids.contains(r.id))) return;
 
     // 记录删除前选区中第一个节点的位置，用于后续恢复焦点
     final flatList = _flatten();
-    final selectedFlatNodes = flatList.where((f) => _selectedNodeIds.contains(f.node.id)).toList();
+    final selectedFlatNodes = flatList.where((f) => ids.contains(f.node.id)).toList();
     if (selectedFlatNodes.isEmpty) return;
 
     // 开启批量操作，在操作完成后记录撤销项
@@ -6346,7 +6398,7 @@ class OutlineEditorState extends State<OutlineEditor>
 
     // 从树中移除选中的顶层节点
     void removeFromList(List<OutlineNode> nodes) {
-      nodes.removeWhere((n) => _selectedNodeIds.contains(n.id));
+      nodes.removeWhere((n) => ids.contains(n.id));
       for (final node in nodes) {
         removeFromList(node.children);
       }
@@ -6367,11 +6419,26 @@ class OutlineEditorState extends State<OutlineEditor>
       _nodeTileKeys.remove(id);
     }
 
-    _selectedNodeIds.clear();
-    _selectAllLevel = 0;
-    _selectionAnchorIndex = null;
+    if (mindMap) {
+      _mindMapSelectedIds = {};
+      _mindMapEditingNodeId = null;
+    } else {
+      _selectedNodeIds.clear();
+      _selectAllLevel = 0;
+      _selectionAnchorIndex = null;
+    }
     setState(() {});
     _notifyBatchChanged();
+
+    // 导图删除后保持画布选中态，不把焦点交给相邻节点
+    if (mindMap) {
+      _releaseTextInputFocus();
+      _mindMapController.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _endBatchAndNotify(description: '删除主题');
+      });
+      return;
+    }
 
     // 恢复焦点：优先聚焦到删除前的上一节点（就近原则），否则聚焦到删除后列表的第一个节点
     String? targetId;
@@ -7222,13 +7289,29 @@ class OutlineEditorState extends State<OutlineEditor>
     required bool isAlt,
   }) {
     if (widget.readOnly || event is! KeyDownEvent) return null;
+    final LogicalKeyboardKey key = event.logicalKey;
+
+    // Ctrl/Cmd+C / X / V：复制、剪切、粘贴主题；粘贴在无选中时也要可用
+    if (isCommand && !isAlt && !isShift) {
+      if (key == LogicalKeyboardKey.keyC) {
+        _copyMindMapNodes();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyX) {
+        _cutMindMapNodes();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        unawaited(_pasteMindMapNodes());
+        return KeyEventResult.handled;
+      }
+    }
+
     final List<String> targetIds = _mindMapTargetNodeIds;
     if (targetIds.isEmpty) return null;
     final bool isSingle = targetIds.length == 1;
     // 导图格式快捷键作用于整个节点，先收起残留的文字选区
     if (isSingle) _collapseMindMapTextSelection(targetIds.first);
-
-    final LogicalKeyboardKey key = event.logicalKey;
 
     // Ctrl/Cmd+B / I / U：加粗、斜体、下划线；Ctrl/Cmd+Enter：删除线；Ctrl/Cmd+=：应用样式到同级
     if (isCommand && !isAlt) {
@@ -7714,6 +7797,10 @@ class OutlineEditorState extends State<OutlineEditor>
     if (widget.readOnly) {
       // Ctrl/Cmd+C：复制选中节点（只读模式下仍允许复制）
       if (isCommand && event.logicalKey == LogicalKeyboardKey.keyC) {
+        if (_viewMode == OutlineViewMode.mindMap) {
+          _copyMindMapNodes();
+          return KeyEventResult.handled;
+        }
         if (_selectedNodeIds.isNotEmpty) {
           _copySelectedNodes();
           return KeyEventResult.handled;
@@ -8671,6 +8758,24 @@ class OutlineEditorState extends State<OutlineEditor>
     });
   }
 
+  /// 构建快捷键列表面板：浮动在编辑器右侧，按当前视图选择快捷键分组
+  Widget _buildShortcutPanel(ColorScheme colorScheme, Color canvasColor) {
+    if (!_isShortcutPanelVisible) return const SizedBox.shrink();
+    return Positioned(
+      right: 0,
+      top: 0,
+      bottom: 0,
+      child: OutlineShortcutPanel(
+        colorScheme: colorScheme,
+        canvasColor: canvasColor,
+        groups: _viewMode == OutlineViewMode.mindMap
+            ? mindMapEditorShortcutGroups
+            : outlineEditorShortcutGroups,
+        onClose: _toggleShortcutPanel,
+      ),
+    );
+  }
+
   /// 在大纲编辑器顶部工具栏的齿轮按钮下方弹出布局设置卡片
   ///
   /// 卡片打开期间齿轮入口保持高亮，关闭后恢复
@@ -8816,7 +8921,7 @@ class OutlineEditorState extends State<OutlineEditor>
             onToggleViewMode: _toggleViewMode,
             onExpandAll: _expandAll,
             onCollapseAll: _collapseAll,
-            onAddRoot: _addRootNode,
+            onAddRoot: _viewMode == OutlineViewMode.mindMap ? _addTopicForMindMap : _addRootNode,
             isShortcutPanelVisible: _isShortcutPanelVisible,
             onToggleShortcutPanel: _toggleShortcutPanel,
             isBatchMode: _isBatchSelectionMode,
@@ -8834,10 +8939,16 @@ class OutlineEditorState extends State<OutlineEditor>
           // 大纲列表 / 思维导图视图
           Expanded(
             child: mindMapView != null
-                ? Focus(
-                    focusNode: _editorFocusNode,
-                    onKeyEvent: _onEditorKeyEvent,
-                    child: mindMapView,
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Focus(
+                        focusNode: _editorFocusNode,
+                        onKeyEvent: _onEditorKeyEvent,
+                        child: mindMapView,
+                      ),
+                      _buildShortcutPanel(colorScheme, editorAreaColor),
+                    ],
                   )
                 : Stack(
               key: _editorStackKey,
@@ -8975,19 +9086,7 @@ class OutlineEditorState extends State<OutlineEditor>
                       ),
                     ),
                   ),
-                // 快捷键列表面板：浮动在编辑器右侧，覆盖滚动条，不受内容滚动影响
-                if (_isShortcutPanelVisible)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                    child: OutlineShortcutPanel(
-                      colorScheme: colorScheme,
-                      // 传入编辑器画布底色，面板据此叠加出层次化的浮层底色
-                      canvasColor: editorAreaColor,
-                      onClose: _toggleShortcutPanel,
-                    ),
-                  ),
+                _buildShortcutPanel(colorScheme, editorAreaColor),
               ],
             ),
           ),

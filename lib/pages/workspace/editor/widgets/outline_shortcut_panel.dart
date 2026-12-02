@@ -18,11 +18,15 @@ class OutlineShortcutPanel extends StatelessWidget {
   /// 关闭面板回调
   final VoidCallback onClose;
 
+  /// 当前视图的快捷键分组
+  final List<ShortcutGroup> groups;
+
   const OutlineShortcutPanel({
     super.key,
     required this.colorScheme,
     required this.canvasColor,
     required this.onClose,
+    this.groups = outlineEditorShortcutGroups,
   });
 
   /// 面板相对画布底色的层次叠加强度
@@ -102,8 +106,8 @@ class OutlineShortcutPanel extends StatelessWidget {
   Widget _buildGroupList() {
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 10),
-      itemCount: outlineEditorShortcutGroups.length,
-      itemBuilder: (context, index) => _buildGroup(context, outlineEditorShortcutGroups[index]),
+      itemCount: groups.length,
+      itemBuilder: (context, index) => _buildGroup(context, groups[index]),
     );
   }
 

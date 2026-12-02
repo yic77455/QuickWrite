@@ -1,53 +1,73 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
+import 'package:quick_write/shared/widgets/segmented_control.dart';
 import '../../editor/utils/shortcut_catalog.dart';
 import '../../editor/widgets/shortcut_entry_tile.dart';
 import 'right_sidebar_widgets.dart';
 
 /// 显示快捷键列表对话框
-///
-/// 左右两列分别展示正文编辑器与大纲编辑器的快捷键，两列各自独立滚动。
 Future<void> showShortcutDialog({required BuildContext context}) {
   return showDialogBase(
     context: context,
     title: '快捷键',
-    width: 680,
+    width: 480,
     height: 820,
     content: const _ShortcutDialogContent(),
   );
 }
 
-/// 快捷键列表对话框内容
-///
-/// 左列为扁平列表的正文编辑器快捷键，右列为按功能分组的大纲编辑器快捷键。
-class _ShortcutDialogContent extends StatelessWidget {
+/// 快捷键列表对话框内容：分段切换正文、大纲与导图的分组快捷键
+class _ShortcutDialogContent extends StatefulWidget {
   const _ShortcutDialogContent();
+
+  @override
+  State<_ShortcutDialogContent> createState() => _ShortcutDialogContentState();
+}
+
+class _ShortcutDialogContentState extends State<_ShortcutDialogContent> {
+  /// 分段选项与快捷键分组一一对应
+  static const List<String> _editorLabels = ['正文编辑器', '大纲编辑器', '思维导图'];
+  static const List<List<ShortcutGroup>> _editorGroups = [
+    bodyEditorShortcutGroups,
+    outlineEditorShortcutGroups,
+    mindMapEditorShortcutGroups,
+  ];
+
+  /// 当前选中的编辑器索引
+  int _selectedIndex = 0;
+
+  /// 快捷键分组列表的滚动控制器，供细滚动条共用
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 左列：正文编辑器快捷键
-          Expanded(
-            child: _buildColumn(
-              context,
-              title: '正文编辑器',
-              icon: Icons.edit_note_rounded,
-              list: SingleChildScrollView(child: _buildEntryCard(context, bodyEditorShortcuts)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: SegmentedControl(
+              labels: _editorLabels,
+              selectedIndex: _selectedIndex,
+              onChanged: (index) => setState(() => _selectedIndex = index),
             ),
           ),
-          const SizedBox(width: 16),
-          // 右列：大纲编辑器快捷键
+          const SizedBox(height: 16),
           Expanded(
-            child: _buildColumn(
-              context,
-              title: '大纲编辑器',
-              icon: Icons.account_tree_outlined,
-              list: _buildOutlineList(context),
+            child: Scrollbar(
+              controller: _scrollController,
+              thickness: 6,
+              radius: Radius.circular(3),
+              child: _buildGroupList(context, _editorGroups[_selectedIndex]),
             ),
           ),
         ],
@@ -55,57 +75,21 @@ class _ShortcutDialogContent extends StatelessWidget {
     );
   }
 
-  /// 构建单个编辑器列：列标题 + 撑满剩余高度的快捷键列表
-  Widget _buildColumn(
-    BuildContext context, {
-    required String title,
-    required IconData icon,
-    required Widget list,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 16, color: colorScheme.primary),
-            const SizedBox(width: 6),
-            Text(
-              title,
-              style: context.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Expanded(child: list),
-      ],
-    );
-  }
-
-  /// 构建正文编辑器条目卡片
-  Widget _buildEntryCard(BuildContext context, List<ShortcutEntry> entries) {
-    return _buildCard(context, [
-      for (int i = 0; i < entries.length; i++) ...[
-        ShortcutEntryTile(entry: entries[i]),
-        if (i < entries.length - 1) const SettingDivider(),
-      ],
-    ]);
-  }
-
-  /// 构建大纲编辑器分组列表：按功能分组，每组标题 + 卡片化的条目
-  Widget _buildOutlineList(BuildContext context) {
+  /// 构建分组列表：按功能分组，每组标题 + 卡片化的条目
+  Widget _buildGroupList(BuildContext context, List<ShortcutGroup> groups) {
     return SingleChildScrollView(
+      controller: _scrollController,
+      // 左右对称留白：卡片与分段选择器同宽，细滚动条落在右侧留白区
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final group in outlineEditorShortcutGroups)
+          for (final group in groups)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 分组标题
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 6),
                     child: Text(
@@ -123,6 +107,16 @@ class _ShortcutDialogContent extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// 构建单个分组的条目卡片
+  Widget _buildEntryCard(BuildContext context, List<ShortcutEntry> entries) {
+    return _buildCard(context, [
+      for (int i = 0; i < entries.length; i++) ...[
+        ShortcutEntryTile(entry: entries[i]),
+        if (i < entries.length - 1) const SettingDivider(),
+      ],
+    ]);
   }
 
   /// 构建条目卡片容器（圆角背景 + 边框）

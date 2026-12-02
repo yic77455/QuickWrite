@@ -173,48 +173,51 @@ class OutlineEditorTopBar extends StatelessWidget {
             onTap: onToggleViewMode,
           ),
           const SizedBox(width: 6),
-          // 节点树专属操作在导图模式下隐藏
-          if (viewMode == OutlineViewMode.outline) ...[
-            if (isBatchMode) ...[
-              // 批量选择模式：全选/取消全选
-              // 图标随选中情况变化：全选为实心勾选框，部分选中为中间态，未选中为空心框
+          // 批量选择为节点树专属，其余操作在导图模式下同样可用
+          if (viewMode == OutlineViewMode.outline && isBatchMode) ...[
+            // 批量选择模式：全选/取消全选
+            // 图标随选中情况变化：全选为实心勾选框，部分选中为中间态，未选中为空心框
+            _buildIconButton(
+              icon: isAllNodesSelected
+                  ? Icons.check_box_rounded
+                  : isPartialNodesSelected
+                  ? Icons.indeterminate_check_box_rounded
+                  : Icons.check_box_outline_blank_rounded,
+              tooltip: isAllNodesSelected ? '取消全选' : '全选',
+              onTap: onToggleSelectAll,
+              isSelected: isAllNodesSelected || isPartialNodesSelected,
+              showSelectedBackground: false,
+            ),
+            const SizedBox(width: 4),
+            // 批量选择模式：退出
+            _buildIconButton(icon: Icons.close_rounded, tooltip: '退出批量选择', onTap: onExitBatchMode),
+          ] else ...[
+            // 入口开关：与节点操作按钮以分隔线区分开
+            // 桌面端提供快捷键查阅入口，移动端没有物理键盘，改为提供批量选择入口
+            if (!PlatformCapabilities.isMobile)
               _buildIconButton(
-                icon: isAllNodesSelected
-                    ? Icons.check_box_rounded
-                    : isPartialNodesSelected
-                    ? Icons.indeterminate_check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                tooltip: isAllNodesSelected ? '取消全选' : '全选',
-                onTap: onToggleSelectAll,
-                isSelected: isAllNodesSelected || isPartialNodesSelected,
-                showSelectedBackground: false,
-              ),
-              const SizedBox(width: 4),
-              // 批量选择模式：退出
-              _buildIconButton(icon: Icons.close_rounded, tooltip: '退出批量选择', onTap: onExitBatchMode),
-            ] else ...[
-              // 入口开关：与节点操作按钮以分隔线区分开
-              // 桌面端提供快捷键查阅入口，移动端没有物理键盘，改为提供批量选择入口
-              if (!PlatformCapabilities.isMobile)
-                _buildIconButton(
-                  icon: Icons.keyboard_outlined,
-                  tooltip: '快捷键',
-                  onTap: onToggleShortcutPanel,
-                  isSelected: isShortcutPanelVisible,
-                )
-              else
-                _buildIconButton(icon: Icons.checklist_rounded, tooltip: '批量选择', onTap: onEnterBatchMode),
-              const SizedBox(width: 6),
-              _buildVerticalDivider(),
-              const SizedBox(width: 6),
-              // 展开全部
-              _buildIconButton(icon: Icons.unfold_more_rounded, tooltip: '展开全部', onTap: onExpandAll),
-              // 折叠全部
-              _buildIconButton(icon: Icons.unfold_less_rounded, tooltip: '折叠全部', onTap: onCollapseAll),
-              const SizedBox(width: 4),
-              // 添加根节点
-              _buildIconButton(icon: Icons.add_rounded, tooltip: '添加节点', onTap: onAddRoot, enabled: !readOnly),
-            ],
+                icon: Icons.keyboard_outlined,
+                tooltip: '快捷键',
+                onTap: onToggleShortcutPanel,
+                isSelected: isShortcutPanelVisible,
+              )
+            else if (viewMode == OutlineViewMode.outline)
+              _buildIconButton(icon: Icons.checklist_rounded, tooltip: '批量选择', onTap: onEnterBatchMode),
+            const SizedBox(width: 6),
+            _buildVerticalDivider(),
+            const SizedBox(width: 6),
+            // 展开全部
+            _buildIconButton(icon: Icons.unfold_more_rounded, tooltip: '展开全部', onTap: onExpandAll),
+            // 折叠全部
+            _buildIconButton(icon: Icons.unfold_less_rounded, tooltip: '折叠全部', onTap: onCollapseAll),
+            const SizedBox(width: 4),
+            // 新建节点：导图模式下按选中情况新建主题
+            _buildIconButton(
+              icon: Icons.add_rounded,
+              tooltip: viewMode == OutlineViewMode.mindMap ? '新建主题' : '添加节点',
+              onTap: onAddRoot,
+              enabled: !readOnly,
+            ),
           ],
         ],
       ),

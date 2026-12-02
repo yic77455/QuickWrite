@@ -1125,8 +1125,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       );
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.delete ||
-        event.logicalKey == LogicalKeyboardKey.backspace) {
+    // Delete / X：删除选中主题；退格键仅在编辑态处理，选中态不响应
+    if ((event.logicalKey == LogicalKeyboardKey.delete ||
+            event.logicalKey == LogicalKeyboardKey.keyX) &&
+        !isShift &&
+        !isAlt) {
       widget.delegate.perform(MindMapNodeAction.delete, nodeId);
       return KeyEventResult.handled;
     }
