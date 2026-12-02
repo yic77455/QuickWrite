@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/constants/constants.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/providers/update_provider.dart';
 import 'package:quick_write/core/services/app_info_service.dart';
@@ -51,8 +52,8 @@ class AboutPage extends StatelessWidget {
   static const List<({IconData icon, String label})> _features = [
     (icon: Icons.storage_rounded, label: '本地存储'),
     (icon: Icons.bolt_rounded, label: '长文不卡顿'),
-    (icon: Icons.window_rounded, label: '多窗口并行'),
-    (icon: Icons.account_tree_outlined, label: '大纲节点树'),
+    (icon: Icons.format_list_bulleted_rounded, label: '大纲节点树'),
+    (icon: MaterialIcons.account_tree, label: '思维导图'),
     (icon: Icons.cloud_sync_outlined, label: '云同步备份'),
     (icon: Icons.bar_chart_rounded, label: '码字统计'),
   ];

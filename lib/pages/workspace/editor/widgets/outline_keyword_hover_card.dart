@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
@@ -247,7 +248,7 @@ class OutlineKeywordHoverCard extends StatelessWidget {
                 Row(
                   children: [
                     Icon(
-                      Icons.account_tree_outlined,
+                      MaterialIcons.account_tree,
                       size: 12,
                       color: colorScheme.onSurfaceVariant,
                     ),
@@ -312,7 +313,7 @@ class OutlineKeywordHoverCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.account_tree_outlined,
+              MaterialIcons.account_tree,
               size: 24,
               color: colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
             ),

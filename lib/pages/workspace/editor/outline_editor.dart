@@ -4216,29 +4216,23 @@ class OutlineEditorState extends State<OutlineEditor>
         ),
         ContextMenuItem(
           labelText: '添加子主题',
-          icon: Icons.subdirectory_arrow_right_rounded,
+          icon: Icons.add_rounded,
           enabled: editable,
           onTap: () => _performMindMapAction(MindMapNodeAction.createChild, nodeId),
         ),
         ContextMenuItem.divider(),
         ContextMenuItem(
           labelText: '提升层级',
-          icon: Icons.format_indent_decrease_rounded,
+          icon: Icons.first_page_rounded,
           enabled: editable && _findLocation(nodeId)?.parent != null,
           onTap: () => _performMindMapAction(MindMapNodeAction.outdent, nodeId),
         ),
         ContextMenuItem(
           labelText: '降低层级',
-          icon: Icons.format_indent_increase_rounded,
+          icon: Icons.last_page_rounded,
           enabled: editable && _canIndentNode(nodeId),
           onTap: () => _performMindMapAction(MindMapNodeAction.indent, nodeId),
         ),
-        if (node.children.isNotEmpty)
-          ContextMenuItem(
-            labelText: node.isExpanded ? '折叠子主题' : '展开子主题',
-            icon: node.isExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
-            onTap: () => _performMindMapAction(MindMapNodeAction.toggleExpand, nodeId),
-          ),
         ContextMenuItem.divider(),
         ContextMenuItem(
           labelText: '删除主题',

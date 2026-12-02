@@ -563,7 +563,17 @@ class SecondaryTapRegion extends StatelessWidget {
   /// 右键按下回调，参数为按下的全局坐标
   final ValueChanged<Offset> onSecondaryTapDown;
 
-  const SecondaryTapRegion({super.key, required this.child, required this.onSecondaryTapDown});
+  /// 右键拦截过滤（可选）
+  ///
+  /// 返回 false 的位置不接管右键，交由该处的子组件处理自身菜单。
+  final bool Function(Offset globalPosition)? shouldHandle;
+
+  const SecondaryTapRegion({
+    super.key,
+    required this.child,
+    required this.onSecondaryTapDown,
+    this.shouldHandle,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -573,7 +583,9 @@ class SecondaryTapRegion extends StatelessWidget {
         _SecondaryButtonGestureRecognizer: GestureRecognizerFactoryWithHandlers<_SecondaryButtonGestureRecognizer>(
           () => _SecondaryButtonGestureRecognizer(),
           (_SecondaryButtonGestureRecognizer instance) {
-            instance.onSecondaryDown = (PointerDownEvent event) => onSecondaryTapDown(event.position);
+            instance
+              ..shouldHandle = shouldHandle
+              ..onSecondaryDown = (PointerDownEvent event) => onSecondaryTapDown(event.position);
           },
         ),
       },
@@ -2067,14 +2079,14 @@ class _SubMenuItem extends StatelessWidget {
                             ? item.iconBuilder!(
                                 !isEnabled
                                     ? theme.colorScheme.onSurface.withValues(alpha: 0.38)
-                                    : theme.colorScheme.onSurface,
+                                    : item.labelColor ?? theme.colorScheme.onSurface,
                               )
                             : Icon(
                                 item.icon,
                                 size: ContextMenuMetrics.iconSize,
                                 color: !isEnabled
                                     ? theme.colorScheme.onSurface.withValues(alpha: 0.38)
-                                    : theme.colorScheme.onSurface,
+                                    : item.labelColor ?? theme.colorScheme.onSurface,
                               ),
                         const SizedBox(width: ContextMenuMetrics.iconGap),
                       ],

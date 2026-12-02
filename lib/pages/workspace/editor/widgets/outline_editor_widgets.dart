@@ -134,7 +134,7 @@ class OutlineEditorTopBar extends StatelessWidget {
         children: [
           // 标题图标：随视图模式切换
           Icon(
-            viewMode == OutlineViewMode.outline ? Icons.account_tree_outlined : Icons.hub_outlined,
+            viewMode == OutlineViewMode.outline ? Icons.format_list_bulleted_rounded : MaterialIcons.account_tree,
             size: 18,
             color: colorScheme.primary,
           ),
@@ -168,7 +168,7 @@ class OutlineEditorTopBar extends StatelessWidget {
           ),
           // 视图切换：节点树 / 思维导图
           _buildIconButton(
-            icon: viewMode == OutlineViewMode.outline ? Icons.hub_outlined : Icons.account_tree_outlined,
+            icon: viewMode == OutlineViewMode.outline ? MaterialIcons.account_tree : Icons.format_list_bulleted_rounded,
             tooltip: viewMode == OutlineViewMode.outline ? '切换为思维导图' : '切换为节点树',
             onTap: onToggleViewMode,
           ),

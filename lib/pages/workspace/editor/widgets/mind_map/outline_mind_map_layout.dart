@@ -156,8 +156,11 @@ class MindMapLayoutConfig {
   /// 测量时为边框预留的宽度（选中态为 2）
   static const double nodeBorderReserve = 2;
 
-  /// 折叠按钮占用的宽度
-  static const double collapseButtonSpace = 24;
+  /// 折叠按钮直径
+  static const double collapseButtonSize = 16;
+
+  /// 折叠按钮的点击范围，悬停时压在卡片边框上，向内向外各露一半
+  static const double collapseButtonHitSize = 20;
 
   /// 编辑态输入框为光标预留的宽度（cursorWidth 2 + 1）
   static const double textEditingCaretMargin = 3;
@@ -172,12 +175,9 @@ class MindMapLayoutConfig {
   static double textOpticalShift(double fontSize) => fontSize * textOpticalShiftRatio;
 
   /// 由卡片实际宽度反推文本区宽度，供预览与编辑态共用
-  static double contentWidth(double cardWidth, {required bool hasChildren}) => math.max(
+  static double contentWidth(double cardWidth) => math.max(
     1,
-    cardWidth -
-        nodePaddingH * 2 -
-        nodeBorderReserve * 2 -
-        (hasChildren ? collapseButtonSpace : 0),
+    cardWidth - nodePaddingH * 2 - nodeBorderReserve * 2,
   ).toDouble();
 }
 
@@ -223,8 +223,8 @@ MindMapMeasuredTree? measureMindMap({
   final String displayTitle = trimmedTitle.isEmpty ? '未命名文档' : trimmedTitle;
   final TextStyle titleStyle = mindMapNodeTextStyle(colorScheme: colorScheme, isTitle: true);
   final TextSpan titleSpan = TextSpan(text: displayTitle, style: titleStyle);
-  final ({Size size, int lineCount}) titleMetrics =
-      _measureSpan(titleSpan, hasChildren: roots.isNotEmpty, isTitle: true);
+  final ({Size size, int lineCount, double textWidth}) titleMetrics =
+      _measureSpan(titleSpan);
 
   final _MeasureNode titleMeasure = _MeasureNode(
     id: MindMapLayoutConfig.titleNodeId,
@@ -236,6 +236,7 @@ MindMapMeasuredTree? measureMindMap({
     hasChildren: roots.isNotEmpty,
     size: titleMetrics.size,
     lineCount: titleMetrics.lineCount,
+    textWidth: titleMetrics.textWidth,
   );
 
   for (int i = 0; i < roots.length; i++) {
@@ -463,17 +464,16 @@ MindMapLayout _placeMindMap(
   void collect(_MeasureNode measure, String parentId, int siblingIndex) {
     final double contentWidth = math.max(
       1,
-      MindMapLayoutConfig.contentWidth(
-        measure.size.width,
-        hasChildren: measure.hasChildren && !measure.isTitle,
-      ),
+      MindMapLayoutConfig.contentWidth(measure.size.width),
     );
+    // 纯文本节点的文本块水平居中，卡片两侧留白一致；
+    // 带附加内容的节点让文本与下方内容左对齐
     final double textLeft =
         MindMapLayoutConfig.nodeBorderReserve +
         MindMapLayoutConfig.nodePaddingH +
-        (measure.hasChildren && !measure.isTitle && measure.isLeft
-            ? MindMapLayoutConfig.collapseButtonSpace
-            : 0);
+        (measure.extraHeight > 0
+            ? 0
+            : math.max(0, (contentWidth - measure.textWidth) / 2));
     // 字形在行框内偏低，文本区整体上移补偿量，卡片高度保持不变
     final double opticalShift = MindMapLayoutConfig.textOpticalShift(
       measure.textSpan.style?.fontSize ?? 16,
@@ -552,6 +552,9 @@ class _MeasureNode {
   final Size size;
   final int lineCount;
 
+  /// 文本实际占用的宽度，多行时取最宽一行，用于在卡片内水平居中
+  final double textWidth;
+
   /// 附加内容占用的高度，无附加内容时为 0
   final double extraHeight;
 
@@ -576,6 +579,7 @@ class _MeasureNode {
     required this.hasChildren,
     required this.size,
     required this.lineCount,
+    required this.textWidth,
     this.extraHeight = 0,
   });
 }
@@ -601,10 +605,8 @@ _MeasureNode _buildMeasureNode(
   final double maxWidth = node.table != null
       ? MindMapLayoutConfig.tableMaxNodeWidth
       : MindMapLayoutConfig.maxNodeWidth;
-  final ({Size size, int lineCount}) metrics = _measureSpan(
+  final ({Size size, int lineCount, double textWidth}) metrics = _measureSpan(
     span,
-    hasChildren: node.children.isNotEmpty,
-    isTitle: false,
     extraHeight: extraHeight,
     minWidth: mindMapAttachmentMinWidth(node),
     extraDesiredWidth: mindMapExtraDesiredWidth(node),
@@ -620,6 +622,7 @@ _MeasureNode _buildMeasureNode(
     hasChildren: node.children.isNotEmpty,
     size: metrics.size,
     lineCount: metrics.lineCount,
+    textWidth: metrics.textWidth,
     extraHeight: extraHeight,
   );
 
@@ -639,17 +642,14 @@ _MeasureNode _buildMeasureNode(
 /// 到达各自上限后才换行或省略，避免内容未到上限就被截断。
 /// [extraHeight] 为附加内容占用的高度，[minWidth] 为附加内容要求的卡片最小宽度，
 /// [extraDesiredWidth] 为关键帧/图片/备注/表格所需的横向宽度，[maxWidth] 为节点上限。
-({Size size, int lineCount}) _measureSpan(
+({Size size, int lineCount, double textWidth}) _measureSpan(
   TextSpan span, {
-  required bool hasChildren,
-  required bool isTitle,
   double extraHeight = 0,
   double minWidth = 0,
   double extraDesiredWidth = 0,
   double? maxWidth,
 }) {
   final double limit = maxWidth ?? MindMapLayoutConfig.maxNodeWidth;
-  final bool reserveBadge = hasChildren && !isTitle;
   final StrutStyle strutStyle = StrutStyle.fromTextStyle(
     span.style ?? const TextStyle(),
     forceStrutHeight: true,
@@ -666,8 +666,7 @@ _MeasureNode _buildMeasureNode(
 
   final double insets =
       MindMapLayoutConfig.nodePaddingH * 2 +
-      MindMapLayoutConfig.nodeBorderReserve * 2 +
-      (reserveBadge ? MindMapLayoutConfig.collapseButtonSpace : 0);
+      MindMapLayoutConfig.nodeBorderReserve * 2;
   final double minCardWidth = math.max(MindMapLayoutConfig.minNodeWidth, minWidth);
   final double width =
       (math.max(naturalWidth, extraDesiredWidth) +
@@ -683,12 +682,15 @@ _MeasureNode _buildMeasureNode(
     ellipsis: '…',
     strutStyle: strutStyle,
   );
-  final double textWidth = math.max(
-    1,
-    MindMapLayoutConfig.contentWidth(width, hasChildren: reserveBadge),
-  );
-  painter.layout(maxWidth: textWidth);
-  final int lineCount = painter.computeLineMetrics().length;
+  final double availableWidth = math.max(1, MindMapLayoutConfig.contentWidth(width));
+  painter.layout(maxWidth: availableWidth);
+  final List<LineMetrics> lines = painter.computeLineMetrics();
+  final int lineCount = lines.length;
+  // 多行时取最宽一行，文本块据此在卡片内居中
+  double widestLine = 0;
+  for (final LineMetrics line in lines) {
+    widestLine = math.max(widestLine, line.width);
+  }
   final double height =
       painter.height +
       MindMapLayoutConfig.nodePaddingV * 2 +
@@ -696,7 +698,11 @@ _MeasureNode _buildMeasureNode(
       extraHeight;
   painter.dispose();
 
-  return (size: Size(width, height), lineCount: lineCount);
+  return (
+    size: Size(width, height),
+    lineCount: lineCount,
+    textWidth: math.min(widestLine, availableWidth),
+  );
 }
 
 /// 递归标记节点位于标题左侧还是右侧

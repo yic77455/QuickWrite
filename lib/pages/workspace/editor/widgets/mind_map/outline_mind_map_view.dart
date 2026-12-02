@@ -121,6 +121,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   Set<String> _selectedNodeIds = {};
 
+  /// 悬停的节点与折叠按钮：折叠按钮只在悬停时出现
+  String? _hoveredNodeId;
+  String? _hoveredToggleNodeId;
+
   _DragSession? _drag;
 
   /// 拖拽期间复用同一份测量结果，避免每帧重新测量文本
@@ -144,6 +148,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 节点附加内容（关键词、图片、备注、表格）的 Key，用于拖拽起始位置命中检测
   final Map<String, GlobalKey> _attachmentKeys = {};
+
+  /// 节点表格区域的 Key，用于判断右键是否落在表格上
+  final Map<String, GlobalKey> _tableKeys = {};
 
   /// 附加内容实测高度（节点 ID → 高度），供布局精确计算卡片高度
   final Map<String, double> _extraHeights = {};
@@ -442,7 +449,50 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         widgets.add(_positionedNode(item, item.rect.shift(drag.delta), floating: true));
       }
     }
+    // 折叠按钮压在卡片边框上，需排在节点之后才能盖住边框与连接线
+    if (drag == null) {
+      for (final item in effective.nodes) {
+        if (_isToggleVisible(item)) widgets.add(_positionedToggle(item));
+      }
+    }
     return widgets;
+  }
+
+  /// 折叠按钮是否显示：移动端无悬停，常显；桌面端悬停或已折叠时显示
+  bool _isToggleVisible(MindMapNodeLayout item) {
+    if (!item.hasChildren || item.isTitle) return false;
+    if (PlatformCapabilities.isMobile) return true;
+    return !item.isExpanded ||
+        _hoveredNodeId == item.id ||
+        _hoveredToggleNodeId == item.id;
+  }
+
+  void _setHoveredNode(String? id) {
+    if (_hoveredNodeId == id) return;
+    setState(() => _hoveredNodeId = id);
+  }
+
+  void _setHoveredToggle(String? id) {
+    if (_hoveredToggleNodeId == id) return;
+    setState(() => _hoveredToggleNodeId = id);
+  }
+
+  /// 折叠按钮居中压在节点朝外一侧的边框上
+  Widget _positionedToggle(MindMapNodeLayout item) {
+    const double hit = MindMapLayoutConfig.collapseButtonHitSize;
+    final double centerX = item.isLeft ? item.rect.left : item.rect.right;
+    final double centerY =
+        item.rect.top + item.textRect.top + item.textRect.height / 2;
+    return AnimatedPositioned(
+      key: ValueKey<String>('__toggle_${item.id}__'),
+      duration: _reflowDuration,
+      curve: Curves.easeOutCubic,
+      left: centerX - hit / 2,
+      top: centerY - hit / 2,
+      width: hit,
+      height: hit,
+      child: _buildCollapseButton(item),
+    );
   }
 
   Widget _positionedNode(MindMapNodeLayout item, Rect rect, {required bool floating}) {
@@ -478,7 +528,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 构建单个导图节点
   Widget _buildNode(MindMapNodeLayout item, {bool floating = false}) {
     final bool selected = _selectedNodeIds.contains(item.id);
-    final bool canToggle = item.hasChildren && !item.isTitle;
     final bool isTopLevel = !item.isTitle && item.depth <= 2;
     final bool editing = !floating && !item.isTitle && widget.delegate.editingNodeId == item.id;
 
@@ -526,7 +575,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         MindMapLayoutConfig.nodePaddingV +
         item.textOpticalShift;
 
-    final Widget card = Container(
+    final Widget cardBody = Container(
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(10),
@@ -559,15 +608,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                 SizedBox(
                   width: textRect.width,
                   height: textRect.height,
-                  child: item.isTitle || floating || widget.delegate.onSecondaryTap == null
-                      ? textContent
-                      : SecondaryTapRegion(
-                          onSecondaryTapDown: (position) {
-                            _updateSelection({item.id});
-                            widget.delegate.onSecondaryTap!.call(item.id, position);
-                          },
-                          child: textContent,
-                        ),
+                  child: textContent,
                 ),
                 if (extra != null)
                   MeasureSize(
@@ -578,25 +619,21 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               ],
             ),
           ),
-          if (canToggle)
-            Positioned(
-              left: item.isLeft
-                  ? MindMapLayoutConfig.nodeBorderReserve +
-                        MindMapLayoutConfig.nodePaddingH -
-                        borderWidth
-                  : null,
-              right: item.isLeft
-                  ? null
-                  : MindMapLayoutConfig.nodeBorderReserve +
-                        MindMapLayoutConfig.nodePaddingH -
-                        borderWidth,
-              // 折叠按钮与首行文本垂直对齐，避免卡片变高后按钮下沉到附加内容处
-              top: textRect.top + textRect.height / 2 - 8 - borderWidth,
-              child: _buildCollapseButton(item),
-            ),
         ],
       ),
     );
+
+    // 右键菜单覆盖整张卡片，卡片边缘的留白也能唤出菜单
+    final Widget card = item.isTitle || floating || widget.delegate.onSecondaryTap == null
+        ? cardBody
+        : SecondaryTapRegion(
+            shouldHandle: (position) => _shouldHandleNodeSecondaryTap(item.id, position),
+            onSecondaryTapDown: (position) {
+              _updateSelection({item.id});
+              widget.delegate.onSecondaryTap!.call(item.id, position);
+            },
+            child: cardBody,
+          );
 
     // 编辑态（输入框已聚焦）在拖动时判定，见 onPointerMove
     final bool canDrag = !item.isTitle && !widget.delegate.readOnly;
@@ -640,6 +677,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           : floating
           ? _dragCursor
           : SystemMouseCursors.click,
+      // 悬停时浮出折叠按钮；标题节点与拖动中的节点不参与
+      onEnter: floating || item.isTitle ? null : (_) => _setHoveredNode(item.id),
+      onExit: floating || item.isTitle ? null : (_) => _setHoveredNode(null),
       child: Listener(
         behavior: HitTestBehavior.translucent,
         // 桌面端用原始指针事件做小阈值拖拽，避免与画布手势识别器争抢竞技场
@@ -845,6 +885,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             onStopNoteEdit: () => attachments.onStopNoteEdit(item.id),
             onDeleteImage: () => attachments.onDeleteImage(item.id),
             table: node.table,
+            tableKey: _tableKeyFor(item.id),
             onTableChanged: () => attachments.onTableChanged(item.id),
             onTableWillChange: attachments.onTableWillChange,
             onDeleteTable: () => attachments.onDeleteTable(item.id),
@@ -885,6 +926,23 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   GlobalKey _attachmentKeyFor(String nodeId) =>
       _attachmentKeys.putIfAbsent(nodeId, () => GlobalKey());
 
+  GlobalKey _tableKeyFor(String nodeId) => _tableKeys.putIfAbsent(nodeId, () => GlobalKey());
+
+  /// 节点右键菜单是否接管该位置：备注输入框与表格单元格有自己的右键菜单
+  bool _shouldHandleNodeSecondaryTap(String nodeId, Offset globalPosition) {
+    final OutlineMindMapAttachmentDelegate? attachments = widget.delegate.attachments;
+    final bool editingNote = attachments?.isNoteEditing(nodeId) ?? false;
+    if (editingNote && _isPointerOnAttachment(nodeId, globalPosition)) return false;
+    return !_isPointerOnTable(nodeId, globalPosition);
+  }
+
+  /// 指针是否落在节点的表格上（表格有自己的单元格右键菜单）
+  bool _isPointerOnTable(String nodeId, Offset globalPosition) {
+    final RenderBox? box = _tableKeys[nodeId]?.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
+  }
+
   /// 指针是否落在节点的附加内容上（附加内容有自己的拖拽与选择手势）
   bool _isPointerOnAttachment(String nodeId, Offset globalPosition) {
     final RenderBox? box = _attachmentKeys[nodeId]?.currentContext?.findRenderObject() as RenderBox?;
@@ -892,25 +950,35 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
   }
 
+  /// 折叠按钮：圆形图标压在节点朝外一侧的边框线上，点击区域比图标略大
   Widget _buildCollapseButton(MindMapNodeLayout item) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => widget.delegate.perform(MindMapNodeAction.toggleExpand, item.id),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: Container(
-          width: 16,
-          height: 16,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: widget.colorScheme.surfaceContainerHighest,
-            shape: BoxShape.circle,
-            border: Border.all(color: widget.colorScheme.outlineVariant),
-          ),
-          child: Icon(
-            item.isExpanded ? Icons.remove_rounded : Icons.add_rounded,
-            size: 11,
-            color: widget.colorScheme.onSurfaceVariant,
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => _setHoveredToggle(item.id),
+      onExit: (_) => _setHoveredToggle(null),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => widget.delegate.perform(MindMapNodeAction.toggleExpand, item.id),
+        child: Center(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 90),
+            builder: (context, value, child) => Opacity(opacity: value, child: child),
+            child: Container(
+              width: MindMapLayoutConfig.collapseButtonSize,
+              height: MindMapLayoutConfig.collapseButtonSize,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.colorScheme.surface,
+                shape: BoxShape.circle,
+                border: Border.all(color: widget.colorScheme.outlineVariant),
+              ),
+              child: Icon(
+                item.isExpanded ? Icons.remove_rounded : Icons.add_rounded,
+                size: 11,
+                color: widget.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
       ),
