@@ -141,8 +141,35 @@ class MindMapLayoutConfig {
   /// 卡片宽度取文本自然宽度时若完全相等，亚像素取整会让末字被省略。
   static const double textWidthSlack = 6;
 
-  /// 节点最小宽度
-  static const double minNodeWidth = 72;
+  /// 卡片最小宽度按一个中文字符计算
+  static const String minWidthSample = '中';
+
+  static String? _minWidthKey;
+  static double _minWidthValue = 0;
+  static double get minNodeWidth {
+    final SettingsService settings = SettingsService.instance;
+    final String key = '${settings.outlineFontFamily}/${settings.outlineFontSize}';
+    if (key != _minWidthKey) {
+      final TextPainter painter = TextPainter(
+        text: TextSpan(
+          text: minWidthSample,
+          style: TextStyle(
+            fontFamily: settings.outlineFontFamily,
+            fontSize: settings.outlineFontSize,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      _minWidthValue =
+          painter.width +
+          nodePaddingH * 2 +
+          nodeBorderReserve * 2 +
+          textWidthSlack;
+      painter.dispose();
+      _minWidthKey = key;
+    }
+    return _minWidthValue;
+  }
 
   /// 节点水平内边距
   static const double nodePaddingH = 12;
@@ -223,7 +250,7 @@ MindMapMeasuredTree? measureMindMap({
   final String displayTitle = trimmedTitle.isEmpty ? '未命名文档' : trimmedTitle;
   final TextStyle titleStyle = mindMapNodeTextStyle(colorScheme: colorScheme, isTitle: true);
   final TextSpan titleSpan = TextSpan(text: displayTitle, style: titleStyle);
-  final ({Size size, int lineCount, double textWidth}) titleMetrics =
+  final ({Size size, int lineCount, double textInset}) titleMetrics =
       _measureSpan(titleSpan);
 
   final _MeasureNode titleMeasure = _MeasureNode(
@@ -236,7 +263,7 @@ MindMapMeasuredTree? measureMindMap({
     hasChildren: roots.isNotEmpty,
     size: titleMetrics.size,
     lineCount: titleMetrics.lineCount,
-    textWidth: titleMetrics.textWidth,
+    textInset: titleMetrics.textInset,
   );
 
   for (int i = 0; i < roots.length; i++) {
@@ -466,14 +493,11 @@ MindMapLayout _placeMindMap(
       1,
       MindMapLayoutConfig.contentWidth(measure.size.width),
     );
-    // 纯文本节点的文本块水平居中，卡片两侧留白一致；
-    // 带附加内容的节点让文本与下方内容左对齐
+    // 文字照常左对齐；仅文字撑开卡片时才用 textInset 均分测量余量
     final double textLeft =
         MindMapLayoutConfig.nodeBorderReserve +
         MindMapLayoutConfig.nodePaddingH +
-        (measure.extraHeight > 0
-            ? 0
-            : math.max(0, (contentWidth - measure.textWidth) / 2));
+        measure.textInset;
     // 字形在行框内偏低，文本区整体上移补偿量，卡片高度保持不变
     final double opticalShift = MindMapLayoutConfig.textOpticalShift(
       measure.textSpan.style?.fontSize ?? 16,
@@ -552,8 +576,8 @@ class _MeasureNode {
   final Size size;
   final int lineCount;
 
-  /// 文本实际占用的宽度，多行时取最宽一行，用于在卡片内水平居中
-  final double textWidth;
+  /// 文本块在卡片内额外的左偏移，仅文字撑开卡片时用于均分余量
+  final double textInset;
 
   /// 附加内容占用的高度，无附加内容时为 0
   final double extraHeight;
@@ -579,7 +603,7 @@ class _MeasureNode {
     required this.hasChildren,
     required this.size,
     required this.lineCount,
-    required this.textWidth,
+    required this.textInset,
     this.extraHeight = 0,
   });
 }
@@ -596,7 +620,7 @@ _MeasureNode _buildMeasureNode(
   final TextStyle baseStyle = mindMapNodeTextStyle(colorScheme: colorScheme, node: node);
   final TextSpan span = buildMindMapNodeTextSpan(
     node: node,
-    text: rawText.trim().isEmpty ? '未命名主题' : rawText,
+    text: rawText,
     baseStyle: baseStyle,
     linkColor: colorScheme.primary,
   );
@@ -605,11 +629,12 @@ _MeasureNode _buildMeasureNode(
   final double maxWidth = node.table != null
       ? MindMapLayoutConfig.tableMaxNodeWidth
       : MindMapLayoutConfig.maxNodeWidth;
-  final ({Size size, int lineCount, double textWidth}) metrics = _measureSpan(
+  final ({Size size, int lineCount, double textInset}) metrics = _measureSpan(
     span,
     extraHeight: extraHeight,
     minWidth: mindMapAttachmentMinWidth(node),
     extraDesiredWidth: mindMapExtraDesiredWidth(node),
+    isEmptyText: rawText.trim().isEmpty,
     maxWidth: maxWidth,
   );
   final _MeasureNode measure = _MeasureNode(
@@ -622,7 +647,7 @@ _MeasureNode _buildMeasureNode(
     hasChildren: node.children.isNotEmpty,
     size: metrics.size,
     lineCount: metrics.lineCount,
-    textWidth: metrics.textWidth,
+    textInset: metrics.textInset,
     extraHeight: extraHeight,
   );
 
@@ -638,15 +663,16 @@ _MeasureNode _buildMeasureNode(
 
 /// 测量节点文本尺寸
 ///
-/// 卡片宽度取「文本自然宽度」与「附加内容所需宽度」中的较大值，
+/// 卡片宽度取「文本自然宽度」与「空节点占位宽度」中的较大值，
 /// 到达各自上限后才换行或省略，避免内容未到上限就被截断。
 /// [extraHeight] 为附加内容占用的高度，[minWidth] 为附加内容要求的卡片最小宽度，
 /// [extraDesiredWidth] 为关键帧/图片/备注/表格所需的横向宽度，[maxWidth] 为节点上限。
-({Size size, int lineCount, double textWidth}) _measureSpan(
+({Size size, int lineCount, double textInset}) _measureSpan(
   TextSpan span, {
   double extraHeight = 0,
   double minWidth = 0,
   double extraDesiredWidth = 0,
+  bool isEmptyText = false,
   double? maxWidth,
 }) {
   final double limit = maxWidth ?? MindMapLayoutConfig.maxNodeWidth;
@@ -668,12 +694,14 @@ _MeasureNode _buildMeasureNode(
       MindMapLayoutConfig.nodePaddingH * 2 +
       MindMapLayoutConfig.nodeBorderReserve * 2;
   final double minCardWidth = math.max(MindMapLayoutConfig.minNodeWidth, minWidth);
-  final double width =
-      (math.max(naturalWidth, extraDesiredWidth) +
-              insets +
-              MindMapLayoutConfig.textWidthSlack)
-          .clamp(minCardWidth, math.max(minCardWidth, limit))
-          .toDouble();
+  final double desiredWidth =
+      math.max(naturalWidth, extraDesiredWidth) +
+      insets +
+      MindMapLayoutConfig.textWidthSlack;
+  final double width = desiredWidth.clamp(
+    minCardWidth,
+    math.max(minCardWidth, limit),
+  ).toDouble();
 
   final TextPainter painter = TextPainter(
     text: span,
@@ -685,23 +713,29 @@ _MeasureNode _buildMeasureNode(
   final double availableWidth = math.max(1, MindMapLayoutConfig.contentWidth(width));
   painter.layout(maxWidth: availableWidth);
   final List<LineMetrics> lines = painter.computeLineMetrics();
-  final int lineCount = lines.length;
-  // 多行时取最宽一行，文本块据此在卡片内居中
+  // 空文本也要保留一行高度，编辑时才能正常显示光标
+  final int lineCount = math.max(1, lines.length);
   double widestLine = 0;
   for (final LineMetrics line in lines) {
     widestLine = math.max(widestLine, line.width);
   }
   final double height =
-      painter.height +
+      math.max(painter.height, painter.preferredLineHeight) +
       MindMapLayoutConfig.nodePaddingV * 2 +
       MindMapLayoutConfig.nodeBorderReserve * 2 +
       extraHeight;
   painter.dispose();
 
+  // 最小宽度撑开的卡片保持文字左对齐；文字撑开时均分余量，左右留白一致
+  final double textInset =
+      isEmptyText || extraHeight > 0 || width > desiredWidth + 0.5
+          ? 0
+          : math.max(0, (availableWidth - widestLine) / 2);
+
   return (
     size: Size(width, height),
     lineCount: lineCount,
-    textWidth: math.min(widestLine, availableWidth),
+    textInset: textInset,
   );
 }
 

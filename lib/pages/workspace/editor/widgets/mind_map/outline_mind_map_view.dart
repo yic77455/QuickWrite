@@ -822,7 +822,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     // 富文本预览由区间样式直接构建，保留字底颜色等字符底纹
     final TextSpan span = buildMindMapNodeTextSpan(
       node: node,
-      text: text.trim().isEmpty ? '未命名主题' : text,
+      text: text,
       baseStyle: style,
       linkColor: widget.colorScheme.primary,
     );
