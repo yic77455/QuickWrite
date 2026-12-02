@@ -4098,10 +4098,6 @@ class OutlineEditorState extends State<OutlineEditor>
         _createSibling(nodeId, mindMapMode: true);
       case MindMapNodeAction.createChild:
         _createChildForMindMap(nodeId);
-      case MindMapNodeAction.indent:
-        _indentNode(nodeId);
-      case MindMapNodeAction.outdent:
-        _outdentNode(nodeId);
       case MindMapNodeAction.delete:
         _deleteNode(nodeId);
       case MindMapNodeAction.toggleExpand:
@@ -4258,8 +4254,7 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 导图节点右键菜单
   ///
-  /// 按场景拆分菜单项：输入状态只展示文字操作，选中状态只展示主题操作，
-  /// 主题的结构操作统一收进「主题操作」二级菜单。
+  /// 按场景拆分菜单项：输入状态只展示文字操作，选中状态展示主题操作。
   List<ContextMenuItem> _buildMindMapContextMenuItems(String nodeId, {required bool editing}) {
     final OutlineNode? node = _findNode(nodeId);
     if (node == null) return const [];
@@ -4293,64 +4288,40 @@ class OutlineEditorState extends State<OutlineEditor>
           enabled: editable && ClipboardStateCache.hasContent,
           onTap: () => _pasteIntoNode(nodeId),
         ),
-      ] else
-        _buildMindMapTopicActionsMenu(nodeId, node, editable: editable),
+      ] else ..._buildMindMapTopicActionItems(nodeId, editable: editable),
     ];
   }
 
-  /// 导图「主题操作」二级菜单
-  ///
-  /// 汇总添加、层级调整、折叠与删除，避免选中状态下的右键菜单过长。
-  ContextMenuItem _buildMindMapTopicActionsMenu(
-    String nodeId,
-    OutlineNode node, {
-    required bool editable,
-  }) {
-    return ContextMenuItem(
-      labelText: '主题操作',
-      icon: Icons.account_tree_outlined,
-      children: [
-        ContextMenuItem(
-          labelText: '编辑主题',
-          icon: Icons.edit_outlined,
-          enabled: editable,
-          onTap: () => _performMindMapAction(MindMapNodeAction.edit, nodeId),
-        ),
-        ContextMenuItem(
-          labelText: '添加同级主题',
-          icon: Icons.add_rounded,
-          enabled: editable,
-          onTap: () => _performMindMapAction(MindMapNodeAction.createSibling, nodeId),
-        ),
-        ContextMenuItem(
-          labelText: '添加子主题',
-          icon: Icons.add_rounded,
-          enabled: editable,
-          onTap: () => _performMindMapAction(MindMapNodeAction.createChild, nodeId),
-        ),
-        ContextMenuItem.divider(),
-        ContextMenuItem(
-          labelText: '提升层级',
-          icon: Icons.first_page_rounded,
-          enabled: editable && _findLocation(nodeId)?.parent != null,
-          onTap: () => _performMindMapAction(MindMapNodeAction.outdent, nodeId),
-        ),
-        ContextMenuItem(
-          labelText: '降低层级',
-          icon: Icons.last_page_rounded,
-          enabled: editable && _canIndentNode(nodeId),
-          onTap: () => _performMindMapAction(MindMapNodeAction.indent, nodeId),
-        ),
-        ContextMenuItem.divider(),
-        ContextMenuItem(
-          labelText: '删除主题',
-          icon: Icons.delete_outline,
-          labelColor: Colors.redAccent,
-          enabled: editable,
-          onTap: () => _performMindMapAction(MindMapNodeAction.delete, nodeId),
-        ),
-      ],
-    );
+  /// 导图选中状态下的主题操作菜单项
+  List<ContextMenuItem> _buildMindMapTopicActionItems(String nodeId, {required bool editable}) {
+    return [
+      ContextMenuItem(
+        labelText: '编辑主题',
+        icon: Icons.edit_outlined,
+        enabled: editable,
+        onTap: () => _performMindMapAction(MindMapNodeAction.edit, nodeId),
+      ),
+      ContextMenuItem(
+        labelText: '添加同级主题',
+        icon: Icons.add_rounded,
+        enabled: editable,
+        onTap: () => _performMindMapAction(MindMapNodeAction.createSibling, nodeId),
+      ),
+      ContextMenuItem(
+        labelText: '添加子主题',
+        icon: Icons.add_rounded,
+        enabled: editable,
+        onTap: () => _performMindMapAction(MindMapNodeAction.createChild, nodeId),
+      ),
+      ContextMenuItem.divider(),
+      ContextMenuItem(
+        labelText: '删除主题',
+        icon: Icons.delete_outline,
+        labelColor: Colors.redAccent,
+        enabled: editable,
+        onTap: () => _performMindMapAction(MindMapNodeAction.delete, nodeId),
+      ),
+    ];
   }
 
   /// 弹窗关闭后把焦点交还导图画布

@@ -173,7 +173,6 @@ const List<ShortcutGroup> mindMapEditorShortcutGroups = [
     ShortcutEntry(description: '编辑选中主题', keys: 'F2 / 空格'),
     ShortcutEntry(description: '新建同级主题', keys: 'Enter'),
     ShortcutEntry(description: '新建子主题', keys: 'Tab'),
-    ShortcutEntry(description: '提升层级', keys: 'Shift+Tab'),
     ShortcutEntry(description: '删除选中主题', keys: 'Delete / X'),
   ]),
   textStyleShortcutGroup,

@@ -1092,7 +1092,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Widget _buildHint() {
     final String text = PlatformCapabilities.isMobile
         ? '长按节点拖动 · 双指缩放'
-        : '鼠标左键拖动画布 · Shift+鼠标左键拖动框选 · 长按节点抓起 · 滚轮缩放 · 右键更多';
+        : '鼠标左键拖动画布 · Shift+鼠标左键拖动框选 · 长按节点抓起 · 滚轮缩放 · 右键菜单';
     return IgnorePointer(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1222,11 +1222,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       widget.delegate.perform(MindMapNodeAction.createSibling, nodeId);
       return KeyEventResult.handled;
     }
+    // Tab：新建子主题；Shift+Tab 不再调整层级，直接吞掉
     if (event.logicalKey == LogicalKeyboardKey.tab) {
-      widget.delegate.perform(
-        isShift ? MindMapNodeAction.outdent : MindMapNodeAction.createChild,
-        nodeId,
-      );
+      if (!isShift) widget.delegate.perform(MindMapNodeAction.createChild, nodeId);
       return KeyEventResult.handled;
     }
     // Delete / X：删除选中主题；退格键仅在编辑态处理，选中态不响应

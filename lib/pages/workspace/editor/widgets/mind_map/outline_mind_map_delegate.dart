@@ -8,8 +8,6 @@ enum MindMapNodeAction {
   edit,
   createSibling,
   createChild,
-  indent,
-  outdent,
   delete,
   toggleExpand,
   focusTopic,
