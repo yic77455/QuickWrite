@@ -111,17 +111,20 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 残影连线的不透明度
   static const double _ghostEdgeOpacity = 0.22;
 
+  /// 跟手卡片压住落点横条时的不透明度
+  static const double _previewObscuredOpacity = 0.7;
+
   /// 指针与最近主题的最大判定距离，超出后视为落在空白处
   static const double _dropReach = 200;
 
   /// 换行滞后距离：上一落点所在行不比新行差太多时保持不动
   static const double _dropRowBias = 16;
 
-  /// 同一行内「成为子主题」与「同级插入」切换的滞后距离
-  static const double _dropBandHysteresis = 6;
+  /// 半区判定的滞后距离：上下/左右分界线上停留时不会来回抖动
+  static const double _dropSplitHysteresis = 4;
 
-  /// 指针越过卡片朝外一侧即视为要成为其子主题
-  static const double _dropInsideBandRatio = 0.3;
+  /// 卡片上贴近枝丫、判定为「成为子主题」的横向宽度占比，其余按上下半区插到前后
+  static const double _dropInsideEdgeRatio = 0.3;
 
   /// 重排时让新节点完整露出的视口留白
   static const double _revealMargin = 32;
@@ -601,9 +604,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                         ),
                                       ),
                                       ..._buildNodeWidgets(layout, drag, branchColors, visibleScene),
+                                      // 指示器压在跟手卡片之下：卡片挡住横条时自己变半透明，
+                                      // 横条不反过来盖到卡片上
                                       if (drag != null && drag.target != null)
                                         _buildDropIndicator(drag.target!, layout),
-                                      if (drag != null) _buildDragPreview(drag, branchColors),
+                                      if (drag != null)
+                                        _buildDragPreview(
+                                          drag,
+                                          branchColors,
+                                          _indicatorBar(drag.target, layout),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -736,15 +746,37 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   /// 跟随指针的拖拽卡片：只保留文本与关键词，不重复挂载附加内容
-  Widget _buildDragPreview(_DragSession drag, List<Color> branchColors) {
+  Widget _buildDragPreview(_DragSession drag, List<Color> branchColors, Rect? dropBar) {
     final MindMapNodeLayout item = drag.node;
     final Offset origin = item.rect.topLeft + drag.delta;
+    // 卡片压住横条时变半透明，让落点透出来
+    final bool obscured =
+        dropBar != null &&
+        Rect.fromLTWH(origin.dx, origin.dy, item.rect.width, _previewCardHeight(item))
+            .overlaps(dropBar.inflate(1));
     return Positioned(
       left: origin.dx,
       top: origin.dy,
       width: item.rect.width,
-      child: IgnorePointer(child: _buildPreviewCard(item, branchColors)),
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: obscured ? _previewObscuredOpacity : 1,
+          child: _buildPreviewCard(item, branchColors),
+        ),
+      ),
     );
+  }
+
+  /// 拖拽卡片的实际高度：只含文本与关键词，不含图片、备注、表格
+  double _previewCardHeight(MindMapNodeLayout item) {
+    final double bottomInset =
+        MindMapLayoutConfig.nodeBorderReserve +
+        MindMapLayoutConfig.verticalPadding(item.depth) +
+        item.textOpticalShift;
+    double height = item.textRect.bottom + bottomInset;
+    // 关键词行：与 mindMapAttachmentEstimate 保持同一基准
+    if (item.node?.keywords.isNotEmpty ?? false) height += 4 + 21;
+    return height;
   }
 
   /// 拖拽卡片外观：与卡片同底色、同圆角、同内边距，附上抬起的投影
@@ -832,31 +864,35 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           painter: MindMapDropIndicatorPainter(
             color: widget.colorScheme.primary,
             ring: inside ? node.rect.inflate(3) : null,
-            bar: inside
-                ? (node.isTitle ? null : _childEdgeBar(node))
-                : _siblingBar(node, target.placement == MindMapDropPlacement.before, layout),
+            bar: _indicatorBar(target, layout),
           ),
         ),
       ),
     );
   }
 
-  /// 同级插入横条：贴在卡片朝内一侧，落在与相邻主题之间的间隙上
-  Rect _siblingBar(MindMapNodeLayout node, bool before, MindMapLayout layout) {
+  /// 落点横条的位置，供绘制与「卡片是否挡住横条」共用
+  Rect? _indicatorBar(MindMapDropTarget? target, MindMapLayout? layout) {
+    if (target == null || layout == null) return null;
+    final MindMapNodeLayout? node = layout.byId[target.targetNodeId];
+    if (node == null) return null;
+    if (target.placement != MindMapDropPlacement.inside) {
+      return _siblingBar(node, target.placement == MindMapDropPlacement.before);
+    }
+    return node.isTitle ? null : _childEdgeBar(node);
+  }
+
+  /// 同级插入横条：贴在卡片上/下边缘的外侧，落在卡片与相邻主题的间隙里
+  ///
+  /// 只依赖目标卡片自身的位置：一级主题的左右两侧在模型里是交错排序的，
+  /// 按「相邻兄弟」取坐标会把横条画到标题另一侧去。
+  Rect _siblingBar(MindMapNodeLayout node, bool before) {
     const double thickness = 6;
     final double length = (node.rect.width * 0.55).clamp(40.0, 88.0).toDouble();
     final double left = node.isLeft
         ? node.rect.right + 4 - length
         : node.rect.left - 4;
-    final MindMapNodeLayout? neighbor = _adjacentSibling(node, before, layout);
-    final double centerY;
-    if (neighbor == null) {
-      centerY = before ? node.rect.top - 6 : node.rect.bottom + 6;
-    } else {
-      centerY = before
-          ? (neighbor.rect.bottom + node.rect.top) / 2
-          : (node.rect.bottom + neighbor.rect.top) / 2;
-    }
+    final double centerY = before ? node.rect.top - 6 : node.rect.bottom + 6;
     return Rect.fromLTWH(left, centerY - thickness / 2, length, thickness);
   }
 
@@ -869,20 +905,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         ? node.rect.left - 2 - length
         : node.rect.right + 2;
     return Rect.fromLTWH(left, centerY - thickness / 2, length, thickness);
-  }
-
-  /// 同一父节点下的相邻主题
-  MindMapNodeLayout? _adjacentSibling(
-    MindMapNodeLayout node,
-    bool before,
-    MindMapLayout layout,
-  ) {
-    final int index = node.siblingIndex + (before ? -1 : 1);
-    if (index < 0) return null;
-    for (final other in layout.nodes) {
-      if (other.parentId == node.parentId && other.siblingIndex == index) return other;
-    }
-    return null;
   }
 
   /// 构建单个导图节点
@@ -1916,8 +1938,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 解析落点：先就近选行，再按指针落在卡片上的位置决定插入方式
   ///
-  /// 卡片上下两侧或卡片之间的间隙＝同级插入；卡片中部、或越过卡片朝外
-  /// 一侧的空白区域＝成为该主题的子主题。以指针而不是卡片中心判定，
+  /// 卡片上先看横向：只有贴近枝丫（子主题）一侧 30% 的窄条算成为子主题，
+  /// 其余 70% 按上下半区插到该主题前/后；卡片之外的间隙按纵向位置插到前后，
+  /// 越过卡片朝外一侧的空白同样算成为子主题。以指针而不是卡片中心判定，
   /// 抓取点在卡片边角时也能给出符合预期的落点。
   MindMapDropTarget? _resolveDropTarget(
     Offset scenePoint,
@@ -1959,21 +1982,42 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     if (row.isTitle) return _titleTarget(row, layout);
 
-    // 指针越过卡片朝外一侧：作为该主题的子主题
+    // 指针越过卡片朝外一侧：整片空白都属于子主题区域
     final double outward = row.isLeft ? row.rect.left - scenePoint.dx : scenePoint.dx - row.rect.right;
     if (outward > 0) return _insideTarget(row);
 
-    // 纵向分段：上下两侧插到该主题前后，中部作为子主题
-    final bool wasInside =
-        previous != null &&
-        previous.targetNodeId == row.id &&
-        previous.placement == MindMapDropPlacement.inside;
-    final double band =
-        row.rect.height * _dropInsideBandRatio + (wasInside ? _dropBandHysteresis : 0);
-    final double dy = scenePoint.dy - row.rect.center.dy;
-    if (dy < -band) return _siblingTarget(row, before: true);
-    if (dy > band) return _siblingTarget(row, before: false);
-    return _insideTarget(row);
+    final bool sameRow = previous?.targetNodeId == row.id;
+    final bool wasInside = sameRow && previous?.placement == MindMapDropPlacement.inside;
+    final bool wasBefore = sameRow && previous?.placement == MindMapDropPlacement.before;
+    final bool wasAfter = sameRow && previous?.placement == MindMapDropPlacement.after;
+
+    // 卡片上：只有贴近枝丫的一小段（30%）算成为子主题，其余 70% 按上下半区定前后
+    if (row.rect.contains(scenePoint)) {
+      final double band = row.rect.width * _dropInsideEdgeRatio;
+      final double bias = wasInside ? _dropSplitHysteresis : 0;
+      final bool childSide = row.isLeft
+          ? scenePoint.dx < row.rect.left + band + bias
+          : scenePoint.dx > row.rect.right - band - bias;
+      if (childSide) return _insideTarget(row);
+    }
+
+    return _splitSibling(row, scenePoint.dy, wasBefore: wasBefore, wasAfter: wasAfter);
+  }
+
+  /// 按指针在卡片的上下半区决定插到该主题前还是后
+  MindMapDropTarget _splitSibling(
+    MindMapNodeLayout row,
+    double pointerY, {
+    required bool wasBefore,
+    required bool wasAfter,
+  }) {
+    // 停在原来那一侧时略微放宽，避免在分界线上来回抖动
+    final double bias = wasBefore
+        ? _dropSplitHysteresis
+        : wasAfter
+        ? -_dropSplitHysteresis
+        : 0;
+    return _siblingTarget(row, before: pointerY - row.rect.center.dy < bias);
   }
 
   /// 指针到主题的判定代价：横向权重更高，同列上下相邻主题优先于隔壁列
