@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
@@ -477,6 +478,9 @@ class OutlineTitleField extends StatelessWidget {
   /// 颜色方案
   final ColorScheme colorScheme;
 
+  /// 标题下方的实际背景色，用于派生可见的光标颜色
+  final Color backgroundColor;
+
   /// 是否只读
   final bool readOnly;
 
@@ -491,6 +495,7 @@ class OutlineTitleField extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.colorScheme,
+    required this.backgroundColor,
     required this.readOnly,
     required this.leftPadding,
     this.onChanged,
@@ -538,7 +543,8 @@ class OutlineTitleField extends StatelessWidget {
                       // 清除主题输入框默认的水平内边距，使标题文字左边缘与一级节点圆点对齐
                       contentPadding: EdgeInsets.zero,
                     ),
-                    cursorColor: colorScheme.primary,
+                    cursorColor: ColorUtils.getCursorColorOn(backgroundColor, colorScheme),
+                    selectionColor: ColorUtils.getSelectionColorOn(backgroundColor, colorScheme),
                     onChanged: onChanged,
                   ),
                 ),

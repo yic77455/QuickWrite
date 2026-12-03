@@ -504,6 +504,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
                   note: node.note,
                   imagePath: widget.imagePath,
                   colorScheme: colorScheme,
+                  backgroundColor: _rowBackgroundColor,
                   // 备注字号比设置的大纲字号小 4 号
                   noteFontSize: outlineNoteFontSize(),
                   // 对齐节点文字左边缘
@@ -690,6 +691,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
         controller: widget.controller,
         focusNode: widget.focusNode,
         colorScheme: colorScheme,
+        cursorBackgroundColor: _rowBackgroundColor,
         fontSize: _fontSize,
         lineHeightFactor: _lineHeightFactor,
         readOnly: widget.readOnly,
@@ -784,17 +786,19 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
     fontSize: _keywordTagFontSize,
   );
 
+  /// 节点行实际背景色：选中时叠加主题色，否则为编辑区底色
+  Color get _rowBackgroundColor => widget.isSelected
+      ? Color.alphaBlend(widget.colorScheme.primary.withValues(alpha: 0.12), widget.editorBackgroundColor)
+      : widget.editorBackgroundColor;
+
   /// 构建箭头按钮（悬停时显示，叠加在连接线之上）
   ///
   /// 箭头位于列 depth 的中心，与第一行文字对齐。
   /// 通过 Opacity 控制可见性，保留 AnimatedRotation 动画连续性。
   /// 箭头的 Material 背景用于遮住下方的连接线，避免视觉穿透
   Widget _buildArrowButton(OutlineNode node, ColorScheme colorScheme, double indentWidth) {
-    // 节点行实际背景色：选中时为 primary 半透明叠加编辑区背景色，否则为编辑区背景色
-    // 用于遮住箭头位置下方的连接线，避免视觉穿透
-    final nodeBackgroundColor = widget.isSelected
-        ? Color.alphaBlend(colorScheme.primary.withValues(alpha: 0.12), widget.editorBackgroundColor)
-        : widget.editorBackgroundColor;
+    // 节点行背景用于遮住箭头位置下方的连接线，避免视觉穿透
+    final Color nodeBackgroundColor = _rowBackgroundColor;
 
     return Positioned(
       left: widget.depth * indentWidth,
@@ -881,9 +885,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
     final bool hasChildren = node.children.isNotEmpty;
 
     // 所在节点行的实际背景色：选中时为 primary 半透明叠加编辑区背景色，否则为编辑区背景色
-    final Color rowBackgroundColor = widget.isSelected
-        ? Color.alphaBlend(colorScheme.primary.withValues(alpha: 0.12), widget.editorBackgroundColor)
-        : widget.editorBackgroundColor;
+    final Color rowBackgroundColor = _rowBackgroundColor;
 
     // 竖条底色：先与节点行背景合成再填色，避免相邻竖条的半透明色相互叠加产生接缝；
     // 批量选择模式下未选中节点用更明显的弱化底色，让整条竖带连续可见，便于按住滑动选择

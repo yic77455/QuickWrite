@@ -10,6 +10,7 @@ import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/cache_services/custom_color_cache_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/clean_scroll.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
@@ -73,6 +74,9 @@ class OutlineTableBlock extends StatefulWidget {
   /// 颜色方案
   final ColorScheme colorScheme;
 
+  /// 表格下方的实际背景色，用于派生可见的光标颜色
+  final Color backgroundColor;
+
   /// 单元格基础字号
   final double fontSize;
 
@@ -101,6 +105,7 @@ class OutlineTableBlock extends StatefulWidget {
     super.key,
     required this.table,
     required this.colorScheme,
+    required this.backgroundColor,
     required this.fontSize,
     required this.readOnly,
     required this.onChanged,
@@ -2291,7 +2296,8 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
               keyboardType: TextInputType.multiline,
               textAlign: _cellTextAlign,
               style: _cellTextStyle(cell),
-              cursorColor: widget.colorScheme.primary,
+              cursorColor: ColorUtils.getCursorColorOn(widget.backgroundColor, widget.colorScheme),
+              selectionColor: ColorUtils.getSelectionColorOn(widget.backgroundColor, widget.colorScheme),
               // 拖动行或列时整表使用抓取光标，避免经过其他单元格时出现文字光标
               mouseCursor: _isDraggingStructure ? _dragCursor : null,
               decoration: InputDecoration(

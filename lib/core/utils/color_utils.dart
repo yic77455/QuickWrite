@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 
@@ -150,6 +151,36 @@ class ColorUtils {
     } else {
       await SettingsService.instance.updateDialogueHighlightColorLight(colorHex);
     }
+  }
+
+  // ================= 光标与选区颜色 =================
+
+  /// 前景与背景的最小对比度（WCAG 对非文本图形的要求）
+  static const double _minContrastRatio = 3.0;
+
+  /// 按背景色取清晰可见的光标颜色
+  ///
+  /// 主题主色与背景对比足够时沿用，否则改用与背景对比更高的黑或白，
+  /// 避免背景与主题色相同时光标融入背景。
+  static Color getCursorColorOn(Color background, ColorScheme colorScheme) {
+    final Color preferred = colorScheme.primary;
+    if (_contrastRatio(preferred, background) >= _minContrastRatio) return preferred;
+    return _contrastRatio(Colors.black, background) >= _contrastRatio(Colors.white, background)
+        ? Colors.black
+        : Colors.white;
+  }
+
+  /// 按背景色取可见的选区底色
+  ///
+  /// 与光标同理：主色与背景对比足够时沿用，否则改用黑或白，再叠加透明度。
+  static Color getSelectionColorOn(Color background, ColorScheme colorScheme, {double alpha = 0.25}) =>
+      getCursorColorOn(background, colorScheme).withValues(alpha: alpha);
+
+  /// 两色之间的 WCAG 对比度
+  static double _contrastRatio(Color a, Color b) {
+    final double l1 = a.computeLuminance();
+    final double l2 = b.computeLuminance();
+    return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
   }
 
   // ================= 编辑器背景色 =================

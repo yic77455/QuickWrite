@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/persistent_selection.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_table_block.dart';
@@ -25,6 +26,9 @@ class OutlineNodeAttachment extends StatefulWidget {
 
   /// 颜色方案
   final ColorScheme colorScheme;
+
+  /// 附加内容下方的实际背景色，用于派生可见的光标颜色
+  final Color backgroundColor;
 
   /// 备注文字字号
   final double noteFontSize;
@@ -78,6 +82,7 @@ class OutlineNodeAttachment extends StatefulWidget {
     required this.note,
     required this.imagePath,
     required this.colorScheme,
+    required this.backgroundColor,
     required this.noteFontSize,
     required this.textLeftInset,
     required this.readOnly,
@@ -457,6 +462,7 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
               key: widget.tableKey,
               table: widget.table!,
               colorScheme: widget.colorScheme,
+              backgroundColor: widget.backgroundColor,
               fontSize: (widget.noteFontSize + 1).clamp(10.0, 40.0).toDouble(),
               readOnly: widget.readOnly,
               onChanged: widget.onTableChanged,
@@ -675,7 +681,8 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
             maxLines: null,
             minLines: 1,
             style: _noteTextStyle,
-            cursorColor: widget.colorScheme.primary,
+            cursorColor: ColorUtils.getCursorColorOn(widget.backgroundColor, widget.colorScheme),
+            selectionColor: ColorUtils.getSelectionColorOn(widget.backgroundColor, widget.colorScheme),
             decoration: InputDecoration(
               isCollapsed: true,
               isDense: true,

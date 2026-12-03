@@ -1810,6 +1810,10 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
           maxLines: 1,
           // 标题对齐方式由布局设置决定，默认居中
           textAlign: settings.isChapterTitleLeftAligned ? TextAlign.left : TextAlign.center,
+          cursorColor: ColorUtils.getCursorColorOn(
+            ColorUtils.getEditorBackgroundColorForTheme(context),
+            Theme.of(context).colorScheme,
+          ),
           onChanged: widget.onChapterTitleChanged,
         ),
       ),
@@ -1885,7 +1889,10 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   ) {
     final SettingsService settings = SettingsService.instance;
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final Color focusedSelectionColor = computeFocusedSelectionColor(colorScheme);
+    final Color focusedSelectionColor = ColorUtils.getSelectionColorOn(
+      ColorUtils.getEditorBackgroundColorForTheme(context),
+      colorScheme,
+    );
     final Color unfocusedSelectionColor = computePersistentSelectionColor(context, colorScheme.primary);
     // 查找匹配变化时重建编辑器，供 span/painter 同步
     context.select<WorkspaceProvider, int>((p) {
@@ -1933,7 +1940,10 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
                 letterSpacing: settings.letterSpacing,
                 textColor: ColorUtils.getFontColorForTheme(context),
                 backgroundColor: Colors.transparent,
-                cursorColor: colorScheme.primary,
+                cursorColor: ColorUtils.getCursorColorOn(
+                  ColorUtils.getEditorBackgroundColorForTheme(context),
+                  colorScheme,
+                ),
                 cursorWidth: _cursorWidth,
                 selectionColor: _focusNode.hasFocus
                     ? focusedSelectionColor

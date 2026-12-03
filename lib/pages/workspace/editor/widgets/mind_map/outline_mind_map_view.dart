@@ -1057,8 +1057,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           )
         : item.textRect;
 
-    final Widget? extra = _buildNodeExtra(item);
-    final Widget textContent = _buildNodeContent(item, editing);
+    // 深层主题没有卡片底色，编辑时光标按画布底色取对比色
+    final Color cursorBackground = background == Colors.transparent ? widget.backgroundColor : background;
+    final Widget? extra = _buildNodeExtra(item, cursorBackground);
+    final Widget textContent = _buildNodeContent(item, editing, cursorBackground);
     final double borderWidth = MindMapLayoutConfig.nodeBorderWidth;
     // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
     final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
@@ -1273,7 +1275,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       _fieldKeys.putIfAbsent(nodeId, () => GlobalKey());
 
   /// 节点文本：未选中用轻量 Text.rich，选中后仅该节点挂载输入框
-  Widget _buildNodeContent(MindMapNodeLayout item, bool editing) {
+  Widget _buildNodeContent(MindMapNodeLayout item, bool editing, Color background) {
     final Color? cardTextColor = mindMapNodeTextColor(
       colorScheme: widget.colorScheme,
       node: item.node,
@@ -1308,6 +1310,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           controller: controller,
           focusNode: focusNode,
           colorScheme: widget.colorScheme,
+          cursorBackgroundColor: background,
           fontSize: style.fontSize ?? 14,
           lineHeightFactor: style.height ?? 1.4,
           readOnly: widget.delegate.readOnly,
@@ -1366,7 +1369,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   /// 节点附加内容：关键词标签 + 复用大纲的图片、备注、表格区域
-  Widget? _buildNodeExtra(MindMapNodeLayout item) {
+  Widget? _buildNodeExtra(MindMapNodeLayout item, Color background) {
     final OutlineNode? node = item.node;
     if (node == null) return null;
 
@@ -1399,6 +1402,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             note: node.note,
             imagePath: attachments.imagePathFor(item.id),
             colorScheme: widget.colorScheme,
+            backgroundColor: background,
             noteFontSize: noteFontSize,
             // 导图卡片没有输入框装饰内边距，备注与图片直接与文本左对齐
             textLeftInset: 0,

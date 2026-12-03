@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/persistent_selection.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
@@ -13,6 +14,9 @@ class OutlineNodeTextField extends StatefulWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final ColorScheme colorScheme;
+
+  /// 输入框下方的实际背景色，用于派生可见的光标颜色
+  final Color cursorBackgroundColor;
   final double fontSize;
   final double lineHeightFactor;
   final bool readOnly;
@@ -37,6 +41,7 @@ class OutlineNodeTextField extends StatefulWidget {
     required this.controller,
     required this.focusNode,
     required this.colorScheme,
+    required this.cursorBackgroundColor,
     required this.fontSize,
     required this.lineHeightFactor,
     required this.readOnly,
@@ -133,13 +138,14 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
 
   @override
   Widget build(BuildContext context) {
+    final Color selectionColor = ColorUtils.getSelectionColorOn(widget.cursorBackgroundColor, widget.colorScheme);
     return IgnorePointer(
       ignoring: widget.ignorePointer,
       child: ImeCursorFixerWrapper(
         controller: widget.controller,
         focusNode: widget.focusNode,
         child: DefaultSelectionStyle.merge(
-          selectionColor: computeFocusedSelectionColor(widget.colorScheme),
+          selectionColor: selectionColor,
           child: MouseRegion(
             opaque: false,
             onHover: _handleLinkHover,
@@ -177,7 +183,8 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
                           isCollapsed: true,
                           isDense: true,
                         ),
-                  cursorColor: widget.colorScheme.primary,
+                  cursorColor: ColorUtils.getCursorColorOn(widget.cursorBackgroundColor, widget.colorScheme),
+                  selectionColor: selectionColor,
                   scrollPadding: EdgeInsets.zero,
                   selectAllOnFocus: false,
                   scrollPhysics: widget.maxLines != null ? const NeverScrollableScrollPhysics() : null,

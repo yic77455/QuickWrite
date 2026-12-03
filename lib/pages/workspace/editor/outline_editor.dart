@@ -9639,6 +9639,7 @@ class OutlineEditorState extends State<OutlineEditor>
           controller: _titleController,
           focusNode: _titleFocusNode,
           colorScheme: colorScheme,
+          backgroundColor: paperColor,
           // 内容载入完成前不允许编辑标题，避免输入被随后同步的内容覆盖
           readOnly: widget.readOnly || !_isContentReady,
           leftPadding: titleLeftPadding,
