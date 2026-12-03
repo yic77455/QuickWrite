@@ -98,6 +98,15 @@ class _DragSession {
 
 class _OutlineMindMapViewState extends State<OutlineMindMapView>
     with TickerProviderStateMixin {
+  /// 导图底部快捷键提示内容：按键与说明
+  static const List<(String, String)> _bottomHints = [
+    ('F2 / 空格', '编辑选中主题'),
+    ('Enter', '新建同级主题'),
+    ('Tab', '新建子主题'),
+    ('Delete / X', '删除选中主题'),
+    ('', '按住Shift+鼠标左键拖动选区'),
+  ];
+
   static const double _minScale = 0.2;
   static const double _maxScale = 2.5;
   static const double _autoPanEdge = 56;
@@ -134,6 +143,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 视口裁剪外扩距离（画布坐标），避免边缘节点在平移时闪烁
   static const double _cullMargin = 480;
+
+  /// 底部快捷键提示高度，用于把缩放控件让到提示上方
+  double _bottomHintHeight = 0;
 
   double _scale = 1.0;
   Offset _offset = Offset.zero;
@@ -179,7 +191,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 框选是否已经拖开，避免收尾落在节点上被当成点击
   bool _marqueeDragged = false;
 
-  /// 抓取光标：与大纲拖拽圆点时一致
+  /// 拖拽时使用的抓取光标
   MouseCursor _dragCursor = DragCursor.current;
 
   Set<String> _selectedNodeIds = {};
@@ -532,6 +544,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           final _DragSession? drag = _drag;
           // 视口裁剪范围：只构建与绘制可见范围内的节点与连线
           final Rect? visibleScene = _visibleSceneRect();
+          final bool showBottomHint = !PlatformCapabilities.isMobile &&
+              SettingsService.instance.mindMapBottomHintEnabled;
 
           return Focus(
             focusNode: _focusNode,
@@ -635,8 +649,34 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                               ),
                             ),
                           ),
-                        Positioned(left: 16, top: 16, child: _buildHint()),
-                        Positioned(right: 16, bottom: 16, child: _buildControls(layout)),
+                        // 底部快捷键提示：复用大纲模式的组件，仅桌面端且设置中开启时显示
+                        if (showBottomHint)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: MeasureSize(
+                                onSizeChanged: (size) {
+                                  if (mounted && size.height != _bottomHintHeight) {
+                                    setState(() => _bottomHintHeight = size.height);
+                                  }
+                                },
+                                child: OutlineEditorBottomHint(
+                                  colorScheme: widget.colorScheme,
+                                  onClose: () => SettingsService.instance
+                                      .updateMindMapBottomHintEnabled(false),
+                                  hints: _bottomHints,
+                                ),
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          right: 16,
+                          bottom: (showBottomHint ? _bottomHintHeight : 0) + 16,
+                          child: _buildControls(layout),
+                        ),
                       ],
                     ),
                   ),
@@ -787,7 +827,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         ? widget.colorScheme.primary
         : branchColors[item.branchIndex % branchColors.length];
     final Color background = item.isTitle
-        ? widget.colorScheme.inverseSurface
+        ? (mindMapRootColor() ?? widget.colorScheme.inverseSurface)
         : item.depth == 1
         ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
         : item.depth == 2
@@ -806,7 +846,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     return Container(
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(SettingsService.instance.mindMapCardRadius),
         border: Border.all(
           color: item.depth >= 3 ? branchColor.withValues(alpha: 0.45) : Colors.transparent,
           width: borderWidth,
@@ -865,6 +905,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           painter: MindMapDropIndicatorPainter(
             card: card,
             color: widget.colorScheme.primary,
+            radius: SettingsService.instance.mindMapCardRadius,
           ),
         ),
       ),
@@ -922,7 +963,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         : branchColors[item.branchIndex % branchColors.length];
 
     final Color background = item.isTitle
-        ? widget.colorScheme.inverseSurface
+        ? (mindMapRootColor() ?? widget.colorScheme.inverseSurface)
         : isFirstLevel
         ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
         : isSecondLevel
@@ -955,7 +996,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final Widget cardBody = Container(
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(SettingsService.instance.mindMapCardRadius),
         border: Border.all(color: borderColor, width: borderWidth),
       ),
       // 文本与附加内容纵向排列，卡片高度由内容实际尺寸决定
@@ -1022,7 +1063,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(
+                      SettingsService.instance.mindMapCardRadius + 2,
+                    ),
                     border: Border.all(
                       color: widget.colorScheme.primary.withValues(alpha: 0.6),
                       width: 2,
@@ -1373,26 +1416,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHint() {
-    final String text = PlatformCapabilities.isMobile
-        ? '长按节点拖动 · 双指缩放'
-        : '鼠标左键拖动画布 · 拖动节点移动 · Ctrl/Shift+点击多选 · Shift+拖动框选 · 滚轮缩放 · 右键菜单';
-    return IgnorePointer(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: widget.colorScheme.surface.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: widget.colorScheme.outlineVariant.withValues(alpha: 0.5)),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(fontSize: 12, color: widget.colorScheme.onSurfaceVariant),
         ),
       ),
     );

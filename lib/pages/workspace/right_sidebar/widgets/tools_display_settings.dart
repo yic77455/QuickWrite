@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 工具面板可配置显示项的分组
@@ -60,7 +63,7 @@ enum ToolsSection {
 /// 隐藏项排在可见项下方且不参与拖拽。
 /// [functionOrder]、[sectionOrder] 分别为两个区域当前可见项的 ID 顺序列表，
 /// 变化时通过对应回调通知父级，由父级负责持久化与重新渲染。
-class ToolsDisplaySettings extends StatelessWidget {
+class ToolsDisplaySettings extends StatefulWidget {
   /// 功能区当前可见项的 ID 顺序列表
   final List<String> functionOrder;
 
@@ -78,6 +81,20 @@ class ToolsDisplaySettings extends StatelessWidget {
   /// 码字统计面板不展示功能区，其显示设置中也不提供功能区的配置
   final bool showFunctionGroup;
 
+  const ToolsDisplaySettings({
+    super.key,
+    required this.functionOrder,
+    required this.sectionOrder,
+    required this.onFunctionOrderChanged,
+    required this.onSectionOrderChanged,
+    this.showFunctionGroup = true,
+  });
+
+  @override
+  State<ToolsDisplaySettings> createState() => _ToolsDisplaySettingsState();
+}
+
+class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
   /// 菜单内容固定宽度
   static const double _panelWidth = 235.0;
 
@@ -90,68 +107,74 @@ class ToolsDisplaySettings extends StatelessWidget {
   /// 避免在弹出菜单中触发列表视口的内联尺寸测量
   static const double _rowHeight = 36.0;
 
-  const ToolsDisplaySettings({
-    super.key,
-    required this.functionOrder,
-    required this.sectionOrder,
-    required this.onFunctionOrderChanged,
-    required this.onSectionOrderChanged,
-    this.showFunctionGroup = true,
-  });
+  /// 本面板的拖拽状态
+  final ValueNotifier<bool> _isDragging = ValueNotifier<bool>(false);
+
+  @override
+  void initState() {
+    super.initState();
+    // 预加载抓取光标
+    if (!PlatformCapabilities.isMobile) unawaited(DragCursor.load());
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Container(
-      width: _panelWidth,
-      // 左侧留白收窄，使拖拽手柄更贴近卡片左边缘
-      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 面板标题
-          Row(
-            children: [
-              Text(
-                '显示设置',
-                style: context.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          _buildDivider(colorScheme),
-          // 功能区配置项
-          if (showFunctionGroup) ...[
-            _buildGroupList(
-              context,
-              ToolsSectionGroup.function,
-              functionOrder,
-              onFunctionOrderChanged,
-            ),
-            // 两个区域之间的淡入淡出分隔线
-            _buildGroupDivider(colorScheme),
-          ],
-          // 信息区块配置项
+    final Widget cardContent = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SettingsCard.groupLabel(context, '显示设置'),
+        const SizedBox(height: SettingsCard.labelSpacing),
+        // 功能区配置项
+        if (widget.showFunctionGroup) ...[
           _buildGroupList(
             context,
-            ToolsSectionGroup.section,
-            sectionOrder,
-            onSectionOrderChanged,
+            ToolsSectionGroup.function,
+            widget.functionOrder,
+            widget.onFunctionOrderChanged,
           ),
+          // 两个区域之间的淡入淡出分隔线
+          _buildGroupDivider(colorScheme),
         ],
-      ),
+        // 信息区块配置项
+        _buildGroupList(
+          context,
+          ToolsSectionGroup.section,
+          widget.sectionOrder,
+          widget.onSectionOrderChanged,
+        ),
+      ],
+    );
+
+    // 卡片外层兜底光标，离开拖拽手柄后恢复系统样式
+    return ValueListenableBuilder<bool>(
+      valueListenable: _isDragging,
+      builder: (context, dragging, _) {
+        return ValueListenableBuilder<MouseCursor>(
+          valueListenable: DragCursor.notifier,
+          builder: (context, cursor, _) => MouseRegion(
+            cursor: dragging && !PlatformCapabilities.isMobile
+                ? cursor
+                : SystemMouseCursors.basic,
+            child: SettingsCard(width: _panelWidth, child: cardContent),
+          ),
+        );
+      },
     );
   }
 
-  /// 构建分隔线
-  Widget _buildDivider(ColorScheme colorScheme) {
-    return Container(
-      height: 1,
-      margin: const EdgeInsets.symmetric(vertical: 2),
-      color: colorScheme.outlineVariant.withValues(alpha: 0.3),
-    );
+  void _startDrag() => _setDragging(true);
+
+  /// 结束拖拽，恢复鼠标样式
+  void _endDrag() => _setDragging(false);
+
+  /// 拖拽状态延后到帧末更新，避免在框架锁定期间触发列表重建
+  void _setDragging(bool value) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isDragging.value != value) _isDragging.value = value;
+    });
   }
 
   /// 构建两个区域之间的分隔线
@@ -213,6 +236,8 @@ class ToolsDisplaySettings extends StatelessWidget {
               itemCount: visibleSections.length,
               onReorder: (oldIndex, newIndex) =>
                   _reorderVisible(oldIndex, newIndex, order, onChanged),
+              onReorderStart: (_) => _startDrag(),
+              onReorderEnd: (_) => _endDrag(),
               proxyDecorator: (child, index, animation) {
                 // 拖拽中的项目抬升并添加圆角底色
                 return AnimatedBuilder(
@@ -245,6 +270,22 @@ class ToolsDisplaySettings extends StatelessWidget {
     );
   }
 
+  /// 构建拖拽手柄
+  Widget _buildDragHandle(ColorScheme colorScheme) {
+    return SizedBox(
+      width: _dragHandleWidth,
+      // 图标靠左对齐，贴向卡片左边缘
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Icon(
+          Icons.drag_indicator,
+          size: 16,
+          color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+        ),
+      ),
+    );
+  }
+
   /// 构建单个显示项配置行
   ///
   /// 左侧为拖拽手柄（仅可见项可拖拽），中间为图标与名称，右侧为显示开关。
@@ -268,19 +309,12 @@ class ToolsDisplaySettings extends StatelessWidget {
           if (dragIndex != null)
             ReorderableDragStartListener(
               index: dragIndex,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.grab,
-                child: SizedBox(
-                  width: _dragHandleWidth,
-                  // 图标靠左对齐，贴向卡片左边缘
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Icon(
-                      Icons.drag_indicator,
-                      size: 16,
-                      color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                    ),
-                  ),
+              // 抓取光标加载完成后自动更新
+              child: ValueListenableBuilder<MouseCursor>(
+                valueListenable: DragCursor.notifier,
+                builder: (context, cursor, _) => MouseRegion(
+                  cursor: PlatformCapabilities.isMobile ? MouseCursor.defer : cursor,
+                  child: _buildDragHandle(colorScheme),
                 ),
               ),
             )
@@ -289,14 +323,14 @@ class ToolsDisplaySettings extends StatelessWidget {
           // 开启显示时图标以主色高亮，关闭时保持常规色
           Icon(
             section.icon,
-            size: 16,
+            size: 18,
             color: isVisible ? colorScheme.primary : colorScheme.onSurfaceVariant,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               section.label,
-              style: context.bodySmall?.copyWith(
+              style: context.bodyMedium?.copyWith(
                 color: isVisible ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
                 fontWeight: isVisible ? FontWeight.w500 : FontWeight.normal,
               ),

@@ -18,6 +18,7 @@ export 'qw_dropdown.dart';
 export 'qw_switch.dart';
 export 'resizable_divider.dart';
 export 'segmented_control.dart';
+export 'settings_card.dart';
 export 'themed_cover_image.dart';
 export 'tab_bar.dart';
 export 'toolbar_button.dart';

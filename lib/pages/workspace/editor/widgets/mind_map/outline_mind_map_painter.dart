@@ -184,24 +184,33 @@ class MindMapConnectionPainter extends CustomPainter {
 }
 
 /// 拖拽落点指示器
-///
-/// 用一张主题色的小卡片代表松手后新主题的位置：比主题卡片小一圈，
-/// 与相邻主题之间没有空隙时允许压住它们。
 class MindMapDropIndicatorPainter extends CustomPainter {
   final Rect card;
   final Color color;
 
-  const MindMapDropIndicatorPainter({required this.card, required this.color});
+  /// 主题卡片圆角，落点小卡片取其 0.6 倍并保持不超过自身高度的一半
+  final double radius;
+
+  const MindMapDropIndicatorPainter({
+    required this.card,
+    required this.color,
+    required this.radius,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRRect(
-      RRect.fromRectAndRadius(card, Radius.circular(math.min(card.height / 2, 6))),
+      RRect.fromRectAndRadius(
+        card,
+        Radius.circular(math.min(card.height / 2, radius * 0.6)),
+      ),
       Paint()..color = color,
     );
   }
 
   @override
   bool shouldRepaint(covariant MindMapDropIndicatorPainter oldDelegate) =>
-      oldDelegate.card != card || oldDelegate.color != color;
+      oldDelegate.card != card ||
+      oldDelegate.color != color ||
+      oldDelegate.radius != radius;
 }

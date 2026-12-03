@@ -51,16 +51,13 @@ enum MobileToolAction {
 /// 并通过 [onSelected] 回传所选动作
 class MobileToolsCard extends StatelessWidget {
   /// 卡片最大宽度
-  static const double maxWidth = 240;
+  static const double maxWidth = SettingsCard.maxWidth;
 
   /// 卡片与屏幕左右边缘的最小留白
-  static const double screenMargin = 16;
+  static const double screenMargin = SettingsCard.screenMargin;
 
   /// 每行的图标数量（不足时补空位，保证各行图标纵向对齐）
   static const int _columns = 3;
-
-  /// 卡片内容的内边距
-  static const double _padding = 16;
 
   /// 卡片分区
   static const List<_ToolSection> _sections = [
@@ -112,75 +109,21 @@ class MobileToolsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    // 卡片宽度取最大宽度与「屏幕宽度减去两侧留白」中的较小值，避免贴近屏幕边缘
-    final cardWidth = math.min(
-      MobileToolsCard.maxWidth,
-      MediaQuery.sizeOf(context).width - MobileToolsCard.screenMargin * 2,
-    );
-
-    return Material(
-      color: colorScheme.surface,
-      elevation: 8,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: cardWidth,
-        // 卡片高度限制在可用空间内，空间不足时内容转为内部纵向滚动，保证工具项都能触达
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: SingleChildScrollView(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(_padding, 16, _padding, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // 依次渲染各分区，分区之间用分隔线隔开
-                  for (int i = 0; i < _sections.length; i++) ...[
-                    if (i > 0) _buildDivider(colorScheme),
-                    _buildGroupLabel(context, _sections[i].label, colorScheme),
-                    const SizedBox(height: 12),
-                    ..._buildSectionRows(_sections[i].entries, isChapterTab),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
+    return SettingsCard(
+      maxHeight: maxHeight,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 依次渲染各分区，分区之间用分隔线隔开
+          for (int i = 0; i < _sections.length; i++) ...[
+            if (i > 0) SettingsCard.divider(context),
+            SettingsCard.groupLabel(context, _sections[i].label),
+            const SizedBox(height: SettingsCard.labelSpacing),
+            ..._buildSectionRows(_sections[i].entries, isChapterTab),
+          ],
+        ],
       ),
-    );
-  }
-
-  /// 构建分区标签（主色竖条 + 分区名称）
-  Widget _buildGroupLabel(BuildContext context, String text, ColorScheme colorScheme) {
-    return Row(
-      children: [
-        Container(
-          width: 3,
-          height: 14,
-          decoration: BoxDecoration(
-            color: colorScheme.primary,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          text,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: colorScheme.onSurface,
-                fontWeight: FontWeight.w600,
-              ),
-        ),
-      ],
-    );
-  }
-
-  /// 构建分区之间的分隔线
-  Widget _buildDivider(ColorScheme colorScheme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Divider(height: 1, color: colorScheme.outlineVariant.withValues(alpha: 0.4)),
     );
   }
 

@@ -2,12 +2,19 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import '../../utils/outline_text_style.dart';
 
 /// 导图深度对应的字号缩放：标题与一级保持原样，二级及更深统一缩小
 double mindMapDepthFontScale(int depth) => depth >= 2 ? 0.8 : 1.0;
+
+/// 用户配置的根主题卡片颜色，未配置时返回 null 表示跟随主题
+Color? mindMapRootColor() {
+  final String? hex = SettingsService.instance.mindMapRootColorHex;
+  return hex == null ? null : ColorUtils.tryParseHex(hex);
+}
 
 /// 思维导图节点基础文字样式
 ///
@@ -21,6 +28,7 @@ TextStyle mindMapNodeTextStyle({
   int depth = 0,
 }) {
   final settings = SettingsService.instance;
+  final Color? rootColor = isTitle ? mindMapRootColor() : null;
   final int level = node?.headingLevel ?? 0;
   double fontSize = isTitle
       ? settings.outlineFontSize + kOutlineTitleFontOffset
@@ -40,7 +48,11 @@ TextStyle mindMapNodeTextStyle({
     // inherit:false 的 TextStyle 必须带基线，否则 TextField 断言失败
     textBaseline: TextBaseline.alphabetic,
     color: isTitle
-        ? colorScheme.onInverseSurface
+        ? (rootColor != null
+            ? (ThemeData.estimateBrightnessForColor(rootColor) == Brightness.dark
+                ? Colors.white
+                : Colors.black87)
+            : colorScheme.onInverseSurface)
         : (textColor ?? node?.foregroundColor ?? colorScheme.onSurface),
   );
 }

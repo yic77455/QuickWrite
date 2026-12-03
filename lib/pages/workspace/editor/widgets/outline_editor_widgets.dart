@@ -598,7 +598,15 @@ class OutlineEditorBottomHint extends StatefulWidget {
   /// 关闭提示回调
   final VoidCallback onClose;
 
-  const OutlineEditorBottomHint({super.key, required this.colorScheme, required this.onClose});
+  /// 提示条目（按键、说明），为空时使用大纲编辑器默认提示
+  final List<(String, String)>? hints;
+
+  const OutlineEditorBottomHint({
+    super.key,
+    required this.colorScheme,
+    required this.onClose,
+    this.hints,
+  });
 
   @override
   State<OutlineEditorBottomHint> createState() => _OutlineEditorBottomHintState();
@@ -611,6 +619,14 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = widget.colorScheme;
+    final List<(String, String)> hints = widget.hints ?? [
+      ('Enter', '新建同级'),
+      ('Tab', '缩进'),
+      (formatShortcutKeys('Shift+Tab'), '反缩进'),
+      (formatShortcutKeys('Ctrl+Enter'), '完成'),
+      ('↑↓', '切换节点'),
+      (formatShortcutKeys('Ctrl+A'), '全选'),
+    ];
 
     return MouseRegion(
       // 面板拦截鼠标事件，避免点击提示面板时误触下方的编辑器
@@ -630,12 +646,7 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
               spacing: 16,
               runSpacing: 4,
               children: [
-                _buildShortcutHint('Enter', '新建同级', colorScheme),
-                _buildShortcutHint('Tab', '缩进', colorScheme),
-                _buildShortcutHint(formatShortcutKeys('Shift+Tab'), '反缩进', colorScheme),
-                _buildShortcutHint(formatShortcutKeys('Ctrl+Enter'), '完成', colorScheme),
-                _buildShortcutHint('↑↓', '切换节点', colorScheme),
-                _buildShortcutHint(formatShortcutKeys('Ctrl+A'), '全选', colorScheme),
+                for (final hint in hints) _buildShortcutHint(hint.$1, hint.$2, colorScheme),
               ],
             ),
           ),
@@ -679,19 +690,21 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+        if (key.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+            ),
+            child: Text(
+              key,
+              style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant, fontFamily: 'monospace'),
+            ),
           ),
-          child: Text(
-            key,
-            style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant, fontFamily: 'monospace'),
-          ),
-        ),
-        const SizedBox(width: 4),
+          const SizedBox(width: 4),
+        ],
         Text(desc, style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7))),
       ],
     );

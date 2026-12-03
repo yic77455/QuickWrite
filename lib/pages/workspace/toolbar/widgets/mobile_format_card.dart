@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/font_service.dart';
@@ -15,10 +14,10 @@ import 'package:quick_write/shared/widgets/widgets.dart';
 /// 当前标签页为大纲编辑器时，仅字体与字号作用于大纲，其余设置项不可用
 class MobileFormatCard extends StatefulWidget {
   /// 卡片最大宽度
-  static const double maxWidth = 240;
+  static const double maxWidth = SettingsCard.maxWidth;
 
   /// 卡片与屏幕左右边缘的最小留白
-  static const double screenMargin = 16;
+  static const double screenMargin = SettingsCard.screenMargin;
 
   /// 当前标签页是否为大纲编辑器
   final bool isOutline;
@@ -36,9 +35,6 @@ class MobileFormatCard extends StatefulWidget {
 }
 
 class _MobileFormatCardState extends State<MobileFormatCard> {
-  /// 卡片内容的内边距
-  static const double _padding = 16;
-
   /// 下拉框宽度
   static const double _dropdownWidth = 130;
 
@@ -53,114 +49,56 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    // 卡片宽度取最大宽度与「屏幕宽度减去两侧留白」中的较小值，避免贴近屏幕边缘
-    final cardWidth = math.min(
-      MobileFormatCard.maxWidth,
-      MediaQuery.sizeOf(context).width - MobileFormatCard.screenMargin * 2,
-    );
-
-    // 以 Material 承载卡片底色与阴影，同时为内部的水波纹控件提供材质层
-    return Material(
-      color: colorScheme.surface,
-      elevation: 8,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: cardWidth,
-        // 卡片高度限制在可用空间内，空间不足时内容转为内部纵向滚动，保证设置项都能触达
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: widget.maxHeight),
-          child: ListenableBuilder(
-            // 监听设置变化，使各设置项始终回显当前设置
-            listenable: SettingsService.instance,
-            builder: (context, _) {
-              return SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(_padding, 16, _padding, 18),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildGroupLabel('正文', colorScheme),
-                      const SizedBox(height: 12),
-                      _buildSettingRow(Icons.text_fields_rounded, '字体', _buildFontDropdown()),
-                      const SizedBox(height: 10),
-                      _buildSettingRow(Icons.format_size_rounded, '字号', _buildFontSizeDropdown()),
-                      const SizedBox(height: 10),
-                      _wrapDisabled(_buildStyleRow()),
-                      _buildDivider(colorScheme),
-                      _buildGroupLabel('标题', colorScheme),
-                      const SizedBox(height: 12),
-                      _wrapDisabled(_buildSettingRow(Icons.format_size_rounded, '字号', _buildTitleFontSizeDropdown())),
-                      const SizedBox(height: 10),
-                      _wrapDisabled(_buildSettingRow(Icons.format_align_left_rounded, '对齐', _buildTitleAlignmentControl())),
-                      const SizedBox(height: 10),
-                      _wrapDisabled(_buildTitleColorRow(colorScheme)),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 构建分组标签（主色竖条 + 标题文字）
-  Widget _buildGroupLabel(String text, ColorScheme colorScheme) {
-    return Row(
-      children: [
-        Container(
-          width: 3,
-          height: 14,
-          decoration: BoxDecoration(
-            color: colorScheme.primary,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          text,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: colorScheme.onSurface,
-                fontWeight: FontWeight.w600,
+    return SettingsCard(
+      maxHeight: widget.maxHeight,
+      child: ListenableBuilder(
+        // 监听设置变化，使各设置项始终回显当前设置
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final colorScheme = Theme.of(context).colorScheme;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SettingsCard.groupLabel(context, '正文'),
+              const SizedBox(height: SettingsCard.labelSpacing),
+              SettingsCard.settingRow(
+                context,
+                icon: Icons.text_fields_rounded,
+                label: '字体',
+                control: _buildFontDropdown(),
               ),
-        ),
-      ],
-    );
-  }
-
-  /// 构建设置行（行首图标 + 设置名称，行尾控件）
-  Widget _buildSettingRow(IconData icon, String label, Widget control) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
-        ),
-        control,
-      ],
-    );
-  }
-
-  /// 构建分组之间的分隔线
-  Widget _buildDivider(ColorScheme colorScheme) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Divider(height: 1, color: colorScheme.outlineVariant.withValues(alpha: 0.4)),
+              const SizedBox(height: SettingsCard.rowSpacing),
+              SettingsCard.settingRow(
+                context,
+                icon: Icons.format_size_rounded,
+                label: '字号',
+                control: _buildFontSizeDropdown(),
+              ),
+              const SizedBox(height: SettingsCard.rowSpacing),
+              _wrapDisabled(_buildStyleRow()),
+              SettingsCard.divider(context),
+              SettingsCard.groupLabel(context, '标题'),
+              const SizedBox(height: SettingsCard.labelSpacing),
+              _wrapDisabled(SettingsCard.settingRow(
+                context,
+                icon: Icons.format_size_rounded,
+                label: '字号',
+                control: _buildTitleFontSizeDropdown(),
+              )),
+              const SizedBox(height: SettingsCard.rowSpacing),
+              _wrapDisabled(SettingsCard.settingRow(
+                context,
+                icon: Icons.format_align_left_rounded,
+                label: '对齐',
+                control: _buildTitleAlignmentControl(),
+              )),
+              const SizedBox(height: SettingsCard.rowSpacing),
+              _wrapDisabled(_buildTitleColorRow(colorScheme)),
+            ],
+          );
+        },
+      ),
     );
   }
 

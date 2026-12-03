@@ -457,6 +457,15 @@ class SettingsService extends ChangeNotifier {
   /// 获取思维导图主题（节点卡片）最大宽度
   double get mindMapTopicWidth => _settings.mindMapTopicWidth;
 
+  /// 获取思维导图主题卡片圆角
+  double get mindMapCardRadius => _settings.mindMapCardRadius;
+
+  /// 获取是否显示思维导图底部的快捷键提示
+  bool get mindMapBottomHintEnabled => _settings.mindMapBottomHintEnabled;
+
+  /// 获取思维导图根主题卡片颜色，null 表示跟随主题
+  String? get mindMapRootColorHex => _settings.mindMapRootColorHex;
+
   /// 获取思维导图配色方案
   String get mindMapColorScheme => _settings.mindMapColorScheme;
 
@@ -611,6 +620,25 @@ class SettingsService extends ChangeNotifier {
   Future<bool> updateMindMapTopicWidth(double value, {bool debounce = false}) async {
     final newSettings = _settings.copyWith(mindMapTopicWidth: value);
     return updateSettings(newSettings, debounce: debounce);
+  }
+
+  /// 更新思维导图主题卡片圆角
+  /// [debounce] 是否使用防抖方式保存
+  Future<bool> updateMindMapCardRadius(double value, {bool debounce = false}) async {
+    final newSettings = _settings.copyWith(mindMapCardRadius: value);
+    return updateSettings(newSettings, debounce: debounce);
+  }
+
+  /// 更新是否显示思维导图底部的快捷键提示
+  Future<bool> updateMindMapBottomHintEnabled(bool value) async {
+    final newSettings = _settings.copyWith(mindMapBottomHintEnabled: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新思维导图根主题卡片颜色，传 null 恢复跟随主题
+  Future<bool> updateMindMapRootColor(String? colorHex) async {
+    final newSettings = _settings.copyWith(mindMapRootColorHex: colorHex);
+    return updateSettings(newSettings);
   }
 
   /// 更新思维导图配色方案
@@ -1088,6 +1116,31 @@ class SettingsService extends ChangeNotifier {
       outlineBottomHintEnabled: _platformDefaults.outlineBottomHintEnabled,
       outlineShowTitle: _platformDefaults.outlineShowTitle,
       mindMapTopicWidth: AppSettings.defaults.mindMapTopicWidth,
+      mindMapCardRadius: AppSettings.defaults.mindMapCardRadius,
+      mindMapBottomHintEnabled: AppSettings.defaults.mindMapBottomHintEnabled,
+      mindMapRootColorHex: null,
+      mindMapColorScheme: AppSettings.defaults.mindMapColorScheme,
+    );
+    return updateSettings(newSettings);
+  }
+
+  /// 重置大纲编辑器「布局」分组设置为默认值
+  Future<bool> resetOutlineLayoutSettings() async {
+    final newSettings = _settings.copyWith(
+      outlineTopMargin: _platformDefaults.outlineTopMargin,
+      outlineHorizontalMargin: _platformDefaults.outlineHorizontalMargin,
+      outlineBottomMargin: _platformDefaults.outlineBottomMargin,
+      outlineNodeSpacing: _platformDefaults.outlineNodeSpacing,
+    );
+    return updateSettings(newSettings);
+  }
+
+  /// 重置思维导图「主题外观」分组设置为默认值
+  Future<bool> resetMindMapAppearanceSettings() async {
+    final newSettings = _settings.copyWith(
+      mindMapTopicWidth: AppSettings.defaults.mindMapTopicWidth,
+      mindMapCardRadius: AppSettings.defaults.mindMapCardRadius,
+      mindMapRootColorHex: null,
       mindMapColorScheme: AppSettings.defaults.mindMapColorScheme,
     );
     return updateSettings(newSettings);

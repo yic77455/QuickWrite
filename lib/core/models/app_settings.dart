@@ -173,6 +173,15 @@ class AppSettings {
   /// 思维导图主题（节点卡片）最大宽度（单位：像素）
   final double mindMapTopicWidth;
 
+  /// 思维导图主题（节点卡片）圆角（单位：像素）
+  final double mindMapCardRadius;
+
+  /// 是否显示思维导图底部的快捷键提示（仅桌面端生效）
+  final bool mindMapBottomHintEnabled;
+
+  /// 思维导图根主题卡片颜色（十六进制字符串，null 表示跟随主题）
+  final String? mindMapRootColorHex;
+
   /// 思维导图配色方案：default、rainbow、vivid、morandi、ocean、warm
   final String mindMapColorScheme;
 
@@ -399,6 +408,9 @@ class AppSettings {
     this.outlineBottomHintEnabled = true, // 是否显示大纲编辑器底部的快捷键提示
     this.outlineShowTitle = false, // 是否在大纲编辑器第一个节点上方显示大纲标题
     this.mindMapTopicWidth = 560, // 思维导图主题（节点卡片）最大宽度（单位：像素）
+    this.mindMapCardRadius = 10, // 思维导图主题卡片圆角（单位：像素）
+    this.mindMapBottomHintEnabled = true, // 是否显示思维导图底部的快捷键提示
+    this.mindMapRootColorHex, // 思维导图根主题卡片颜色，null 表示跟随主题
     this.mindMapColorScheme = mindMapColorSchemeDefault, // 思维导图配色方案
     // 工作台排版设置
     this.letterSpacing = 0.7, // 字间距（单位：像素，负值表示紧凑）
@@ -528,6 +540,12 @@ class AppSettings {
       outlineShowTitle: outlineLayoutJson['showTitle'] as bool? ?? defaults.outlineShowTitle,
       mindMapTopicWidth:
           (mindMapLayoutJson['topicWidth'] as num?)?.toDouble() ?? defaults.mindMapTopicWidth,
+      mindMapCardRadius:
+          (mindMapLayoutJson['cardRadius'] as num?)?.toDouble() ?? defaults.mindMapCardRadius,
+      mindMapBottomHintEnabled: mindMapLayoutJson['bottomHintEnabled'] as bool? ??
+          defaults.mindMapBottomHintEnabled,
+      mindMapRootColorHex:
+          mindMapLayoutJson['rootColor'] as String? ?? defaults.mindMapRootColorHex,
       mindMapColorScheme:
           mindMapLayoutJson['colorScheme'] as String? ?? defaults.mindMapColorScheme,
 
@@ -691,6 +709,9 @@ class AppSettings {
           },
           'mindMap': {
             'topicWidth': mindMapTopicWidth,
+            'cardRadius': mindMapCardRadius,
+            'bottomHintEnabled': mindMapBottomHintEnabled,
+            'rootColor': mindMapRootColorHex,
             'colorScheme': mindMapColorScheme,
           },
         },
@@ -799,6 +820,9 @@ class AppSettings {
     bool? outlineBottomHintEnabled,
     bool? outlineShowTitle,
     double? mindMapTopicWidth,
+    double? mindMapCardRadius,
+    bool? mindMapBottomHintEnabled,
+    Object? mindMapRootColorHex = _unset,
     String? mindMapColorScheme,
     // 排版设置（右侧边栏 - 排版设置面板）
     double? letterSpacing,
@@ -895,6 +919,11 @@ class AppSettings {
       outlineBottomHintEnabled: outlineBottomHintEnabled ?? this.outlineBottomHintEnabled,
       outlineShowTitle: outlineShowTitle ?? this.outlineShowTitle,
       mindMapTopicWidth: mindMapTopicWidth ?? this.mindMapTopicWidth,
+      mindMapCardRadius: mindMapCardRadius ?? this.mindMapCardRadius,
+      mindMapBottomHintEnabled: mindMapBottomHintEnabled ?? this.mindMapBottomHintEnabled,
+      mindMapRootColorHex: mindMapRootColorHex == _unset
+          ? this.mindMapRootColorHex
+          : mindMapRootColorHex as String?,
       mindMapColorScheme: mindMapColorScheme ?? this.mindMapColorScheme,
       // 排版设置（右侧边栏 - 排版设置面板）
       letterSpacing: letterSpacing ?? this.letterSpacing,
@@ -1026,6 +1055,9 @@ class AppSettings {
            other.outlineBottomHintEnabled == outlineBottomHintEnabled &&
            other.outlineShowTitle == outlineShowTitle &&
            other.mindMapTopicWidth == mindMapTopicWidth &&
+           other.mindMapCardRadius == mindMapCardRadius &&
+           other.mindMapBottomHintEnabled == mindMapBottomHintEnabled &&
+           other.mindMapRootColorHex == mindMapRootColorHex &&
            other.mindMapColorScheme == mindMapColorScheme &&
            // 排版设置（右侧边栏 - 排版设置面板）
            other.letterSpacing == letterSpacing &&
@@ -1130,6 +1162,9 @@ class AppSettings {
         outlineBottomHintEnabled,
         outlineShowTitle,
         mindMapTopicWidth,
+        mindMapCardRadius,
+        mindMapBottomHintEnabled,
+        mindMapRootColorHex,
         mindMapColorScheme,
       ),
       // 排版设置（右侧边栏 - 排版设置面板）
