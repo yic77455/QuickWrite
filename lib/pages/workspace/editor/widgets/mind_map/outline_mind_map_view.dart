@@ -98,13 +98,13 @@ class _DragSession {
 
 class _OutlineMindMapViewState extends State<OutlineMindMapView>
     with TickerProviderStateMixin {
-  /// 导图底部快捷键提示内容：按键与说明
-  static const List<(String, String)> _bottomHints = [
-    ('F2 / 空格', '编辑选中主题'),
-    ('Enter', '新建同级主题'),
-    ('Tab', '新建子主题'),
-    ('Delete / X', '删除选中主题'),
-    ('', '按住Shift+鼠标左键拖动选区'),
+  /// 导图底部快捷键提示内容，{按键} 渲染为按键徽标
+  static const List<String> _bottomHints = [
+    '{F2 / 空格}编辑选中主题',
+    '{Enter}新建同级主题',
+    '{Tab}新建子主题',
+    '{Delete / X}删除选中主题',
+    '按住 {Shift} + {鼠标左键} 拖动选区',
   ];
 
   static const double _minScale = 0.2;

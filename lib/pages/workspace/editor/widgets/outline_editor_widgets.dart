@@ -598,8 +598,8 @@ class OutlineEditorBottomHint extends StatefulWidget {
   /// 关闭提示回调
   final VoidCallback onClose;
 
-  /// 提示条目（按键、说明），为空时使用大纲编辑器默认提示
-  final List<(String, String)>? hints;
+  /// 提示条目，字符串中的 {按键} 会渲染为按键徽标；为空时使用大纲默认提示
+  final List<String>? hints;
 
   const OutlineEditorBottomHint({
     super.key,
@@ -619,13 +619,13 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = widget.colorScheme;
-    final List<(String, String)> hints = widget.hints ?? [
-      ('Enter', '新建同级'),
-      ('Tab', '缩进'),
-      (formatShortcutKeys('Shift+Tab'), '反缩进'),
-      (formatShortcutKeys('Ctrl+Enter'), '完成'),
-      ('↑↓', '切换节点'),
-      (formatShortcutKeys('Ctrl+A'), '全选'),
+    final List<String> hints = widget.hints ?? const [
+      '{Enter}新建同级',
+      '{Tab}缩进',
+      '{Shift+Tab}反缩进',
+      '{Ctrl+Enter}完成',
+      '{↑↓}切换节点',
+      '{Ctrl+A}全选',
     ];
 
     return MouseRegion(
@@ -646,7 +646,7 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
               spacing: 16,
               runSpacing: 4,
               children: [
-                for (final hint in hints) _buildShortcutHint(hint.$1, hint.$2, colorScheme),
+                for (final hint in hints) _buildShortcutHint(hint, colorScheme),
               ],
             ),
           ),
@@ -685,28 +685,53 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
     );
   }
 
-  /// 构建单个快捷键提示
-  Widget _buildShortcutHint(String key, String desc, ColorScheme colorScheme) {
+  /// 构建单个快捷键提示，字符串中的 {按键} 会渲染为按键徽标
+  Widget _buildShortcutHint(String desc, ColorScheme colorScheme) {
+    final List<Widget> children = [];
+    final RegExp marker = RegExp(r'\{([^}]+)\}');
+    int cursor = 0;
+    for (final Match match in marker.allMatches(desc)) {
+      if (match.start > cursor) {
+        children.add(_buildHintText(desc.substring(cursor, match.start), colorScheme));
+      }
+      children.add(_buildKeyBadge(formatShortcutKeys(match.group(1)!), colorScheme));
+      // 开头的按键与后面的说明之间留出间距
+      if (match.start == 0 && match.end < desc.length) {
+        children.add(const SizedBox(width: 4));
+      }
+      cursor = match.end;
+    }
+    if (cursor < desc.length) {
+      children.add(_buildHintText(desc.substring(cursor), colorScheme));
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: [
-        if (key.isNotEmpty) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(3),
-              border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
-            ),
-            child: Text(
-              key,
-              style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant, fontFamily: 'monospace'),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-        Text(desc, style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7))),
-      ],
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: children,
+    );
+  }
+
+  /// 构建提示中的说明文字
+  Widget _buildHintText(String text, ColorScheme colorScheme) {
+    return Text(
+      text,
+      style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7)),
+    );
+  }
+
+  /// 构建按键徽标
+  Widget _buildKeyBadge(String key, ColorScheme colorScheme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        key,
+        style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant, fontFamily: 'monospace'),
+      ),
     );
   }
 }
