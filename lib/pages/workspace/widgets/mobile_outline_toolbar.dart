@@ -470,12 +470,37 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                   _buildActionButton(
                     icon: Icons.copy_rounded,
                     tooltip: '复制选中节点',
-                    onPressed: state.copySelectedNodes,
+                    onPressed: () {
+                      state.copySelectedNodes();
+                      SnackBarService.showSuccess(
+                        context,
+                        '复制成功',
+                      );
+                    },
                   ),
                   _buildActionButton(
                     icon: Icons.delete_outline_rounded,
                     tooltip: '删除选中节点',
-                    onPressed: state.deleteSelectedNodes,
+                    iconColor: Colors.redAccent,
+                    onPressed: () {
+                      final int count =
+                          state.isMindMapMode ? state.mindMapSelectionCount : state.selectedNodeCount;
+                      state.deleteSelectedNodes();
+                      // 全部根节点被选中时删除会被拦截，此时提示无法删除
+                      final int remaining =
+                          state.isMindMapMode ? state.mindMapSelectionCount : state.selectedNodeCount;
+                      if (remaining < count) {
+                        SnackBarService.showSuccess(
+                          context,
+                          '已删除 $count 个${state.isMindMapMode ? '主题' : '节点'}',
+                        );
+                      } else {
+                        SnackBarService.showError(
+                          context,
+                          state.isMindMapMode ? '至少保留一个主题' : '至少保留一个节点',
+                        );
+                      }
+                    },
                   ),
                 ],
               ],
@@ -930,7 +955,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
         padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
         children: [
           _buildActionButton(
-            icon: Icons.playlist_add_rounded,
+            icon: Icons.move_down_rounded,
             tooltip: '添加同级主题',
             enabled: editable && single,
             onPressed: state.createMindMapSibling,

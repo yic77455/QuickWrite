@@ -32,6 +32,12 @@ class SettingsCard extends StatelessWidget {
   /// 内容内边距
   final EdgeInsetsGeometry contentPadding;
 
+  /// 卡片内容的兜底鼠标样式
+  ///
+  /// 弹出菜单默认给整块内容设置点击光标，这里统一兜底为系统样式；
+  /// 内部可点击控件会在此基础上显示自己的光标。
+  final MouseCursor cursor;
+
   /// 卡片内容
   final Widget child;
 
@@ -40,6 +46,7 @@ class SettingsCard extends StatelessWidget {
     this.width,
     this.maxHeight,
     this.contentPadding = const EdgeInsets.all(padding),
+    this.cursor = SystemMouseCursors.basic,
     required this.child,
   });
 
@@ -64,7 +71,10 @@ class SettingsCard extends StatelessWidget {
       elevation: 8,
       borderRadius: BorderRadius.circular(radius),
       clipBehavior: Clip.antiAlias,
-      child: SizedBox(width: width ?? widthForScreen(context), child: content),
+      child: MouseRegion(
+        cursor: cursor,
+        child: SizedBox(width: width ?? widthForScreen(context), child: content),
+      ),
     );
   }
 

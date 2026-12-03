@@ -7,6 +7,7 @@ import 'package:quick_write/core/utils/custom_highlight_regex.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
+import 'package:quick_write/shared/widgets/color_swatch_option.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_snackbar.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
@@ -484,13 +485,15 @@ class _CustomHighlightDialogContentState
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Row(
         children: [
-          // 颜色指示器（点击切换颜色）
-          GestureDetector(
+          // 颜色色块（点击切换颜色）
+          ColorSwatchOption(
+            color: ColorUtils.parseHex(item.colorHex),
+            selected: false,
+            size: 24,
+            innerSize: 22,
+            showInnerBorder: true,
+            tooltip: '点击修改颜色',
             onTap: () => _pickItemColor(index, item.colorHex),
-            child: CursorTooltipTarget(
-              tooltipContent: const Text('点击修改颜色'),
-              child: ColorIndicator(color: ColorUtils.parseHex(item.colorHex)),
-            ),
           ),
           const SizedBox(width: 12),
           // 匹配模式开关（点击在常规 / 正则之间切换）
@@ -632,13 +635,15 @@ class _CustomHighlightDialogContentState
   Widget _buildAddKeywordRow(ColorScheme colorScheme) {
     return Row(
       children: [
-        // 新增关键词的颜色指示器
-        GestureDetector(
+        // 新增关键词的颜色色块
+        ColorSwatchOption(
+          color: ColorUtils.parseHex(_newKeywordColorHex),
+          selected: false,
+          size: 24,
+          innerSize: 22,
+          showInnerBorder: true,
+          tooltip: '选择颜色',
           onTap: _pickNewKeywordColor,
-          child: CursorTooltipTarget(
-            tooltipContent: const Text('选择颜色'),
-            child: ColorIndicator(color: ColorUtils.parseHex(_newKeywordColorHex)),
-          ),
         ),
         const SizedBox(width: 12),
         // 关键词输入框

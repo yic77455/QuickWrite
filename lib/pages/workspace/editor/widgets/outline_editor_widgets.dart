@@ -207,15 +207,15 @@ class OutlineEditorTopBar extends StatelessWidget {
             const SizedBox(width: 6),
             _buildVerticalDivider(),
             const SizedBox(width: 6),
+            // 批量选择入口：移动端与新建节点同组，节点树与导图均可用
+            if (PlatformCapabilities.isMobile)
+              _buildIconButton(icon: Icons.checklist_rounded, tooltip: '批量选择', onTap: onEnterBatchMode),
             // 展开/折叠全部：按当前展开状态切换图标
             _buildIconButton(
               icon: isAllExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
               tooltip: isAllExpanded ? '折叠全部' : '展开全部',
               onTap: onToggleExpandAll,
             ),
-            // 批量选择入口：移动端与新建节点同组，节点树与导图均可用
-            if (PlatformCapabilities.isMobile)
-              _buildIconButton(icon: Icons.checklist_rounded, tooltip: '批量选择', onTap: onEnterBatchMode),
             const SizedBox(width: 4),
             // 新建节点：导图模式下按选中情况新建主题
             _buildIconButton(

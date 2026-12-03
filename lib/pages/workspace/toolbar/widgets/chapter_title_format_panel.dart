@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/segmented_control.dart';
 import 'package:quick_write/shared/widgets/settings_card.dart';
@@ -13,13 +15,52 @@ class ChapterTitleFormatPanel extends StatelessWidget {
   /// 面板宽度，确保滑块和文字有足够空间
   static const double _panelWidth = 220;
 
-  /// 关闭外层菜单的回调
-  final VoidCallback onCloseMenu;
+  /// 卡片与屏幕边缘的最小留白
+  static const double _screenMargin = 16;
+
+  /// 卡片与锚点按钮之间的间距
+  static const double _anchorGap = 6;
+
+  /// 关闭外层卡片的回调
+  /// 卡片最大高度，超出时内容内部纵向滚动
+  final double? maxHeight;
 
   const ChapterTitleFormatPanel({
     super.key,
-    required this.onCloseMenu,
+    this.maxHeight,
   });
+
+  /// 在锚点按钮下方弹出格式卡片
+  ///
+  /// 卡片以透明遮罩的弹窗承载：点击卡片之外的区域仅关闭卡片，
+  /// 并拦截该次点击，避免误触下方的编辑器。
+  static Future<void> show({
+    required BuildContext context,
+    required Rect anchorRect,
+  }) {
+    final screenSize = MediaQuery.sizeOf(context);
+    // 卡片右边缘贴齐按钮，并限制在屏幕范围内
+    final double left = (anchorRect.right - _panelWidth)
+        .clamp(0.0, math.max(0.0, screenSize.width - _panelWidth - _screenMargin));
+    final double top = anchorRect.bottom + _anchorGap;
+    final double maxHeight = math.max(0.0, screenSize.height - top - _screenMargin);
+
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.transparent,
+      barrierLabel: '关闭更多格式',
+      pageBuilder: (_, _, _) => Stack(
+        children: [
+          Positioned(
+            left: left,
+            top: top,
+            child: ChapterTitleFormatPanel(maxHeight: maxHeight),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +68,7 @@ class ChapterTitleFormatPanel extends StatelessWidget {
 
     return SettingsCard(
       width: _panelWidth,
+      maxHeight: maxHeight,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: ListenableBuilder(
         // 监听设置变化，使各设置项始终回显当前设置
@@ -83,26 +125,12 @@ class ChapterTitleFormatPanel extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: SettingsCard.rowSpacing),
-              InkWell(
+              ColorSettingRow(
+                icon: Icons.color_lens_outlined,
+                label: '颜色',
+                color: ColorUtils.getChapterTitleColorForTheme(context),
+                padding: const EdgeInsets.symmetric(vertical: 8),
                 onTap: () => _showColorPicker(context),
-                borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: SettingsCard.settingRow(
-                    context,
-                    icon: Icons.color_lens_outlined,
-                    label: '颜色',
-                    control: Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: ColorUtils.getChapterTitleColorForTheme(context),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: colorScheme.outline.withValues(alpha: 0.3)),
-                      ),
-                    ),
-                  ),
-                ),
               ),
             ],
           );
@@ -111,9 +139,8 @@ class ChapterTitleFormatPanel extends StatelessWidget {
     );
   }
 
-  /// 打开颜色选择器对话框，先关闭外层菜单
+  /// 打开颜色选择器对话框
   void _showColorPicker(BuildContext context) {
-    onCloseMenu();
     ColorPickerDialog.show(
       context: context,
       title: '选择章节标题颜色',

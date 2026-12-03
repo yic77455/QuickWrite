@@ -31,8 +31,11 @@ class WorkspaceToolbar extends StatefulWidget {
 }
 
 class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
-  /// 更多格式菜单的控制器
-  final MenuController _formatMenuController = MenuController();
+  /// 「更多格式」按钮定位键，用于在其下方弹出格式卡片
+  final GlobalKey _formatButtonKey = GlobalKey();
+
+  /// 格式卡片是否打开，打开期间按钮保持高亮
+  bool _isFormatCardOpen = false;
 
   /// 获取字体列表（从全局 FontService 获取）
   List<DropdownItem> get _fontList {
@@ -121,7 +124,6 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
   /// 字体和字号下拉框读写大纲编辑器设置，
   /// 颜色、加粗、斜体、下划线、更多格式按钮锁定为不可用状态
   Widget _buildFontFormatSection(BuildContext context, {required bool isOutline}) {
-    final colorScheme = Theme.of(context).colorScheme;
     // 字体下拉框依赖系统字体枚举，移动端无法枚举字体，仅保留字号选择
     final showFontDropdown = PlatformCapabilities.supportsSystemFontEnumeration;
     // 两行统一宽度：字体下拉框(130) + 间距(8) + 字号下拉框(64) = 202，
@@ -188,42 +190,13 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
                 isOutline,
               ),
               _wrapDisabled(
-                MenuAnchor(
-                  controller: _formatMenuController,
-                  alignmentOffset: const Offset(0, 4),
-                  // 移动端为触摸操作：菜单外点击仅关闭菜单，不触发下层组件的点击，避免误触
-                  consumeOutsideTap: PlatformCapabilities.isMobile,
-                  style: MenuStyle(
-                    backgroundColor: WidgetStateProperty.all(colorScheme.surface),
-                    elevation: WidgetStateProperty.all(3),
-                    padding: WidgetStateProperty.all(EdgeInsets.zero),
-                    shape: WidgetStateProperty.all(
-                      RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        side: BorderSide(color: colorScheme.outlineVariant),
-                      ),
-                    ),
-                  ),
-                  menuChildren: [
-                    ChapterTitleFormatPanel(
-                      onCloseMenu: () => _formatMenuController.close(),
-                    ),
-                  ],
-                  builder: (context, controller, child) {
-                    return SmallToolbarButton(
-                      icon: Icons.more_horiz_rounded,
-                      tooltip: '更多格式',
-                      height: 32,
-                      isMenuOpen: controller.isOpen,
-                      onPressed: () {
-                        if (controller.isOpen) {
-                          controller.close();
-                        } else {
-                          controller.open();
-                        }
-                      },
-                    );
-                  },
+                SmallToolbarButton(
+                  key: _formatButtonKey,
+                  icon: Icons.more_horiz_rounded,
+                  tooltip: '更多格式',
+                  height: 32,
+                  isMenuOpen: _isFormatCardOpen,
+                  onPressed: _showFormatCard,
                 ),
                 isOutline,
               ),
@@ -232,6 +205,18 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
         ),
       ],
     );
+  }
+
+  /// 在「更多格式」按钮下方弹出标题格式卡片
+  Future<void> _showFormatCard() async {
+    final box = _formatButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+
+    final Rect anchorRect = box.localToGlobal(Offset.zero) & box.size;
+    setState(() => _isFormatCardOpen = true);
+    await ChapterTitleFormatPanel.show(context: context, anchorRect: anchorRect);
+    if (!mounted) return;
+    setState(() => _isFormatCardOpen = false);
   }
 
   /// 根据禁用状态包装组件

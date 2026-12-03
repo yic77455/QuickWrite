@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/font_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
@@ -55,7 +56,6 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
         // 监听设置变化，使各设置项始终回显当前设置
         listenable: SettingsService.instance,
         builder: (context, _) {
-          final colorScheme = Theme.of(context).colorScheme;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -94,7 +94,7 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
                 control: _buildTitleAlignmentControl(),
               )),
               const SizedBox(height: SettingsCard.rowSpacing),
-              _wrapDisabled(_buildTitleColorRow(colorScheme)),
+              _wrapDisabled(_buildTitleColorRow()),
             ],
           );
         },
@@ -301,42 +301,14 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
     );
   }
 
-  /// 构建标题颜色行（设置名称 + 颜色指示器）
-  Widget _buildTitleColorRow(ColorScheme colorScheme) {
-    return InkWell(
+  /// 构建标题颜色行（设置名称 + 颜色色块）
+  Widget _buildTitleColorRow() {
+    return ColorSettingRow(
+      icon: Icons.color_lens_outlined,
+      label: '颜色',
+      color: ColorUtils.getChapterTitleColorForTheme(context),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       onTap: _showTitleColorPicker,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.color_lens_outlined, size: 18, color: colorScheme.onSurfaceVariant),
-                const SizedBox(width: 6),
-                Text(
-                  '颜色',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
-            ),
-            // 颜色指示器
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: ColorUtils.getChapterTitleColorForTheme(context),
-                shape: BoxShape.circle,
-                border: Border.all(color: colorScheme.outline.withValues(alpha: 0.3)),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

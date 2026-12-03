@@ -290,10 +290,11 @@ class _TypesetPanelState extends State<TypesetPanel> {
 
   /// 构建对话高亮颜色选择项
   Widget _buildDialogueHighlightColorItem(BuildContext context) {
-    return SettingItem(
+    return ColorSettingRow(
       icon: Icons.color_lens_outlined,
       label: '高亮颜色',
-      trailing: ColorIndicator(color: ColorUtils.getDialogueHighlightColorForTheme(context)),
+      color: ColorUtils.getDialogueHighlightColorForTheme(context),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       onTap: () => _showDialogueHighlightColorPicker(context),
     );
   }

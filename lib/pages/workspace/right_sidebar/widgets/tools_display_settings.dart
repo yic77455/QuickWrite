@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
@@ -64,6 +65,15 @@ enum ToolsSection {
 /// [functionOrder]、[sectionOrder] 分别为两个区域当前可见项的 ID 顺序列表，
 /// 变化时通过对应回调通知父级，由父级负责持久化与重新渲染。
 class ToolsDisplaySettings extends StatefulWidget {
+  /// 卡片固定宽度
+  static const double _panelWidth = 235.0;
+
+  /// 卡片与屏幕边缘的最小留白
+  static const double _screenMargin = 16.0;
+
+  /// 卡片与锚点按钮之间的间距
+  static const double _anchorGap = 6.0;
+
   /// 功能区当前可见项的 ID 顺序列表
   final List<String> functionOrder;
 
@@ -81,6 +91,9 @@ class ToolsDisplaySettings extends StatefulWidget {
   /// 码字统计面板不展示功能区，其显示设置中也不提供功能区的配置
   final bool showFunctionGroup;
 
+  /// 卡片最大高度，超出时内容内部纵向滚动
+  final double? maxHeight;
+
   const ToolsDisplaySettings({
     super.key,
     required this.functionOrder,
@@ -88,16 +101,58 @@ class ToolsDisplaySettings extends StatefulWidget {
     required this.onFunctionOrderChanged,
     required this.onSectionOrderChanged,
     this.showFunctionGroup = true,
+    this.maxHeight,
   });
+
+  /// 在锚点按钮下方弹出显示设置卡片
+  ///
+  /// 卡片以透明遮罩的弹窗承载：点击卡片之外的区域仅关闭卡片，
+  /// 并拦截该次点击，避免误触下方界面。
+  static Future<void> show({
+    required BuildContext context,
+    required Rect anchorRect,
+    required List<String> functionOrder,
+    required List<String> sectionOrder,
+    required ValueChanged<List<String>> onFunctionOrderChanged,
+    required ValueChanged<List<String>> onSectionOrderChanged,
+    bool showFunctionGroup = true,
+  }) {
+    final screenSize = MediaQuery.sizeOf(context);
+    // 卡片右边缘贴齐按钮，并限制在屏幕范围内
+    final double left = (anchorRect.right - _panelWidth)
+        .clamp(0.0, math.max(0.0, screenSize.width - _panelWidth - _screenMargin));
+    final double top = anchorRect.bottom + _anchorGap;
+    final double maxHeight = math.max(0.0, screenSize.height - top - _screenMargin);
+
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.transparent,
+      barrierLabel: '关闭显示设置',
+      pageBuilder: (_, _, _) => Stack(
+        children: [
+          Positioned(
+            left: left,
+            top: top,
+            child: ToolsDisplaySettings(
+              functionOrder: functionOrder,
+              sectionOrder: sectionOrder,
+              onFunctionOrderChanged: onFunctionOrderChanged,
+              onSectionOrderChanged: onSectionOrderChanged,
+              showFunctionGroup: showFunctionGroup,
+              maxHeight: maxHeight,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   State<ToolsDisplaySettings> createState() => _ToolsDisplaySettingsState();
 }
 
 class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
-  /// 菜单内容固定宽度
-  static const double _panelWidth = 235.0;
-
   /// 拖拽手柄宽度（图标 16 + 与区块图标之间的间距 4）
   static const double _dragHandleWidth = 20.0;
 
@@ -110,9 +165,19 @@ class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
   /// 本面板的拖拽状态
   final ValueNotifier<bool> _isDragging = ValueNotifier<bool>(false);
 
+  /// 卡片内维护的顺序列表，保证弹窗内开关与排序即时生效
+  late List<String> _functionOrder;
+  late List<String> _sectionOrder;
+
+  /// 最近一次切换的区块及切换前状态，供重建后的开关从旧状态过渡
+  String? _toggledSectionId;
+  bool? _toggledFromValue;
+
   @override
   void initState() {
     super.initState();
+    _functionOrder = List<String>.of(widget.functionOrder);
+    _sectionOrder = List<String>.of(widget.sectionOrder);
     // 预加载抓取光标
     if (!PlatformCapabilities.isMobile) unawaited(DragCursor.load());
   }
@@ -132,8 +197,8 @@ class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
           _buildGroupList(
             context,
             ToolsSectionGroup.function,
-            widget.functionOrder,
-            widget.onFunctionOrderChanged,
+            _functionOrder,
+            _updateFunctionOrder,
           ),
           // 两个区域之间的淡入淡出分隔线
           _buildGroupDivider(colorScheme),
@@ -142,27 +207,41 @@ class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
         _buildGroupList(
           context,
           ToolsSectionGroup.section,
-          widget.sectionOrder,
-          widget.onSectionOrderChanged,
+          _sectionOrder,
+          _updateSectionOrder,
         ),
       ],
     );
 
-    // 卡片外层兜底光标，离开拖拽手柄后恢复系统样式
+    // 拖拽时整卡切换为抓取光标，其余情况由 SettingsCard 兜底为系统样式
     return ValueListenableBuilder<bool>(
       valueListenable: _isDragging,
       builder: (context, dragging, _) {
         return ValueListenableBuilder<MouseCursor>(
           valueListenable: DragCursor.notifier,
-          builder: (context, cursor, _) => MouseRegion(
+          builder: (context, cursor, _) => SettingsCard(
+            width: ToolsDisplaySettings._panelWidth,
+            maxHeight: widget.maxHeight,
             cursor: dragging && !PlatformCapabilities.isMobile
                 ? cursor
                 : SystemMouseCursors.basic,
-            child: SettingsCard(width: _panelWidth, child: cardContent),
+            child: cardContent,
           ),
         );
       },
     );
+  }
+
+  /// 更新功能区顺序并同步给父级
+  void _updateFunctionOrder(List<String> order) {
+    setState(() => _functionOrder = order);
+    widget.onFunctionOrderChanged(order);
+  }
+
+  /// 更新信息区块顺序并同步给父级
+  void _updateSectionOrder(List<String> order) {
+    setState(() => _sectionOrder = order);
+    widget.onSectionOrderChanged(order);
   }
 
   void _startDrag() => _setDragging(true);
@@ -340,6 +419,7 @@ class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
           // 显示开关
           QwSwitch(
             value: isVisible,
+            initialValue: section.id == _toggledSectionId ? _toggledFromValue : null,
             onChanged: (v) => _toggle(section, v, order, onChanged),
           ),
         ],
@@ -380,6 +460,16 @@ class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
     } else {
       newOrder.remove(section.id);
     }
+    // 记录切换前状态：开关会随区块移动到另一区域而重建，借此继续播放动画
+    _toggledSectionId = section.id;
+    _toggledFromValue = !visible;
     onChanged(newOrder);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        _toggledSectionId = null;
+        _toggledFromValue = null;
+      });
+    });
   }
 }

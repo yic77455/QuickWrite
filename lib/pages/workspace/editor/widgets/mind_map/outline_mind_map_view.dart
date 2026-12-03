@@ -141,6 +141,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 重排时让新节点完整露出的视口留白
   static const double _revealMargin = 32;
 
+  /// 移动端进入编辑时主题至少放大到的缩放比例
+  static const double _editFocusScale = 1.0;
+
+  /// 编辑聚焦时主题四周保留的视口留白
+  static const double _editFocusMargin = 24;
+
   /// 视口裁剪外扩距离（画布坐标），避免边缘节点在平移时闪烁
   static const double _cullMargin = 480;
 
@@ -171,6 +177,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   late final AnimationController _offsetController;
   Offset _offsetFrom = Offset.zero;
   Offset _offsetTo = Offset.zero;
+  double _scaleFrom = 1.0;
+  double _scaleTo = 1.0;
 
   /// 下一次布局变化时优先保持屏幕位置的节点（如刚点开的折叠按钮）
   String? _anchorOverrideId;
@@ -244,6 +252,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Offset _lastFocalPoint = Offset.zero;
   final FocusNode _focusNode = FocusNode();
 
+  /// 移动端正在监听的编辑主题输入框焦点，聚焦时放大并居中该主题
+  String? _editingFocusNodeId;
+  FocusNode? _editingFocusNode;
+
   @override
   void initState() {
     super.initState();
@@ -253,6 +265,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       ..addStatusListener(_onOffsetStatus);
     _selectedNodeIds = Set.of(widget.selectedNodeIds);
     _syncTextListeners();
+    _syncEditingFocusNode();
     widget.controller?.bind(
       requestFocus: _requestFocus,
       rebalanceLayout: _rebalanceLayout,
@@ -293,6 +306,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
     _pruneExtraHeights();
     _syncTextListeners();
+    _syncEditingFocusNode();
   }
 
   @override
@@ -301,6 +315,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     SettingsService.instance.removeListener(_onSettingsChanged);
     DragCursor.notifier.removeListener(_onDragCursorChanged);
     _restoreEditorTimer?.cancel();
+    _editingFocusNode?.removeListener(_onEditingFocusChanged);
     _clearTextListeners();
     _autoPanTicker.dispose();
     _offsetController.dispose();
@@ -328,11 +343,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 画布补正动画的每帧偏移：只在 Transform 内重建，不触发整棵树重排
   void _onOffsetTick() {
-    _offset = Offset.lerp(
-      _offsetFrom,
-      _offsetTo,
-      _reflowCurve.transform(_offsetController.value),
-    )!;
+    final double t = _reflowCurve.transform(_offsetController.value);
+    _offset = Offset.lerp(_offsetFrom, _offsetTo, t)!;
+    _scale = _scaleFrom + (_scaleTo - _scaleFrom) * t;
   }
 
   /// 补正动画结束后按最终偏移刷新视口裁剪范围
@@ -340,13 +353,20 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (status == AnimationStatus.completed && mounted) setState(() {});
   }
 
-  /// 平移画布到目标偏移，带与节点重排一致的回弹动画
-  void _animateOffsetTo(Offset target) {
+  /// 平移画布到目标偏移，带与节点重排一致的回弹动画；[scale] 非空时同时缩放
+  void _animateOffsetTo(Offset target, {double? scale}) {
     // 动画途中以目标值为基准，避免连续重排时把同一目标当成新目标重启
-    final Offset reference = _offsetController.isAnimating ? _offsetTo : _offset;
-    if ((target - reference).distance < 0.5) return;
+    final bool animating = _offsetController.isAnimating;
+    final Offset reference = animating ? _offsetTo : _offset;
+    final double targetScale = scale ?? (animating ? _scaleTo : _scale);
+    if ((target - reference).distance < 0.5 &&
+        (targetScale - (animating ? _scaleTo : _scale)).abs() < 0.0001) {
+      return;
+    }
     _offsetFrom = _offset;
     _offsetTo = target;
+    _scaleFrom = _scale;
+    _scaleTo = targetScale;
     _offsetController.forward(from: 0);
   }
 
@@ -510,6 +530,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final Size viewport = constraints.biggest;
+          final bool viewportChanged = viewport != _viewportSize;
           _viewportSize = viewport;
 
           if (layout == null || layout.isEmpty) return _buildEmpty();
@@ -523,6 +544,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           // 内容重排后把正在操作的节点留在原处，避免用户到画布别处寻找工作区
           if (!viewAdjusted) {
             _applyViewportAnchor(resolved.previous, layout);
+            // 键盘升降改变可见区域高度：编辑中的主题跟随居中，避免被输入法遮挡
+            if (viewportChanged && (_editingFocusNode?.hasFocus ?? false)) {
+              _scheduleEditingNodeFocus(zoom: false);
+            }
           }
 
           if (!_focusRequested) {
@@ -2256,6 +2281,53 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       viewport.width / 2 - center.dx * _scale,
       viewport.height / 2 - center.dy * _scale,
     );
+  }
+
+  /// 监听当前编辑主题的输入框焦点，移动端聚焦时放大并居中该主题
+  void _syncEditingFocusNode() {
+    final String? id = PlatformCapabilities.isMobile ? widget.delegate.editingNodeId : null;
+    final FocusNode? node = id == null ? null : widget.delegate.focusNodeFor(id);
+    if (id == _editingFocusNodeId && identical(node, _editingFocusNode)) return;
+    _editingFocusNode?.removeListener(_onEditingFocusChanged);
+    _editingFocusNodeId = id;
+    _editingFocusNode = node;
+    _editingFocusNode?.addListener(_onEditingFocusChanged);
+    if (_editingFocusNode?.hasFocus ?? false) _scheduleEditingNodeFocus();
+  }
+
+  void _onEditingFocusChanged() {
+    if (_editingFocusNode?.hasFocus ?? false) _scheduleEditingNodeFocus();
+  }
+
+  /// 帧末再定位：焦点可能先于输入框挂载到达
+  void _scheduleEditingNodeFocus({bool zoom = true}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusEditingNode(zoom: zoom);
+    });
+  }
+
+  /// 把正在编辑的主题放大并居中到当前可见区域，避免被输入法遮挡
+  ///
+  /// 键盘弹出时视口逐帧变矮，重复调用只平移即可让卡片跟随可见区域。
+  void _focusEditingNode({required bool zoom}) {
+    final String? id = widget.delegate.editingNodeId;
+    final MindMapNodeLayout? node = id == null ? null : _lastLayout?.byId[id];
+    final Size viewport = _viewportSize;
+    if (node == null || viewport.isEmpty) return;
+    // 帧末回调可能晚于失焦，退编辑后不再移动画布
+    if (!(_editingFocusNode?.hasFocus ?? false)) return;
+
+    double scale = _scale;
+    if (zoom && scale < _editFocusScale) {
+      // 卡片过宽时按视口宽度收住放大比例，保证整张卡片都能看到
+      final double fitWidth = (viewport.width - _editFocusMargin * 2) / node.rect.width;
+      scale = math.min(_editFocusScale, math.max(scale, fitWidth));
+    }
+    final Offset offset = Offset(
+      viewport.width / 2 - node.rect.center.dx * scale,
+      viewport.height / 2 - node.rect.center.dy * scale,
+    );
+    _animateOffsetTo(offset, scale: scale);
   }
 
   /// 把画布居中到指定节点（查找替换与全文搜索定位）

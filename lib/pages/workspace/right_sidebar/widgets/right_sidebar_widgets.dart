@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/shared/widgets/color_swatch_option.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
+import 'package:quick_write/shared/widgets/settings_card.dart';
 
 /// 右侧边栏设置分组容器
 /// 
@@ -230,6 +232,57 @@ class SliderSettingItem extends StatelessWidget {
   }
 }
 
+/// 颜色设置行
+///
+/// 统一「图标 + 名称 + 行尾色块」的外观：点击色块打开取色器，
+/// 色块悬停放大，与右键颜色面板、关键词颜色弹窗保持一致。
+class ColorSettingRow extends StatelessWidget {
+  /// 行首图标
+  final IconData icon;
+
+  /// 设置名称
+  final String label;
+
+  /// 当前颜色
+  final Color color;
+
+  /// 点击色块回调
+  final VoidCallback onTap;
+
+  /// 行内边距，外壳已提供留白时保持为 0
+  final EdgeInsetsGeometry padding;
+
+  const ColorSettingRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+    this.padding = EdgeInsets.zero,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: padding,
+      child: SettingsCard.settingRow(
+        context,
+        icon: icon,
+        label: label,
+        control: ColorSwatchOption(
+          color: color,
+          selected: false,
+          onTap: onTap,
+          size: 24,
+          innerSize: 22,
+          showInnerBorder: true,
+          tooltip: '点击修改颜色',
+        ),
+      ),
+    );
+  }
+}
+
 /// 设置项之间的分隔线
 /// 
 /// 用于在同一个 SettingsGroup 内部区分不同的设置项
@@ -244,102 +297,6 @@ class SettingDivider extends StatelessWidget {
       height: 1,
       margin: const EdgeInsets.symmetric(horizontal: 12),
       color: colorScheme.outlineVariant.withValues(alpha: 0.3),
-    );
-  }
-}
-
-/// 颜色指示器组件
-///
-/// 显示一个圆形颜色预览，悬停时有缩放动画效果
-class ColorIndicator extends StatefulWidget {
-  /// 显示的颜色
-  final Color color;
-
-  const ColorIndicator({super.key, required this.color});
-
-  @override
-  State<ColorIndicator> createState() => _ColorIndicatorState();
-}
-
-class _ColorIndicatorState extends State<ColorIndicator> {
-  bool _isHovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: AnimatedScale(
-        scale: _isHovered ? 0.95 : 1.0,
-        duration: const Duration(milliseconds: 150),
-        child: Container(
-          width: 24,
-          height: 24,
-          decoration: BoxDecoration(
-            color: widget.color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.3),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-
-/// 通用设置项（暂时只用于显示颜色指示器）
-/// 
-/// 显示图标、标签和右侧内容，可点击
-class SettingItem extends StatelessWidget {
-  /// 设置项图标
-  final IconData icon;
-  
-  /// 设置项标签文字
-  final String label;
-  
-  /// 右侧显示的内容
-  final Widget trailing;
-  
-  /// 点击回调
-  final VoidCallback onTap;
-
-  const SettingItem({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.trailing,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            // 左侧图标
-            Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
-            const SizedBox(width: 10),
-            // 中间标签文字
-            Expanded(
-              child: Text(
-                label,
-                style: context.titleSmall?.copyWith(color: colorScheme.onSurface),
-              ),
-            ),
-            // 右侧内容
-            trailing,
-            const SizedBox(width: 6),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -51,8 +51,8 @@ class _RightSidebarState extends State<RightSidebar>
   // 由标题栏"显示设置"下拉菜单配置，并传给 ToolsPanel 渲染
   List<String> _toolsSectionOrder = const ['bookInfo', 'stats'];
 
-  // 显示设置下拉菜单控制器
-  final MenuController _displaySettingsMenuController = MenuController();
+  // 「显示设置」按钮定位键，用于在其下方弹出配置卡片
+  final GlobalKey _displaySettingsButtonKey = GlobalKey();
 
   // 工具面板显示设置引导：按钮定位键、句柄与上一次面板可见状态
   final GlobalKey _displaySettingsGuideKey = GlobalKey();
@@ -361,72 +361,55 @@ class _RightSidebarState extends State<RightSidebar>
     });
   }
 
-  /// 构建显示设置按钮及其下拉菜单
+  /// 构建显示设置按钮
   ///
-  /// 点击图标按钮展开 [ToolsDisplaySettings] 菜单，配置功能区与信息区块
+  /// 点击图标按钮在其下方弹出 [ToolsDisplaySettings]，配置功能区与信息区块
   /// 的显示开关及各自区域内的顺序。码字统计面板不展示功能区，
   /// 对应菜单中也隐藏功能区的配置项。
   Widget _buildDisplaySettingsButton(BuildContext context, RightSidebarType sidebarType) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return MenuAnchor(
-      controller: _displaySettingsMenuController,
-      // 向左偏移使菜单右边缘贴齐按钮，偏移量随菜单宽度同步调整
-      alignmentOffset: const Offset(-210, 6),
-      // 移动端为触摸操作：菜单外点击仅关闭菜单，不触发下层组件的点击，避免误触
-      consumeOutsideTap: PlatformCapabilities.isMobile,
-      style: MenuStyle(
-        backgroundColor: WidgetStateProperty.all(colorScheme.surface),
-        elevation: WidgetStateProperty.all(3),
-        padding: WidgetStateProperty.all(EdgeInsets.zero),
-        shape: WidgetStateProperty.all(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: BorderSide(color: colorScheme.outlineVariant),
+    return CursorTooltipTarget(
+      tooltipContent: const Text('显示设置'),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: _displaySettingsButtonKey,
+          onTap: () => _showDisplaySettingsCard(sidebarType),
+          mouseCursor: SystemMouseCursors.click,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            key: _displaySettingsGuideKey,
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Icon(
+              Icons.visibility_outlined,
+              size: 16,
+              color: colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
       ),
-      menuChildren: [
-        ToolsDisplaySettings(
-          functionOrder: _toolsFunctionOrder,
-          sectionOrder: _toolsSectionOrder,
-          onFunctionOrderChanged: _onToolsFunctionOrderChanged,
-          onSectionOrderChanged: _onToolsSectionOrderChanged,
-          showFunctionGroup: sidebarType == RightSidebarType.tools,
-        ),
-      ],
-      builder: (context, controller, child) {
-        return CursorTooltipTarget(
-          tooltipContent: const Text('显示设置'),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () {
-                if (controller.isOpen) {
-                  controller.close();
-                } else {
-                  controller.open();
-                }
-              },
-              mouseCursor: SystemMouseCursors.click,
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                key: _displaySettingsGuideKey,
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Icon(
-                  Icons.visibility_outlined,
-                  size: 16,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+    );
+  }
+
+  /// 在「显示设置」按钮下方弹出配置卡片
+  Future<void> _showDisplaySettingsCard(RightSidebarType sidebarType) async {
+    final box = _displaySettingsButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+
+    final Rect anchorRect = box.localToGlobal(Offset.zero) & box.size;
+    await ToolsDisplaySettings.show(
+      context: context,
+      anchorRect: anchorRect,
+      functionOrder: _toolsFunctionOrder,
+      sectionOrder: _toolsSectionOrder,
+      onFunctionOrderChanged: _onToolsFunctionOrderChanged,
+      onSectionOrderChanged: _onToolsSectionOrderChanged,
+      showFunctionGroup: sidebarType == RightSidebarType.tools,
     );
   }
 

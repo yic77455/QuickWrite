@@ -15,11 +15,15 @@ class QwSwitch extends StatefulWidget {
   /// 开启态轨道颜色，默认跟随主题主色
   final Color? activeColor;
 
+  /// 首次构建时的状态，用于组件被重建时仍播放切换动画；为 null 时直接停在 [value]
+  final bool? initialValue;
+
   const QwSwitch({
     super.key,
     required this.value,
     this.onChanged,
     this.activeColor,
+    this.initialValue,
   });
 
   @override
@@ -34,11 +38,19 @@ class _QwSwitchState extends State<QwSwitch>
   @override
   void initState() {
     super.initState();
+    // 以 initialValue 作为动画起点，使重建后的开关仍能过渡到当前状态
+    final bool start = widget.initialValue ?? widget.value;
     _controller = AnimationController(
       duration: const Duration(milliseconds: 180),
       vsync: this,
-      value: widget.value ? 1.0 : 0.0,
+      value: start ? 1.0 : 0.0,
     );
+    if (start != widget.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _controller.animateTo(widget.value ? 1.0 : 0.0, curve: Curves.easeOut);
+      });
+    }
   }
 
   @override

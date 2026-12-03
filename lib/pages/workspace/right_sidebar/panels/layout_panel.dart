@@ -257,10 +257,11 @@ class _LayoutPanelState extends State<LayoutPanel> {
         // 自定义模式下显示颜色选择项
         if (settings.editorBackgroundMode == 'custom') ...[
           const SettingDivider(),
-          SettingItem(
+          ColorSettingRow(
             icon: Icons.palette_outlined,
             label: '背景颜色',
-            trailing: ColorIndicator(color: ColorUtils.getEditorBackgroundColorForTheme(context)),
+            color: ColorUtils.getEditorBackgroundColorForTheme(context),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             onTap: () => _showEditorBackgroundColorPicker(context),
           ),
         ],

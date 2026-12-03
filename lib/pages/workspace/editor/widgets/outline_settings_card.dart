@@ -4,6 +4,7 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
+import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
 import 'package:quick_write/shared/widgets/qw_dropdown.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
 import 'package:quick_write/shared/widgets/segmented_control.dart';
@@ -274,7 +275,7 @@ class OutlineEditorSettingsCard extends StatelessWidget {
     );
   }
 
-  /// 构建颜色设置项：色块可打开取色器
+  /// 构建颜色设置项：点击整行或色块打开取色器
   Widget _buildColorRow(
     BuildContext context, {
     required IconData icon,
@@ -283,40 +284,19 @@ class OutlineEditorSettingsCard extends StatelessWidget {
     required Color defaultColor,
     required ValueChanged<String> onChanged,
   }) {
-    final colorScheme = Theme.of(context).colorScheme;
     final Color color =
         colorHex == null ? defaultColor : (ColorUtils.tryParseHex(colorHex) ?? defaultColor);
 
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-          ),
-        ),
-        GestureDetector(
-          onTap: () => ColorPickerDialog.show(
-            context: context,
-            title: '选择$label',
-            initialColorHex: ColorUtils.toHex(color),
-            onColorSelected: onChanged,
-          ),
-          child: Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              border: Border.all(color: colorScheme.outline.withValues(alpha: 0.4)),
-            ),
-          ),
-        ),
-      ],
+    return ColorSettingRow(
+      icon: icon,
+      label: label,
+      color: color,
+      onTap: () => ColorPickerDialog.show(
+        context: context,
+        title: '选择$label',
+        initialColorHex: ColorUtils.toHex(color),
+        onColorSelected: onChanged,
+      ),
     );
   }
 
