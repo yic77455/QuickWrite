@@ -1,0 +1,25 @@
+name: Sync to CNB
+
+# 每次 push（含 tag）自动把本仓库完整镜像到 CNB；令牌存于仓库 Secret GIT_PASSWORD
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+
+      - name: Sync to CNB Repository
+        uses: docker://tencentcom/git-sync
+        env:
+          PLUGIN_TARGET_URL: "https://cnb.cool/yic77455/quick-write.git"
+          PLUGIN_AUTH_TYPE: "https"
+          PLUGIN_USERNAME: "cnb"
+          PLUGIN_PASSWORD: ${{ secrets.GIT_PASSWORD }}
+          PLUGIN_FORCE: "true"
+          PLUGIN_PUSH_TAGS: "true"
