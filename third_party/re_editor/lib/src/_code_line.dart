@@ -7,6 +7,13 @@ const CodeLines _kInitialCodeLines = CodeLines([
 ]);
 
 const int _kUnitCodeWhitespace = 0x20;
+
+/// 断句分隔符：空白与中英文标点，用于按词移动光标
+final Set<int> _kBreakableSeparatorCodes =
+    ' \t\u3000，。、；：？！…—～·「」『』“”‘’（）【】《》〈〉,.;:!?()[]{}"\''
+        .codeUnits
+        .toSet();
+
 const List<String> _kClosures = ['{}', '[]', '()'];
 const List<String> _kClosureAndQuates = ['{}', '[]', '()', '\'\'', '""', '``'];
 
@@ -614,40 +621,9 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
       return;
     }
 
-    int offset = selection.extentOffset - 1;
-
-    while (offset > 0) {
-      if (current.codeUnitAt(offset) == _kUnitCodeWhitespace) {
-        offset--;
-      } else {
-        break;
-      }
-    }
-
-    final int codeUnit = current.codeUnitAt(offset);
-    bool isBeforeAlphanumeric = _isAlphanumeric(codeUnit);
-    int i = offset - 1;
-
-    while (i > 0) {
-      bool isCurrentAlphanumeric = _isAlphanumeric(current.codeUnitAt(i));
-
-      if (isBeforeAlphanumeric != isCurrentAlphanumeric) {
-        break;
-      }
-
-      isBeforeAlphanumeric = isCurrentAlphanumeric;
-      i--;
-    }
-
-    if (i <= 0) {
-      i = 0;
-    } else {
-      i++;
-    }
-
     selection = CodeLineSelection.collapsed(
       index: selection.extentIndex,
-      offset: i,
+      offset: _breakableOffsetBackward(current, selection.extentOffset),
     );
     makeCursorVisible();
   }
@@ -674,37 +650,41 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
       return;
     }
 
-    int offset = selection.extentOffset;
-
-    while (offset < current.length) {
-      if (current.codeUnitAt(offset) == _kUnitCodeWhitespace) {
-        offset++;
-      } else {
-        break;
-      }
-    }
-
-    final int codeUnit = current.codeUnitAt(offset);
-    bool isBeforeAlphanumeric = _isAlphanumeric(codeUnit);
-    int i = offset + 1;
-
-    while (i < current.length) {
-      bool isCurrentAlphanumeric = _isAlphanumeric(current.codeUnitAt(i));
-
-      if (isBeforeAlphanumeric != isCurrentAlphanumeric) {
-        break;
-      }
-
-      isBeforeAlphanumeric = isCurrentAlphanumeric;
-      i++;
-    }
-
     selection = CodeLineSelection.collapsed(
       index: selection.extentIndex,
-      offset: i,
+      offset: _breakableOffsetForward(current, selection.extentOffset),
     );
     makeCursorVisible();
   }
+
+  /// 计算向左越过一个断句片段后的行内偏移
+  int _breakableOffsetBackward(String text, int offset) {
+    int i = offset;
+    while (i > 0 && _isBreakableSeparator(text.codeUnitAt(i - 1))) {
+      i--;
+    }
+    while (i > 0 && !_isBreakableSeparator(text.codeUnitAt(i - 1))) {
+      i--;
+    }
+    return i;
+  }
+
+  /// 计算向右越过一个断句片段后的行内偏移
+  int _breakableOffsetForward(String text, int offset) {
+    final int length = text.length;
+    int i = offset;
+    while (i < length && !_isBreakableSeparator(text.codeUnitAt(i))) {
+      i++;
+    }
+    while (i < length && _isBreakableSeparator(text.codeUnitAt(i))) {
+      i++;
+    }
+    return i;
+  }
+
+  /// 是否为断句分隔符（空白或标点）
+  bool _isBreakableSeparator(int codeUnit) =>
+      _kBreakableSeparatorCodes.contains(codeUnit);
 
   @override
   void extendSelection(AxisDirection direction) {
@@ -812,40 +792,8 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
       return;
     }
 
-    int offset = selection.extentOffset - 1;
-
-    while (offset > 0) {
-      if (current.codeUnitAt(offset) == _kUnitCodeWhitespace) {
-        offset--;
-      } else {
-        break;
-      }
-    }
-
-    final int codeUnit = current.codeUnitAt(offset);
-    bool isBeforeAlphanumeric = _isAlphanumeric(codeUnit);
-    int i = offset - 1;
-
-    while (i > 0) {
-      bool isCurrentAlphanumeric = _isAlphanumeric(current.codeUnitAt(i));
-
-      if (isBeforeAlphanumeric != isCurrentAlphanumeric) {
-        break;
-      }
-
-      isBeforeAlphanumeric = isCurrentAlphanumeric;
-      i--;
-    }
-
-    if (i <= 0) {
-      i = 0;
-    } else {
-      i++;
-    }
-
     selection = selection.copyWith(
-      extentIndex: selection.extentIndex,
-      extentOffset: i,
+      extentOffset: _breakableOffsetBackward(current, selection.extentOffset),
     );
     makeCursorVisible();
   }
@@ -872,34 +820,8 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
       return;
     }
 
-    int offset = selection.extentOffset;
-
-    while (offset < current.length) {
-      if (current.codeUnitAt(offset) == _kUnitCodeWhitespace) {
-        offset++;
-      } else {
-        break;
-      }
-    }
-
-    final int codeUnit = current.codeUnitAt(offset);
-    bool isBeforeAlphanumeric = _isAlphanumeric(codeUnit);
-    int i = offset + 1;
-
-    while (i < current.length) {
-      bool isCurrentAlphanumeric = _isAlphanumeric(current.codeUnitAt(i));
-
-      if (isBeforeAlphanumeric != isCurrentAlphanumeric) {
-        break;
-      }
-
-      isBeforeAlphanumeric = isCurrentAlphanumeric;
-      i++;
-    }
-
     selection = selection.copyWith(
-      extentIndex: selection.extentIndex,
-      extentOffset: i,
+      extentOffset: _breakableOffsetForward(current, selection.extentOffset),
     );
     makeCursorVisible();
   }

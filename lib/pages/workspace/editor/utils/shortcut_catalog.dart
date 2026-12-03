@@ -83,7 +83,7 @@ const List<ShortcutGroup> bodyEditorShortcutGroups = [
     ShortcutEntry(description: '移动当前行', keys: 'Alt+↑/↓'),
   ]),
   ShortcutGroup(title: '光标移动', entries: [
-    ShortcutEntry(description: '移动光标（单词边界）', keys: 'Alt+←/→'),
+    ShortcutEntry(description: '移动光标（按标点断句）', keys: 'Alt+←/→'),
     ShortcutEntry(description: '移动到页首/页尾', keys: 'Ctrl+↑/↓'),
   ]),
   ShortcutGroup(title: '查找与保存', entries: [
