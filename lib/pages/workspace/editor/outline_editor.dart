@@ -7710,10 +7710,15 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    // 方向键：上下键在节点内的可视行之间移动、位于首行/末行时切换相邻节点；
+    // 大纲编辑中的方向键：上下键在节点内的可视行之间移动、位于首行/末行时切换相邻节点；
     // 左右键在节点文本首/末位置时切换相邻节点，其余情况交由输入框默认处理。
     // 长按方向键产生的重复事件按同样规则处理，保证连续步进一致
     if (_isArrowKey(event.logicalKey)) {
+      // 导图编辑中方向键只移动光标；移动端输入法的横滑移光标也以方向键送入，
+      // 一并交还输入框，避免光标到达节点边界时跳到其他节点
+      if (_viewMode == OutlineViewMode.mindMap || PlatformCapabilities.isMobile) {
+        return KeyEventResult.ignored;
+      }
       if (event is KeyDownEvent || event is KeyRepeatEvent) {
         // 带修饰键的方向键交由输入框默认行为处理（扩展选区、按词/段跳转等）
         final bool plain =

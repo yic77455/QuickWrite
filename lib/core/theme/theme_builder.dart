@@ -431,7 +431,16 @@ class ThemeBuilder {
           borderRadius: BorderRadius.circular(4),
           side: BorderSide(color: p.outline, width: 1),
         ),
-        textStyle: font(TextStyle(color: p.text, fontSize: 13)),
+        // Material 3 下菜单项取 labelTextStyle（默认 labelLarge 偏粗），
+        // 指定为与右键菜单一致的字号与常规字重
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final disabled = states.contains(WidgetState.disabled);
+          return font(TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w400,
+            color: disabled ? p.text.withValues(alpha: 0.38) : p.text,
+          ));
+        }),
       ),
 
       // === 菜单浮层 ===

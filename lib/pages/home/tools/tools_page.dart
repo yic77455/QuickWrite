@@ -48,7 +48,7 @@ class ToolsPage extends StatelessWidget {
           icon: Icons.help_outline_rounded,
           title: '帮助',
           subtitle: '使用指南与常见问题解答',
-          onTap: () => SnackBarService.show(context, '帮助功能即将上线'),
+          onTap: () => SnackBarService.show(context, '帮助功能还没做，有愿意帮忙编写帮助文档的朋友请联系我'),
         ),
         const SizedBox(height: _itemSpacing),
         _buildToolTile(

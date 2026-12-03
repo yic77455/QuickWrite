@@ -44,6 +44,9 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
   /// 上一次的标签页ID，用于检测标签页是否真正切换
   String? _lastTabId;
 
+  /// 上一次从 Provider 读到的面板索引，用于识别索引是否被外部改动
+  int _lastProviderIndex = 0;
+
   @override
   void initState() {
     super.initState();
@@ -51,8 +54,14 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
     // 避免打开抽屉后才发现面板不对、再从另一个面板滑动切换过来
     final provider = context.read<WorkspaceProvider>();
     _lastTabId = provider.currentTab?.id;
-    _currentPageIndex =
-        _panelIndexForTab(provider.currentTab) ?? provider.leftSidebarSelectedIndex;
+    _lastProviderIndex = provider.leftSidebarSelectedIndex;
+    _currentPageIndex = _panelIndexForTab(provider.currentTab) ?? _lastProviderIndex;
+    // 初始面板与记录不一致时回写 Provider，保持下次打开抽屉时的兜底值正确
+    if (_currentPageIndex != _lastProviderIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) provider.setLeftSidebarSelectedIndex(_currentPageIndex);
+      });
+    }
     // 初始化 PageController，初始页面为上述面板
     _pageController = PageController(initialPage: _currentPageIndex);
     
@@ -77,10 +86,15 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
     super.didChangeDependencies();
     
     // 监听 Provider 中的选中索引变化，同步更新 PageView
+    // 仅在索引被外部改动时同步，避免与初始面板、标签页联动互相覆盖
     final provider = context.watch<WorkspaceProvider>();
-    if (provider.leftSidebarSelectedIndex != _currentPageIndex && !_isProgrammaticPageChange) {
-      _syncPageFromProvider(provider.leftSidebarSelectedIndex);
+    final providerIndex = provider.leftSidebarSelectedIndex;
+    if (!_isProgrammaticPageChange &&
+        providerIndex != _lastProviderIndex &&
+        providerIndex != _currentPageIndex) {
+      _syncPageFromProvider(providerIndex);
     }
+    _lastProviderIndex = providerIndex;
     
     // 根据当前标签页类型自动切换左侧边栏面板
     final currentTab = provider.currentTab;
