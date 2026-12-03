@@ -126,6 +126,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 卡片上贴近枝丫、判定为「成为子主题」的横向宽度占比，其余按上下半区插到前后
   static const double _dropInsideEdgeRatio = 0.3;
 
+  /// 落点小卡片的固定尺寸，不随落点附近卡片大小变化
+  static const Size _dropIndicatorSize = Size(50, 20);
+
   /// 重排时让新节点完整露出的视口留白
   static const double _revealMargin = 32;
 
@@ -604,15 +607,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                         ),
                                       ),
                                       ..._buildNodeWidgets(layout, drag, branchColors, visibleScene),
-                                      // 指示器压在跟手卡片之下：卡片挡住横条时自己变半透明，
-                                      // 横条不反过来盖到卡片上
-                                      if (drag != null && drag.target != null)
-                                        _buildDropIndicator(drag.target!, layout),
+                                      // 指示器压在跟手卡片之下：卡片挡住小卡片时自己变半透明，
+                                      // 指示器不反过来盖到卡片上
+                                      if (drag != null) _buildDropIndicator(drag, layout),
                                       if (drag != null)
                                         _buildDragPreview(
                                           drag,
                                           branchColors,
-                                          _indicatorBar(drag.target, layout),
+                                          _indicatorCard(drag, layout),
                                         ),
                                     ],
                                   ),
@@ -746,14 +748,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   /// 跟随指针的拖拽卡片：只保留文本与关键词，不重复挂载附加内容
-  Widget _buildDragPreview(_DragSession drag, List<Color> branchColors, Rect? dropBar) {
+  Widget _buildDragPreview(_DragSession drag, List<Color> branchColors, Rect? dropCard) {
     final MindMapNodeLayout item = drag.node;
     final Offset origin = item.rect.topLeft + drag.delta;
-    // 卡片压住横条时变半透明，让落点透出来
+    // 卡片压住落点小卡片时变半透明，让它透出来
     final bool obscured =
-        dropBar != null &&
+        dropCard != null &&
         Rect.fromLTWH(origin.dx, origin.dy, item.rect.width, _previewCardHeight(item))
-            .overlaps(dropBar.inflate(1));
+            .overlaps(dropCard.inflate(1));
     return Positioned(
       left: origin.dx,
       top: origin.dy,
@@ -853,58 +855,58 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     );
   }
 
-  /// 落点指示器：同级插入画横条，成为子主题画目标框
-  Widget _buildDropIndicator(MindMapDropTarget target, MindMapLayout layout) {
-    final MindMapNodeLayout? node = layout.byId[target.targetNodeId];
-    if (node == null) return const SizedBox.shrink();
-    final bool inside = target.placement == MindMapDropPlacement.inside;
+  /// 落点指示器：一张主题色的小卡片，代表松手后新主题落在这里
+  Widget _buildDropIndicator(_DragSession drag, MindMapLayout layout) {
+    final Rect? card = _indicatorCard(drag, layout);
+    if (card == null) return const SizedBox.shrink();
     return Positioned.fill(
       child: IgnorePointer(
         child: CustomPaint(
           painter: MindMapDropIndicatorPainter(
+            card: card,
             color: widget.colorScheme.primary,
-            ring: inside ? node.rect.inflate(3) : null,
-            bar: _indicatorBar(target, layout),
           ),
         ),
       ),
     );
   }
 
-  /// 落点横条的位置，供绘制与「卡片是否挡住横条」共用
-  Rect? _indicatorBar(MindMapDropTarget? target, MindMapLayout? layout) {
-    if (target == null || layout == null) return null;
+  /// 落点小卡片的位置，供绘制、落点连线与「卡片是否挡住它」共用
+  ///
+  /// 同级插入落在目标所在列的间隙里，成为子主题落在子主题那一列，
+  /// 与将来真正生成的主题卡片同一对齐方式。
+  Rect? _indicatorCard(_DragSession? drag, MindMapLayout? layout) {
+    final MindMapDropTarget? target = drag?.target;
+    if (drag == null || target == null || layout == null) return null;
     final MindMapNodeLayout? node = layout.byId[target.targetNodeId];
     if (node == null) return null;
-    if (target.placement != MindMapDropPlacement.inside) {
-      return _siblingBar(node, target.placement == MindMapDropPlacement.before);
-    }
-    return node.isTitle ? null : _childEdgeBar(node);
-  }
 
-  /// 同级插入横条：贴在卡片上/下边缘的外侧，落在卡片与相邻主题的间隙里
-  ///
-  /// 只依赖目标卡片自身的位置：一级主题的左右两侧在模型里是交错排序的，
-  /// 按「相邻兄弟」取坐标会把横条画到标题另一侧去。
-  Rect _siblingBar(MindMapNodeLayout node, bool before) {
-    const double thickness = 6;
-    final double length = (node.rect.width * 0.55).clamp(40.0, 88.0).toDouble();
-    final double left = node.isLeft
-        ? node.rect.right + 4 - length
-        : node.rect.left - 4;
-    final double centerY = before ? node.rect.top - 6 : node.rect.bottom + 6;
-    return Rect.fromLTWH(left, centerY - thickness / 2, length, thickness);
-  }
-
-  /// 成为子主题的横条：从目标卡片朝外一侧伸出一小段，提示新主题挂在哪里
-  Rect _childEdgeBar(MindMapNodeLayout node) {
-    const double thickness = 6;
-    const double length = 18;
+    final double width = _dropIndicatorSize.width;
+    final double height = _dropIndicatorSize.height;
     final double centerY = node.rect.top + node.textRect.center.dy;
-    final double left = node.isLeft
-        ? node.rect.left - 2 - length
-        : node.rect.right + 2;
-    return Rect.fromLTWH(left, centerY - thickness / 2, length, thickness);
+
+    // 中心主题没有固定朝向：按指针所在的一侧摆
+    if (node.isTitle) {
+      final bool right = (drag.startScene + drag.delta).dx >= node.rect.center.dx;
+      final double left = right
+          ? node.rect.right + MindMapLayoutConfig.horizontalGap
+          : node.rect.left - MindMapLayoutConfig.horizontalGap - width;
+      return Rect.fromLTWH(left, centerY - height / 2, width, height);
+    }
+
+    if (target.placement == MindMapDropPlacement.inside) {
+      final double left = node.isLeft
+          ? node.rect.left - MindMapLayoutConfig.horizontalGap - width
+          : node.rect.right + MindMapLayoutConfig.horizontalGap;
+      return Rect.fromLTWH(left, centerY - height / 2, width, height);
+    }
+
+    // 同级插入：与目标同列，居中于与相邻主题之间的间隙
+    final double gapCenterY = target.placement == MindMapDropPlacement.before
+        ? node.rect.top - MindMapLayoutConfig.verticalGap / 2
+        : node.rect.bottom + MindMapLayoutConfig.verticalGap / 2;
+    final double left = node.isLeft ? node.rect.right - width : node.rect.left;
+    return Rect.fromLTWH(left, gapCenterY - height / 2, width, height);
   }
 
   /// 构建单个导图节点
@@ -2123,19 +2125,48 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         continue;
       }
       final Color color = colors[edge.child.branchIndex % colors.length];
+      // 残影连线单独分组：折线分组共用一条主干，同一分组必须是同一种颜色，
+      // 否则拖走第一个子主题时会把该父主题其余连线一起带淡
+      final bool ghost = drag != null && drag.subtree.containsKey(edge.child.id);
       result.add(
         MindMapEdgePaint(
           parentRect: edge.parent.rect,
           childRect: edge.child.rect,
           isLeft: edge.child.isLeft,
-          color: drag != null && drag.subtree.containsKey(edge.child.id)
-              ? color.withValues(alpha: _ghostEdgeOpacity)
-              : color,
+          color: ghost ? color.withValues(alpha: _ghostEdgeOpacity) : color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
           elbow: edge.child.depth >= 2,
-          groupKey: 'p-${edge.parent.id}',
+          groupKey: '${ghost ? 'g' : 'p'}-${edge.parent.id}',
         ),
       );
+    }
+
+    // 落点小卡片的连线：从它将来挂靠的父主题连过去，线型与它所在层级一致
+    final Rect? dropCard = _indicatorCard(drag, layout);
+    final MindMapDropTarget? target = drag?.target;
+    if (dropCard != null && target != null) {
+      final MindMapNodeLayout? node = layout.byId[target.targetNodeId];
+      final bool inside = target.placement == MindMapDropPlacement.inside;
+      final MindMapNodeLayout? parent = node == null
+          ? null
+          : inside
+          ? node
+          : layout.byId[node.parentId];
+      if (parent != null) {
+        // 落点主题将来所处的层级：成为子主题比目标深一层
+        final int depth = node!.isTitle ? 1 : (inside ? node.depth + 1 : node.depth);
+        result.add(
+          MindMapEdgePaint(
+            parentRect: parent.rect,
+            childRect: dropCard,
+            isLeft: dropCard.center.dx < parent.rect.center.dx,
+            color: widget.colorScheme.primary,
+            width: parent.depth == 0 ? 2.0 : 1.4,
+            elbow: depth >= 2,
+            groupKey: 'drop',
+          ),
+        );
+      }
     }
     return result;
   }

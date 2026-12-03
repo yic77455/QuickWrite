@@ -29,6 +29,7 @@ class MindMapEdgePaint {
 /// 思维导图连接线绘制器
 ///
 /// 右侧节点的线从父节点右边缘连到子节点左边缘，左侧节点反向连接。
+/// 同一父节点的折线共用一条主干，因此同一分组内的连线必须是同一种颜色。
 class MindMapConnectionPainter extends CustomPainter {
   final List<MindMapEdgePaint> edges;
 
@@ -184,40 +185,23 @@ class MindMapConnectionPainter extends CustomPainter {
 
 /// 拖拽落点指示器
 ///
-/// [bar] 为同级插入的粗横条，落在两主题之间的间隙上；
-/// [ring] 为「成为子主题」时套在目标卡片外的圆角框。
+/// 用一张主题色的小卡片代表松手后新主题的位置：比主题卡片小一圈，
+/// 与相邻主题之间没有空隙时允许压住它们。
 class MindMapDropIndicatorPainter extends CustomPainter {
-  final Rect? bar;
-  final Rect? ring;
+  final Rect card;
   final Color color;
 
-  const MindMapDropIndicatorPainter({required this.bar, required this.ring, required this.color});
+  const MindMapDropIndicatorPainter({required this.card, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final Rect? ringRect = ring;
-    if (ringRect != null) {
-      final RRect rrect = RRect.fromRectAndRadius(ringRect, const Radius.circular(13));
-      canvas.drawRRect(rrect, Paint()..color = color.withValues(alpha: 0.08));
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
-      );
-    }
-
-    final Rect? barRect = bar;
-    if (barRect != null) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(barRect, Radius.circular(barRect.height / 2)),
-        Paint()..color = color,
-      );
-    }
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(card, Radius.circular(math.min(card.height / 2, 6))),
+      Paint()..color = color,
+    );
   }
 
   @override
   bool shouldRepaint(covariant MindMapDropIndicatorPainter oldDelegate) =>
-      oldDelegate.bar != bar || oldDelegate.ring != ring || oldDelegate.color != color;
+      oldDelegate.card != card || oldDelegate.color != color;
 }
