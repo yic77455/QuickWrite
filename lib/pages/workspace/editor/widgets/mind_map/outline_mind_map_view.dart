@@ -70,33 +70,27 @@ class OutlineMindMapView extends StatefulWidget {
   State<OutlineMindMapView> createState() => _OutlineMindMapViewState();
 }
 
-/// 一次拖拽的完整状态：被拖子树、指针位移与当前落点
+/// 一次拖拽的完整状态：被拖主题、指针位移与当前落点
+///
+/// 拖动期间只有被拖主题的「影子卡片」跟着指针走，原位的主题与子主题
+/// 留在布局位置做半透明残影，整张导图不重排。
 class _DragSession {
   _DragSession({
-    required this.nodeId,
+    required this.node,
     required this.startScene,
-    required this.nodeRect,
     required this.subtree,
-    required this.subtreeEdges,
-    required this.originalParentId,
   });
 
-  final String nodeId;
+  /// 起手时被拖节点的布局，用于绘制跟手的影子卡片
+  final MindMapNodeLayout node;
 
   /// 起手时指针在画布坐标系中的位置，用于保持抓取偏移
   final Offset startScene;
 
-  /// 起手时被拖节点的矩形
-  final Rect nodeRect;
-
-  /// 被拖节点及其全部可见后代，按布局顺序保存
+  /// 被拖节点及其全部可见后代，绘制残影与淡出连线时使用
   final Map<String, MindMapNodeLayout> subtree;
 
-  /// 被拖子树内部的连接线
-  final List<MindMapEdge> subtreeEdges;
-
-  /// 原来的父节点，无落点时用于还原连接线
-  final String originalParentId;
+  String get nodeId => node.id;
 
   Offset delta = Offset.zero;
   MindMapDropTarget? target;
@@ -106,11 +100,28 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     with TickerProviderStateMixin {
   static const double _minScale = 0.2;
   static const double _maxScale = 2.5;
-  static const double _dropGapThreshold = 120;
   static const double _autoPanEdge = 56;
   static const double _autoPanSpeed = 11;
   static const Duration _reflowDuration = Duration(milliseconds: 150);
   static const Curve _reflowCurve = Curves.easeOutCubic;
+
+  /// 原位残影的不透明度
+  static const double _ghostOpacity = 0.3;
+
+  /// 残影连线的不透明度
+  static const double _ghostEdgeOpacity = 0.22;
+
+  /// 指针与最近主题的最大判定距离，超出后视为落在空白处
+  static const double _dropReach = 200;
+
+  /// 换行滞后距离：上一落点所在行不比新行差太多时保持不动
+  static const double _dropRowBias = 16;
+
+  /// 同一行内「成为子主题」与「同级插入」切换的滞后距离
+  static const double _dropBandHysteresis = 6;
+
+  /// 指针越过卡片朝外一侧即视为要成为其子主题
+  static const double _dropInsideBandRatio = 0.3;
 
   /// 重排时让新节点完整露出的视口留白
   static const double _revealMargin = 32;
@@ -173,8 +184,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   _DragSession? _drag;
 
-  /// 拖拽期间复用同一份测量结果，避免每帧重新测量文本
-  MindMapMeasuredTree? _dragTree;
+  /// 松手落位：让被拖主题从松手处滑进目标位置，而不是弹回原位
+  String? _landingNodeId;
+  Rect? _landingRect;
+
   Offset _dragPointerViewport = Offset.zero;
   Offset _autoPanVelocity = Offset.zero;
   late final Ticker _autoPanTicker;
@@ -511,17 +524,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           }
 
           final _DragSession? drag = _drag;
-          final MindMapMeasuredTree? dragTree = _dragTree;
-          MindMapLayout? preview;
-          if (drag != null && drag.target != null && dragTree != null) {
-            preview = placeMindMapWithMove(
-              dragTree,
-              nodeId: drag.nodeId,
-              target: drag.target!,
-              direction: widget.direction,
-            );
-          }
-          final MindMapLayout effective = preview ?? layout;
           // 视口裁剪范围：只构建与绘制可见范围内的节点与连线
           final Rect? visibleScene = _visibleSceneRect();
 
@@ -534,6 +536,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               child: Listener(
                 behavior: HitTestBehavior.translucent,
                 onPointerDown: _onPointerDown,
+                // 拖动期间被拖主题只剩残影，指针事件由画布继续接管
+                onPointerMove: _onCanvasPointerMove,
+                onPointerUp: _onCanvasPointerUp,
+                onPointerCancel: _onCanvasPointerCancel,
                 onPointerSignal: _onPointerSignal,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -586,7 +592,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                         child: CustomPaint(
                                           painter: MindMapConnectionPainter(
                                             edges: _buildEdgePaints(
-                                              effective,
+                                              layout,
                                               drag,
                                               branchColors,
                                               visibleScene,
@@ -594,9 +600,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                           ),
                                         ),
                                       ),
-                                      if (drag != null && preview != null)
-                                        _buildDropSlot(preview.byId[drag.nodeId]?.rect),
-                                      ..._buildNodeWidgets(effective, drag, branchColors, visibleScene),
+                                      ..._buildNodeWidgets(layout, drag, branchColors, visibleScene),
+                                      if (drag != null && drag.target != null)
+                                        _buildDropIndicator(drag.target!, layout),
+                                      if (drag != null) _buildDragPreview(drag, branchColors),
                                     ],
                                   ),
                                 ),
@@ -630,32 +637,26 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     );
   }
 
-  /// 布局变化时让其余节点滑动让位，而不是瞬间跳动
+  /// 节点位置随布局变化滑动过渡；被拖子树留在原位做半透明残影
   List<Widget> _buildNodeWidgets(
-    MindMapLayout effective,
+    MindMapLayout layout,
     _DragSession? drag,
     List<Color> branchColors,
     Rect? visibleScene,
   ) {
-    final Set<String> floating = drag == null ? const <String>{} : drag.subtree.keys.toSet();
     final String? editingId = widget.delegate.editingNodeId;
     // 编辑中的节点即使移出视口也保持挂载，避免输入框被回收
     bool onScreen(MindMapNodeLayout item) =>
         visibleScene == null || visibleScene.overlaps(item.rect) || item.id == editingId;
     final List<Widget> widgets = [];
-    for (final item in effective.nodes) {
-      if (floating.contains(item.id) || !onScreen(item)) continue;
-      widgets.add(_positionedNode(item, item.rect, branchColors, floating: false));
-    }
-    // 浮动子树放最后，保证画在最上层
-    if (drag != null) {
-      for (final item in drag.subtree.values) {
-        widgets.add(_positionedNode(item, item.rect.shift(drag.delta), branchColors, floating: true));
-      }
+    for (final item in layout.nodes) {
+      if (!onScreen(item)) continue;
+      final bool ghost = drag != null && drag.subtree.containsKey(item.id);
+      widgets.add(_positionedNode(item, item.rect, branchColors, ghost: ghost));
     }
     // 折叠按钮压在卡片边框上，需排在节点之后才能盖住边框与连接线
     if (drag == null) {
-      for (final item in effective.nodes) {
+      for (final item in layout.nodes) {
         if (!onScreen(item)) continue;
         if (_isToggleVisible(item)) widgets.add(_positionedToggle(item));
       }
@@ -718,63 +719,193 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     MindMapNodeLayout item,
     Rect rect,
     List<Color> branchColors, {
-    required bool floating,
+    bool ghost = false,
   }) {
+    // 松手落位：先落在松手处，下一帧再滑向目标位置
+    final Rect target = _landingNodeId == item.id ? (_landingRect ?? rect) : rect;
+    final bool landing = _landingNodeId == item.id;
     return _AnimatedNodePosition(
       key: ValueKey<String>(item.id),
-      // 被拖节点必须跟手
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      duration: floating ? Duration.zero : _reflowDuration,
+      left: target.left,
+      top: target.top,
+      width: target.width,
+      duration: landing ? Duration.zero : _reflowDuration,
       curve: _reflowCurve,
-      child: _buildNode(item, branchColors, floating: floating),
+      child: _buildNode(item, branchColors, ghost: ghost),
     );
   }
 
-  Widget _buildDropSlot(Rect? rect) {
-    if (rect == null) return const SizedBox.shrink();
-    return AnimatedPositioned(
-      key: const ValueKey<String>('__drop_slot__'),
-      duration: _reflowDuration,
-      curve: Curves.easeOutCubic,
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-      child: IgnorePointer(
-        child: CustomPaint(painter: MindMapDropSlotPainter(color: widget.colorScheme.primary)),
+  /// 跟随指针的拖拽卡片：只保留文本与关键词，不重复挂载附加内容
+  Widget _buildDragPreview(_DragSession drag, List<Color> branchColors) {
+    final MindMapNodeLayout item = drag.node;
+    final Offset origin = item.rect.topLeft + drag.delta;
+    return Positioned(
+      left: origin.dx,
+      top: origin.dy,
+      width: item.rect.width,
+      child: IgnorePointer(child: _buildPreviewCard(item, branchColors)),
+    );
+  }
+
+  /// 拖拽卡片外观：与卡片同底色、同圆角、同内边距，附上抬起的投影
+  Widget _buildPreviewCard(MindMapNodeLayout item, List<Color> branchColors) {
+    final Color branchColor = item.isTitle
+        ? widget.colorScheme.primary
+        : branchColors[item.branchIndex % branchColors.length];
+    final Color background = item.isTitle
+        ? widget.colorScheme.inverseSurface
+        : item.depth == 1
+        ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
+        : item.depth == 2
+        ? mindMapCardColor(widget.colorScheme, branchColor, subdued: true)
+        // 深层主题平时没有底色，拿起时补一层，避免只浮着一行字
+        : widget.colorScheme.surface;
+    final double borderWidth = MindMapLayoutConfig.nodeBorderWidth;
+    final Rect textRect = item.textRect;
+    final double rightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
+    final double bottomInset =
+        MindMapLayoutConfig.nodeBorderReserve +
+        MindMapLayoutConfig.verticalPadding(item.depth) +
+        item.textOpticalShift;
+    final OutlineNode? node = item.node;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: item.depth >= 3 ? branchColor.withValues(alpha: 0.45) : Colors.transparent,
+          width: borderWidth,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: widget.colorScheme.shadow.withValues(alpha: 0.22),
+            blurRadius: 22,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: math.max(0, textRect.left - borderWidth),
+          right: math.max(0, rightPadding - borderWidth),
+          top: math.max(0, textRect.top - borderWidth),
+          bottom: math.max(0, bottomInset - borderWidth),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: textRect.width,
+              height: textRect.height,
+              child: Text.rich(
+                item.textSpan,
+                maxLines: item.lineCount,
+                overflow: TextOverflow.ellipsis,
+                textDirection: TextDirection.ltr,
+                strutStyle: StrutStyle.fromTextStyle(
+                  item.textSpan.style ?? const TextStyle(),
+                  forceStrutHeight: true,
+                ),
+              ),
+            ),
+            if (node != null && node.keywords.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: MindMapKeywordChips(node: node, colorScheme: widget.colorScheme),
+              ),
+          ],
+        ),
       ),
     );
   }
 
+  /// 落点指示器：同级插入画横条，成为子主题画目标框
+  Widget _buildDropIndicator(MindMapDropTarget target, MindMapLayout layout) {
+    final MindMapNodeLayout? node = layout.byId[target.targetNodeId];
+    if (node == null) return const SizedBox.shrink();
+    final bool inside = target.placement == MindMapDropPlacement.inside;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: CustomPaint(
+          painter: MindMapDropIndicatorPainter(
+            color: widget.colorScheme.primary,
+            ring: inside ? node.rect.inflate(3) : null,
+            bar: inside
+                ? (node.isTitle ? null : _childEdgeBar(node))
+                : _siblingBar(node, target.placement == MindMapDropPlacement.before, layout),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 同级插入横条：贴在卡片朝内一侧，落在与相邻主题之间的间隙上
+  Rect _siblingBar(MindMapNodeLayout node, bool before, MindMapLayout layout) {
+    const double thickness = 6;
+    final double length = (node.rect.width * 0.55).clamp(40.0, 88.0).toDouble();
+    final double left = node.isLeft
+        ? node.rect.right + 4 - length
+        : node.rect.left - 4;
+    final MindMapNodeLayout? neighbor = _adjacentSibling(node, before, layout);
+    final double centerY;
+    if (neighbor == null) {
+      centerY = before ? node.rect.top - 6 : node.rect.bottom + 6;
+    } else {
+      centerY = before
+          ? (neighbor.rect.bottom + node.rect.top) / 2
+          : (node.rect.bottom + neighbor.rect.top) / 2;
+    }
+    return Rect.fromLTWH(left, centerY - thickness / 2, length, thickness);
+  }
+
+  /// 成为子主题的横条：从目标卡片朝外一侧伸出一小段，提示新主题挂在哪里
+  Rect _childEdgeBar(MindMapNodeLayout node) {
+    const double thickness = 6;
+    const double length = 18;
+    final double centerY = node.rect.top + node.textRect.center.dy;
+    final double left = node.isLeft
+        ? node.rect.left - 2 - length
+        : node.rect.right + 2;
+    return Rect.fromLTWH(left, centerY - thickness / 2, length, thickness);
+  }
+
+  /// 同一父节点下的相邻主题
+  MindMapNodeLayout? _adjacentSibling(
+    MindMapNodeLayout node,
+    bool before,
+    MindMapLayout layout,
+  ) {
+    final int index = node.siblingIndex + (before ? -1 : 1);
+    if (index < 0) return null;
+    for (final other in layout.nodes) {
+      if (other.parentId == node.parentId && other.siblingIndex == index) return other;
+    }
+    return null;
+  }
+
   /// 构建单个导图节点
-  Widget _buildNode(MindMapNodeLayout item, List<Color> branchColors, {bool floating = false}) {
-    final bool selected = _selectedNodeIds.contains(item.id);
+  ///
+  /// [ghost] 为拖拽中的原位残影：只保留外观，不可交互。
+  Widget _buildNode(MindMapNodeLayout item, List<Color> branchColors, {bool ghost = false}) {
+    final bool selected = !ghost && _selectedNodeIds.contains(item.id);
     final bool isFirstLevel = !item.isTitle && item.depth == 1;
     final bool isSecondLevel = !item.isTitle && item.depth == 2;
-    final bool editing = !floating && !item.isTitle && widget.delegate.editingNodeId == item.id;
+    final bool editing = !ghost && !item.isTitle && widget.delegate.editingNodeId == item.id;
     final Color branchColor = item.isTitle
         ? widget.colorScheme.primary
         : branchColors[item.branchIndex % branchColors.length];
 
-    final MindMapDropTarget? target = _drag?.target;
-    final bool isDropInside =
-        target != null &&
-        target.targetNodeId == item.id &&
-        target.placement == MindMapDropPlacement.inside;
-
-    final Color background = isDropInside
-        ? branchColor.withValues(alpha: 0.14)
-        : item.isTitle
+    final Color background = item.isTitle
         ? widget.colorScheme.inverseSurface
         : isFirstLevel
         ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
         : isSecondLevel
         ? mindMapCardColor(widget.colorScheme, branchColor, subdued: true)
         : Colors.transparent;
-    // 卡片本身不描边，仅在拖入目标时给出落点提示
-    final Color borderColor = isDropInside ? branchColor : Colors.transparent;
+    // 卡片本身不描边，落点由指示器表达
+    final Color borderColor = Colors.transparent;
 
     // 编辑态补回输入框的光标预留宽度，使换行位置与预览一致
     final Rect textRect = editing
@@ -788,7 +919,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     final Widget? extra = _buildNodeExtra(item);
     final Widget textContent = _buildNodeContent(item, editing);
-    final double borderWidth = isDropInside ? 2 : MindMapLayoutConfig.nodeBorderWidth;
+    final double borderWidth = MindMapLayoutConfig.nodeBorderWidth;
     // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
     final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
     // 边框会被 Container 并入内边距，需从内边距中扣除，卡片高度才与布局矩形一致
@@ -802,15 +933,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         color: background,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: borderColor, width: borderWidth),
-        boxShadow: floating
-            ? [
-                BoxShadow(
-                  color: widget.colorScheme.shadow.withValues(alpha: 0.18),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ]
-            : null,
       ),
       // 文本与附加内容纵向排列，卡片高度由内容实际尺寸决定
       child: Stack(
@@ -846,7 +968,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     );
 
     // 右键菜单覆盖整张卡片，卡片边缘的留白也能唤出菜单
-    final Widget card = item.isTitle || floating || widget.delegate.onSecondaryTap == null
+    final Widget card = item.isTitle || ghost || widget.delegate.onSecondaryTap == null
         ? cardBody
         : SecondaryTapRegion(
             shouldHandle: (position) => _shouldHandleNodeSecondaryTap(item.id, position),
@@ -867,7 +989,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          if (!floating && (selected || isDropInside))
+          if (selected)
             Positioned(
               left: -2,
               top: -2,
@@ -890,18 +1012,20 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       ),
     );
 
+    if (ghost) {
+      return IgnorePointer(child: Opacity(opacity: _ghostOpacity, child: nodeContent));
+    }
+
     return MouseRegion(
-      // 平移过程中指针可能滑到节点上，此时仍保持抓取光标
-      cursor: _isPanning
+      // 平移与拖动期间指针滑到节点上，仍保持抓取光标
+      cursor: _isPanning || _drag != null
           ? _dragCursor
           : widget.delegate.readOnly
           ? SystemMouseCursors.basic
-          : floating
-          ? _dragCursor
           : SystemMouseCursors.click,
-      // 悬停时浮出折叠按钮；标题节点与拖动中的节点不参与
-      onEnter: floating || item.isTitle ? null : (_) => _setHoveredNode(item.id),
-      onExit: floating || item.isTitle ? null : (_) => _setHoveredNode(null),
+      // 悬停时浮出折叠按钮；标题节点与拖动期间不参与
+      onEnter: _drag != null || item.isTitle ? null : (_) => _setHoveredNode(item.id),
+      onExit: _drag != null || item.isTitle ? null : (_) => _setHoveredNode(null),
       child: Listener(
         behavior: HitTestBehavior.translucent,
         // 桌面端用原始指针事件做小阈值拖拽，避免与画布手势识别器争抢竞技场
@@ -918,19 +1042,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             : null,
         onPointerMove: dragByPan
             ? (event) {
-                if (event.pointer != _dragPointerId) return;
+                // 起拖之后指针事件统一由画布接管，节点本身不再处理
+                if (event.pointer != _dragPointerId || _drag != null) return;
                 final Offset? start = _dragStartGlobal;
                 if (start == null) return;
-                if (_drag == null) {
-                  if ((event.position - start).distance < 4) return;
-                  // 编辑态或附加内容上：不做节点拖拽，把拖动留给文字/内容自身
-                  if (_pressOnFocusedEditor || _pressOnAttachment) return;
-                  // Shift 拖拽用于框选，不在节点上起拖动
-                  if (HardwareKeyboard.instance.isShiftPressed) return;
-                  _startNodeDrag(item.id, event.position);
-                  return;
-                }
-                _updateDragFromGlobal(event.position);
+                if ((event.position - start).distance < 4) return;
+                // 编辑态或附加内容上：不做节点拖拽，把拖动留给文字/内容自身
+                if (_pressOnFocusedEditor || _pressOnAttachment) return;
+                // Shift 拖拽用于框选，不在节点上起拖动
+                if (HardwareKeyboard.instance.isShiftPressed) return;
+                _startNodeDrag(item.id, event.position);
               }
             : null,
         onPointerUp: (event) {
@@ -964,7 +1085,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                 _dragStartGlobal = null;
                 _pressOnFocusedEditor = false;
                 _pressOnAttachment = false;
-                _cancelNodeDrag();
+                if (_drag?.nodeId == item.id) _cancelNodeDrag();
               }
             : null,
         child: GestureDetector(
@@ -1236,7 +1357,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Widget _buildHint() {
     final String text = PlatformCapabilities.isMobile
         ? '长按节点拖动 · 双指缩放'
-        : '鼠标左键拖动画布 · Ctrl/Shift+点击多选 · Shift+拖动框选 · 长按节点抓起 · 滚轮缩放 · 右键菜单';
+        : '鼠标左键拖动画布 · 拖动节点移动 · Ctrl/Shift+点击多选 · Shift+拖动框选 · 滚轮缩放 · 右键菜单';
     return IgnorePointer(
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1325,6 +1446,30 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (layout == null) return;
     _marqueeDragged = false;
     _pointerDownNodeId = _hitTestNode(event.localPosition, layout);
+  }
+
+  /// 拖动中指针移动：跟手卡片与落点指示器都按这里的位置更新
+  void _onCanvasPointerMove(PointerMoveEvent event) {
+    if (_drag == null) return;
+    _updateDragFromGlobal(event.position);
+  }
+
+  void _onCanvasPointerUp(PointerUpEvent event) {
+    if (_drag == null) return;
+    _dragPointerId = null;
+    _dragStartGlobal = null;
+    _pressOnFocusedEditor = false;
+    _pressOnAttachment = false;
+    _endNodeDrag();
+  }
+
+  void _onCanvasPointerCancel(PointerCancelEvent event) {
+    if (_drag == null) return;
+    _dragPointerId = null;
+    _dragStartGlobal = null;
+    _pressOnFocusedEditor = false;
+    _pressOnAttachment = false;
+    _cancelNodeDrag();
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
@@ -1675,15 +1820,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _stopOffsetAnimation();
     final Offset viewportPoint = box.globalToLocal(globalPosition);
     final Set<String> ids = _descendantIds(nodeId, layout)..add(nodeId);
-    final Map<String, MindMapNodeLayout> subtree = {
-      for (final item in layout.nodes)
-        if (ids.contains(item.id)) item.id: item,
-    };
-    final List<MindMapEdge> edges = [
-      // 只取子树内部的边，父节点到被拖节点的那条由活动连接线负责
-      for (final edge in layout.edges)
-        if (ids.contains(edge.parent.id) && ids.contains(edge.child.id)) edge,
-    ];
 
     _updateSelection({nodeId});
     // 防御：万一仍挂着输入框，先退出再拖
@@ -1691,19 +1827,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _focusNode.requestFocus();
 
     setState(() {
-      // 沿用当前左右分配，使试算布局与画布上一致；测量缓存复用文本尺寸
-      _dragTree = _measureTree(previousSides: {
-        for (final item in layout.nodes) item.id: item.isLeft,
-      });
+      _landingNodeId = null;
+      _landingRect = null;
       _drag = _DragSession(
-        nodeId: nodeId,
+        node: node,
         startScene: _toScene(viewportPoint),
-        nodeRect: node.rect,
-        subtree: subtree,
-        subtreeEdges: edges,
-        originalParentId: node.parentId,
+        subtree: {
+          for (final item in layout.nodes)
+            if (ids.contains(item.id)) item.id: item,
+        },
       );
     });
+    // 指针移出画布时也保持抓取光标
     if (PlatformCapabilities.isMobile) HapticFeedback.mediumImpact();
     _applyDragPointer(viewportPoint);
   }
@@ -1714,26 +1849,29 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _applyDragPointer(box.globalToLocal(globalPosition));
   }
 
-  /// 按指针位置刷新浮动节点位置与落点
+  /// 按指针位置刷新跟手卡片与落点指示器
   void _applyDragPointer(Offset viewportPoint) {
     final _DragSession? drag = _drag;
     final MindMapLayout? layout = _lastLayout;
     if (drag == null || layout == null) return;
 
     _dragPointerViewport = viewportPoint;
-    final Offset delta = _toScene(viewportPoint) - drag.startScene;
-    final Rect floating = drag.nodeRect.shift(delta);
+    final Offset scenePoint = _toScene(viewportPoint);
+    final Offset delta = scenePoint - drag.startScene;
 
-    // 刚起手时不判定落点，避免按下瞬间就触发重排
-    final MindMapDropTarget? candidate = delta.distance < 6
+    // 刚起手时不判定落点，避免按下瞬间就出现指示器
+    final MindMapDropTarget? candidate = delta.distance < 4
         ? null
-        : _resolveDropTarget(floating.center, drag.nodeId, layout);
-    final bool valid = candidate != null && widget.delegate.canDrop(drag.nodeId, candidate);
+        : _resolveDropTarget(scenePoint, drag, layout);
+    final MindMapDropTarget? target =
+        candidate != null && widget.delegate.canDrop(drag.nodeId, candidate) ? candidate : null;
 
-    setState(() {
-      drag.delta = delta;
-      drag.target = valid ? candidate : null;
-    });
+    if (drag.delta != delta || drag.target != target) {
+      setState(() {
+        drag.delta = delta;
+        drag.target = target;
+      });
+    }
     _updateAutoPan(viewportPoint);
   }
 
@@ -1776,63 +1914,96 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _applyDragPointer(_dragPointerViewport);
   }
 
-  /// 拖到节点中央=换父，拖到节点上下边缘或节点间隙=调整同级顺序
+  /// 解析落点：先就近选行，再按指针落在卡片上的位置决定插入方式
+  ///
+  /// 卡片上下两侧或卡片之间的间隙＝同级插入；卡片中部、或越过卡片朝外
+  /// 一侧的空白区域＝成为该主题的子主题。以指针而不是卡片中心判定，
+  /// 抓取点在卡片边角时也能给出符合预期的落点。
   MindMapDropTarget? _resolveDropTarget(
     Offset scenePoint,
-    String draggedId,
+    _DragSession drag,
     MindMapLayout layout,
   ) {
-    final Set<String> excluded = _descendantIds(draggedId, layout);
-    excluded.add(draggedId);
-
-    // 命中节点：按纵向位置区分「成为子节点」与「插到该节点前/后」
-    for (int i = layout.nodes.length - 1; i >= 0; i--) {
-      final MindMapNodeLayout node = layout.nodes[i];
-      if (!node.rect.contains(scenePoint)) continue;
-      // 悬停在自己或自己的子树里：没有可用落点
-      if (excluded.contains(node.id)) return null;
-      // 落到中心主题：提升为一级分支
-      if (node.isTitle) {
-        return MindMapDropTarget(
-          targetNodeId: node.id,
-          placement: MindMapDropPlacement.inside,
-          depth: 1,
-          insertIndex: layout.nodes.where((item) => item.parentId == node.id).length,
-        );
-      }
-      final double ratio = (scenePoint.dy - node.rect.top) / node.rect.height;
-      if (ratio < 0.28) return _siblingTarget(node, before: true);
-      if (ratio > 0.72) return _siblingTarget(node, before: false);
-      return MindMapDropTarget(
-        targetNodeId: node.id,
-        placement: MindMapDropPlacement.inside,
-        depth: node.depth + 1,
-        insertIndex: node.node?.children.length ?? 0,
-      );
+    // 指针还停在自己的原位残影上：没有落点，避免原地放下被误判成换父
+    for (final item in drag.subtree.values) {
+      if (item.rect.contains(scenePoint)) return null;
     }
 
-    // 间隙：优先选择同一列附近的节点，横向距离权重更高，避免跨列误判
-    MindMapNodeLayout? nearest;
-    double nearestDistance = double.infinity;
+    MindMapNodeLayout? row;
+    double rowCost = double.infinity;
     for (final node in layout.nodes) {
-      if (node.isTitle || excluded.contains(node.id)) continue;
-      final double dx = math.max(
-        0,
-        math.max(node.rect.left - scenePoint.dx, scenePoint.dx - node.rect.right),
-      ).toDouble();
-      final double dy = math.max(
-        0,
-        math.max(node.rect.top - scenePoint.dy, scenePoint.dy - node.rect.bottom),
-      ).toDouble();
-      final double distance = dx * 1.6 + dy;
-      if (distance < nearestDistance) {
-        nearest = node;
-        nearestDistance = distance;
+      if (drag.subtree.containsKey(node.id)) continue;
+      final double cost = _rowCost(node, scenePoint);
+      if (cost < rowCost) {
+        row = node;
+        rowCost = cost;
       }
     }
-    if (nearest == null || nearestDistance > _dropGapThreshold) return null;
-    return _siblingTarget(nearest, before: scenePoint.dy < nearest.rect.center.dy);
+    if (row == null) return null;
+
+    // 上一落点所在行不比最近行差太多时保持不动，避免在两行之间反复横跳
+    final MindMapDropTarget? previous = drag.target;
+    final MindMapNodeLayout? previousRow =
+        previous == null ? null : layout.byId[previous.targetNodeId];
+    if (previousRow != null &&
+        !drag.subtree.containsKey(previousRow.id) &&
+        !identical(previousRow, row)) {
+      final double previousCost = _rowCost(previousRow, scenePoint);
+      if (previousCost <= rowCost + _dropRowBias) {
+        row = previousRow;
+        rowCost = previousCost;
+      }
+    }
+    // 指针离所有主题都很远：视为落在空白处，松手不做任何事
+    if (rowCost > _dropReach) return null;
+
+    if (row.isTitle) return _titleTarget(row, layout);
+
+    // 指针越过卡片朝外一侧：作为该主题的子主题
+    final double outward = row.isLeft ? row.rect.left - scenePoint.dx : scenePoint.dx - row.rect.right;
+    if (outward > 0) return _insideTarget(row);
+
+    // 纵向分段：上下两侧插到该主题前后，中部作为子主题
+    final bool wasInside =
+        previous != null &&
+        previous.targetNodeId == row.id &&
+        previous.placement == MindMapDropPlacement.inside;
+    final double band =
+        row.rect.height * _dropInsideBandRatio + (wasInside ? _dropBandHysteresis : 0);
+    final double dy = scenePoint.dy - row.rect.center.dy;
+    if (dy < -band) return _siblingTarget(row, before: true);
+    if (dy > band) return _siblingTarget(row, before: false);
+    return _insideTarget(row);
   }
+
+  /// 指针到主题的判定代价：横向权重更高，同列上下相邻主题优先于隔壁列
+  double _rowCost(MindMapNodeLayout node, Offset point) {
+    final double dx = math.max(
+      0,
+      math.max(node.rect.left - point.dx, point.dx - node.rect.right),
+    ).toDouble();
+    final double dy = math.max(
+      0,
+      math.max(node.rect.top - point.dy, point.dy - node.rect.bottom),
+    ).toDouble();
+    return dx * 1.35 + dy;
+  }
+
+  /// 落到中心主题：提升为当前视图的一级分支，排在最后
+  MindMapDropTarget _titleTarget(MindMapNodeLayout title, MindMapLayout layout) =>
+      MindMapDropTarget(
+        targetNodeId: title.id,
+        placement: MindMapDropPlacement.inside,
+        depth: 1,
+        insertIndex: layout.nodes.where((item) => item.parentId == title.id).length,
+      );
+
+  MindMapDropTarget _insideTarget(MindMapNodeLayout node) => MindMapDropTarget(
+    targetNodeId: node.id,
+    placement: MindMapDropPlacement.inside,
+    depth: node.depth + 1,
+    insertIndex: node.node?.children.length ?? 0,
+  );
 
   MindMapDropTarget _siblingTarget(MindMapNodeLayout node, {required bool before}) =>
       MindMapDropTarget(
@@ -1859,16 +2030,27 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   void _endNodeDrag({bool commit = true}) {
     final _DragSession? drag = _drag;
     if (drag == null) return;
-    final MindMapDropTarget? target = drag.target;
+    final MindMapDropTarget? target = commit ? drag.target : null;
     if (_autoPanTicker.isActive) _autoPanTicker.stop();
     _autoPanVelocity = Offset.zero;
     _lastDragEndAt = DateTime.now();
 
     setState(() {
       _drag = null;
-      _dragTree = null;
+      // 松手处先顶住卡片，下一帧再滑进目标位置，避免卡片瞬间弹回原位
+      _landingNodeId = target == null ? null : drag.nodeId;
+      _landingRect = target == null ? null : drag.node.rect.shift(drag.delta);
     });
-    if (commit && target != null) widget.delegate.moveNode(drag.nodeId, target);
+    if (target != null) widget.delegate.moveNode(drag.nodeId, target);
+    if (_landingNodeId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _landingNodeId == null) return;
+        setState(() {
+          _landingNodeId = null;
+          _landingRect = null;
+        });
+      });
+    }
 
     // 落位动画结束后再挂回输入框，避免输入框把节点尺寸动画打断
     _restoreEditorTimer?.cancel();
@@ -1881,18 +2063,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   void _cancelNodeDrag() => _endNodeDrag(commit: false);
 
-  /// 连接线：普通连线 + 浮动子树内部连线 + 拖拽中的活动连线
+  /// 连接线：被拖子树留在原位淡出，其余连线保持不动
   List<MindMapEdgePaint> _buildEdgePaints(
-    MindMapLayout effective,
+    MindMapLayout layout,
     _DragSession? drag,
     List<Color> colors,
     Rect? visibleScene,
   ) {
-    final Set<String> floating = drag == null ? const <String>{} : drag.subtree.keys.toSet();
     final List<MindMapEdgePaint> result = [];
 
-    for (final MindMapEdge edge in effective.edges) {
-      if (floating.contains(edge.child.id)) continue;
+    for (final MindMapEdge edge in layout.edges) {
       // 视口裁剪：两端都在视口外的连线不绘制
       if (visibleScene != null &&
           !edge.parent.rect.expandToInclude(edge.child.rect).overlaps(visibleScene)) {
@@ -1904,68 +2084,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           parentRect: edge.parent.rect,
           childRect: edge.child.rect,
           isLeft: edge.child.isLeft,
-          color: color,
+          color: drag != null && drag.subtree.containsKey(edge.child.id)
+              ? color.withValues(alpha: _ghostEdgeOpacity)
+              : color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
           elbow: edge.child.depth >= 2,
           groupKey: 'p-${edge.parent.id}',
         ),
       );
     }
-
-    if (drag == null) return result;
-
-    for (final MindMapEdge edge in drag.subtreeEdges) {
-      final Color color = colors[edge.child.branchIndex % colors.length];
-      result.add(
-        MindMapEdgePaint(
-          parentRect: edge.parent.rect.shift(drag.delta),
-          childRect: edge.child.rect.shift(drag.delta),
-          isLeft: edge.child.isLeft,
-          color: color,
-          width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: edge.child.depth >= 2,
-          groupKey: 'f-${edge.parent.id}',
-        ),
-      );
-    }
-
-    // 有落点时才画连接线：拖起后与原来的父节点断开，避免和落点指示重复
-    final MindMapDropTarget? target = drag.target;
-    if (target == null) return result;
-
-    final MindMapNodeLayout? parent = effective.byId[_activeParentId(effective, drag)];
-    if (parent != null) {
-      final Rect floatingRect = drag.nodeRect.shift(drag.delta);
-      final bool becomesChild = target.placement == MindMapDropPlacement.inside;
-      // 中心主题没有左右之分，按浮动节点所在的一侧连线
-      final bool isLeft = parent.isTitle
-          ? floatingRect.center.dx < parent.rect.center.dx
-          : parent.isLeft;
-      final Color parentColor = parent.isTitle
-          ? widget.colorScheme.primary
-          : colors[parent.branchIndex % colors.length];
-      result.add(
-        MindMapEdgePaint(
-          parentRect: parent.rect,
-          childRect: floatingRect,
-          isLeft: isLeft,
-          color: parentColor.withValues(alpha: becomesChild ? 1 : 0.6),
-          width: 2.2,
-          halo: true,
-          dashed: !becomesChild,
-          elbow: target.depth >= 2,
-          groupKey: 'active',
-        ),
-      );
-    }
     return result;
-  }
-
-  String _activeParentId(MindMapLayout effective, _DragSession drag) {
-    final MindMapDropTarget? target = drag.target;
-    if (target == null) return drag.originalParentId;
-    if (target.placement == MindMapDropPlacement.inside) return target.targetNodeId;
-    return effective.byId[target.targetNodeId]?.parentId ?? drag.originalParentId;
   }
 
   void _zoomAt(Offset focal, double factor) {

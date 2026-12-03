@@ -313,15 +313,14 @@ class MindMapLayoutConfig {
 
 /// 测量后的导图树
 ///
-/// 文本只测量一次，之后的重排（含拖拽试算）只做位置计算。
+/// 文本只测量一次，之后的重排只做位置计算。
 class MindMapMeasuredTree {
-  MindMapMeasuredTree._(this._title, this._byId, this._parentOf);
+  MindMapMeasuredTree._(this._title, this._byId);
 
   final _MeasureNode _title;
   final Map<String, _MeasureNode> _byId;
-  final Map<String, _MeasureNode> _parentOf;
 
-  /// 一级分支的左右分配只做一次，拖拽试算沿用原分配
+  /// 一级分支的左右分配只做一次，重排沿用原分配
   bool _sidesAssigned = false;
 
   /// 沿用上次的左右分配；出现新根节点时交回默认均衡
@@ -437,18 +436,16 @@ MindMapMeasuredTree? measureMindMap({
   }
 
   final Map<String, _MeasureNode> byId = {titleMeasure.id: titleMeasure};
-  final Map<String, _MeasureNode> parentOf = {};
   void register(_MeasureNode parent) {
     for (final child in parent.children) {
       byId[child.id] = child;
-      parentOf[child.id] = parent;
       register(child);
     }
   }
 
   register(titleMeasure);
   cache?.endPass();
-  final MindMapMeasuredTree tree = MindMapMeasuredTree._(titleMeasure, byId, parentOf);
+  final MindMapMeasuredTree tree = MindMapMeasuredTree._(titleMeasure, byId);
   if (previousSides != null) tree.applySides(previousSides);
   return tree;
 }
@@ -458,67 +455,6 @@ MindMapLayout placeMindMap(
   MindMapMeasuredTree tree, {
   MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
 }) => _placeMindMap(tree, direction: direction);
-
-/// 试算把节点挪到落点后的布局，返回后导图树保持原状
-MindMapLayout? placeMindMapWithMove(
-  MindMapMeasuredTree tree, {
-  required String nodeId,
-  required MindMapDropTarget target,
-  MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
-}) {
-  final _MeasureNode? moved = tree._byId[nodeId];
-  final _MeasureNode? oldParent = tree._parentOf[nodeId];
-  final _MeasureNode? targetMeasure = tree._byId[target.targetNodeId];
-  if (moved == null || oldParent == null || targetMeasure == null) return null;
-  if (moved.id == targetMeasure.id) return null;
-
-  final int oldIndex = oldParent.children.indexOf(moved);
-  if (oldIndex < 0) return null;
-  final int oldDepth = moved.depth;
-  final int oldBranch = moved.branchIndex;
-
-  // 先摘除再定位插入点，索引与真实移动保持一致
-  oldParent.children.removeAt(oldIndex);
-
-  final _MeasureNode? newParent = target.placement == MindMapDropPlacement.inside
-      ? targetMeasure
-      : tree._parentOf[targetMeasure.id];
-  if (newParent == null) {
-    oldParent.children.insert(oldIndex, moved);
-    return null;
-  }
-
-  int insertIndex;
-  if (target.placement == MindMapDropPlacement.inside) {
-    insertIndex = target.insertIndex.clamp(0, newParent.children.length);
-  } else {
-    final int targetIndex = newParent.children.indexOf(targetMeasure);
-    if (targetIndex < 0) {
-      oldParent.children.insert(oldIndex, moved);
-      return null;
-    }
-    insertIndex = target.placement == MindMapDropPlacement.before ? targetIndex : targetIndex + 1;
-  }
-  newParent.children.insert(insertIndex.clamp(0, newParent.children.length), moved);
-  tree._parentOf[nodeId] = newParent;
-
-  final bool becomesRoot = newParent.id == MindMapLayoutConfig.titleNodeId;
-  final int newBranch = becomesRoot ? newParent.children.indexOf(moved) : newParent.branchIndex;
-  _rebase(moved, newParent.depth + 1, newBranch);
-
-  final MindMapLayout layout = _placeMindMap(
-    tree,
-    direction: direction,
-    sideOverrideNode: moved,
-    sideOverrideLeft: becomesRoot ? moved.isLeft : newParent.isLeft,
-  );
-
-  newParent.children.remove(moved);
-  oldParent.children.insert(oldIndex.clamp(0, oldParent.children.length), moved);
-  tree._parentOf[nodeId] = oldParent;
-  _rebase(moved, oldDepth, oldBranch);
-  return layout;
-}
 
 /// 构建思维导图布局
 ///
@@ -545,8 +481,6 @@ MindMapLayout buildMindMapLayout({
 MindMapLayout _placeMindMap(
   MindMapMeasuredTree tree, {
   required MindMapLayoutDirection direction,
-  _MeasureNode? sideOverrideNode,
-  bool sideOverrideLeft = false,
 }) {
   final _MeasureNode titleMeasure = tree._title;
   final List<_MeasureNode> roots = titleMeasure.children;
@@ -574,7 +508,6 @@ MindMapLayout _placeMindMap(
   for (final root in roots) {
     _setSide(root, root.isLeft);
   }
-  if (sideOverrideNode != null) _setSide(sideOverrideNode, sideOverrideLeft);
 
   final List<_MeasureNode> leftRoots = roots.where((r) => r.isLeft).toList();
   final List<_MeasureNode> rightRoots = roots.where((r) => !r.isLeft).toList();
@@ -1022,15 +955,6 @@ double _recomputeSubtreeHeights(_MeasureNode node) {
   }
   node.subtreeHeight = math.max(node.size.height, childrenHeight);
   return node.subtreeHeight;
-}
-
-/// 子树挪动后同步深度与分支索引
-void _rebase(_MeasureNode node, int depth, int branchIndex) {
-  node.depth = depth;
-  node.branchIndex = branchIndex;
-  for (final child in node.children) {
-    _rebase(child, depth + 1, branchIndex);
-  }
 }
 
 /// 一组同级分支堆叠后的总高度

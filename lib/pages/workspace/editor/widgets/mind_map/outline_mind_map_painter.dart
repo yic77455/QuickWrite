@@ -2,20 +2,12 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 /// 一条连接线的绘制数据
-///
-/// 拖拽过程中节点位置不再来自布局结果，因此直接给出两端的矩形。
 class MindMapEdgePaint {
   final Rect parentRect;
   final Rect childRect;
   final bool isLeft;
   final Color color;
   final double width;
-
-  /// 虚线：用于「即将建立但尚未建立」的连接
-  final bool dashed;
-
-  /// 光晕：突出拖拽中跟随节点的活动连接线
-  final bool halo;
 
   /// Xmind 式圆角折线，用于二级及更深主题
   final bool elbow;
@@ -29,8 +21,6 @@ class MindMapEdgePaint {
     required this.isLeft,
     required this.color,
     this.width = 1.4,
-    this.dashed = false,
-    this.halo = false,
     this.elbow = false,
     this.groupKey,
   });
@@ -61,30 +51,15 @@ class MindMapConnectionPainter extends CustomPainter {
   }
 
   void _drawEdge(Canvas canvas, MindMapEdgePaint edge, Path path) {
-    if (edge.halo) {
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = edge.color.withValues(alpha: 0.16)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = edge.width * 4
-          ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
-      );
-    }
-
-    final Paint paint = Paint()
-      ..color = edge.color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = edge.width
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    if (edge.dashed) {
-      _strokeDashedPath(canvas, path, paint, dash: 7, gap: 5);
-    } else {
-      canvas.drawPath(path, paint);
-    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = edge.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = edge.width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
   }
 
   Path _buildPath(MindMapEdgePaint edge) {
@@ -207,42 +182,42 @@ class MindMapConnectionPainter extends CustomPainter {
       !identical(oldDelegate.edges, edges);
 }
 
-/// 拖拽落点占位框：虚线圆角矩形
-class MindMapDropSlotPainter extends CustomPainter {
+/// 拖拽落点指示器
+///
+/// [bar] 为同级插入的粗横条，落在两主题之间的间隙上；
+/// [ring] 为「成为子主题」时套在目标卡片外的圆角框。
+class MindMapDropIndicatorPainter extends CustomPainter {
+  final Rect? bar;
+  final Rect? ring;
   final Color color;
 
-  MindMapDropSlotPainter({required this.color});
+  const MindMapDropIndicatorPainter({required this.bar, required this.ring, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final RRect rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0.5, 0.5, size.width - 1, size.height - 1),
-      const Radius.circular(10),
-    );
-    canvas.drawRRect(rect, Paint()..color = color.withValues(alpha: 0.06));
+    final Rect? ringRect = ring;
+    if (ringRect != null) {
+      final RRect rrect = RRect.fromRectAndRadius(ringRect, const Radius.circular(13));
+      canvas.drawRRect(rrect, Paint()..color = color.withValues(alpha: 0.08));
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
 
-    final Path path = Path()..addRRect(rect);
-    final Paint paint = Paint()
-      ..color = color.withValues(alpha: 0.4)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-
-    _strokeDashedPath(canvas, path, paint, dash: 6, gap: 4);
+    final Rect? barRect = bar;
+    if (barRect != null) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(barRect, Radius.circular(barRect.height / 2)),
+        Paint()..color = color,
+      );
+    }
   }
 
   @override
-  bool shouldRepaint(covariant MindMapDropSlotPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-/// 按虚线节奏分段绘制路径
-void _strokeDashedPath(Canvas canvas, Path path, Paint paint, {required double dash, required double gap}) {
-  for (final metric in path.computeMetrics()) {
-    double distance = 0;
-    while (distance < metric.length) {
-      final double next = math.min(distance + dash, metric.length);
-      canvas.drawPath(metric.extractPath(distance, next), paint);
-      distance = next + gap;
-    }
-  }
+  bool shouldRepaint(covariant MindMapDropIndicatorPainter oldDelegate) =>
+      oldDelegate.bar != bar || oldDelegate.ring != ring || oldDelegate.color != color;
 }
