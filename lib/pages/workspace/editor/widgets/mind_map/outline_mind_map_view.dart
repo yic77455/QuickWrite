@@ -34,9 +34,6 @@ class OutlineMindMapView extends StatefulWidget {
   /// 外部控制器：用于在菜单关闭等场景恢复画布焦点
   final OutlineMindMapController? controller;
 
-  /// 切换视图时继承的焦点节点，进入导图后居中显示
-  final String? focusNodeId;
-
   /// 当前进入的主题节点 ID，切换主题时重新适应画布
   final String? rootNodeId;
 
@@ -49,6 +46,9 @@ class OutlineMindMapView extends StatefulWidget {
   final MindMapLayoutDirection direction;
   final bool loading;
 
+  /// 批量选择模式：点击主题切换选中状态，不进入编辑
+  final bool batchMode;
+
   const OutlineMindMapView({
     super.key,
     required this.colorScheme,
@@ -58,12 +58,12 @@ class OutlineMindMapView extends StatefulWidget {
     required this.textOf,
     required this.delegate,
     this.controller,
-    this.focusNodeId,
     this.rootNodeId,
     this.revealNodeId,
     this.selectedNodeIds = const <String>{},
     this.direction = MindMapLayoutDirection.balanced,
     this.loading = false,
+    this.batchMode = false,
   });
 
   @override
@@ -151,7 +151,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Offset _offset = Offset.zero;
   Size _viewportSize = Size.zero;
   bool _hasFitted = false;
-  bool _focusCentered = false;
   bool _focusRequested = false;
 
   MindMapLayout? _lastLayout;
@@ -271,11 +270,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     // 父级重建可能修改了节点内容，交给签名比较确认是否真的需要重排
     _contentRevision++;
     if (widget.loading && !oldWidget.loading) _hasFitted = false;
-    if (widget.focusNodeId != oldWidget.focusNodeId) _focusCentered = false;
     // 进入或退出主题后整张图已换掉，重新适应画布
     if (widget.rootNodeId != oldWidget.rootNodeId) {
       _hasFitted = false;
-      _focusCentered = true;
     }
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
@@ -523,12 +520,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             _applyFit(layout, viewport);
             viewAdjusted = true;
           }
-          // 拖拽期间不跟随焦点移动画布，避免落点随平移跳动
-          if (!_focusCentered && widget.focusNodeId != null && _drag == null) {
-            _focusCentered = true;
-            _centerOnNode(layout, widget.focusNodeId!, viewport);
-            viewAdjusted = true;
-          }
           // 内容重排后把正在操作的节点留在原处，避免用户到画布别处寻找工作区
           if (!viewAdjusted) {
             _applyViewportAnchor(resolved.previous, layout);
@@ -730,13 +721,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     return visible.inflate(_cullMargin);
   }
 
-  /// 折叠按钮是否显示：移动端无悬停，常显；桌面端悬停或已折叠时显示
+  /// 折叠按钮是否显示：展开图标常显，折叠图标只在选中该主题后出现（桌面端悬停也显示）
   bool _isToggleVisible(MindMapNodeLayout item) {
     if (!item.hasChildren || item.isTitle) return false;
-    if (PlatformCapabilities.isMobile) return true;
-    return !item.isExpanded ||
-        _hoveredNodeId == item.id ||
-        _hoveredToggleNodeId == item.id;
+    // 折叠态：展开图标常显，提示这里还有被收起的子主题
+    if (!item.isExpanded) return true;
+    if (_selectedNodeIds.contains(item.id)) return true;
+    if (PlatformCapabilities.isMobile) return false;
+    return _hoveredNodeId == item.id || _hoveredToggleNodeId == item.id;
   }
 
   void _setHoveredNode(String? id) {
@@ -1045,7 +1037,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           );
 
     // 编辑态（输入框已聚焦）在拖动时判定，见 onPointerMove
-    final bool canDrag = !item.isTitle && !widget.delegate.readOnly;
+    // 批量选择模式下只勾选，不拖动主题
+    final bool canDrag = !item.isTitle && !widget.delegate.readOnly && !widget.batchMode;
+    // 移动端点按：批量选择时同样需要点击切换勾选；批量模式下桌面端也走点按
+    final bool tapEnabled = !item.isTitle &&
+        !widget.delegate.readOnly &&
+        (PlatformCapabilities.isMobile || widget.batchMode);
     final bool dragByLongPress = canDrag && PlatformCapabilities.isMobile;
     final bool dragByPan = canDrag && !PlatformCapabilities.isMobile;
 
@@ -1122,19 +1119,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               }
             : null,
         onPointerUp: (event) {
+          // 移动端点击由 GestureDetector 的 tap 判定，拖动平移画布后松手不会选中主题
+          if (!dragByPan) return;
           final bool wasDragging = _drag?.nodeId == item.id;
           // 附加内容（图片、备注、表格）自行处理点击与焦点，不由节点抢占
           final bool onAttachment =
-              _pressOnAttachment ||
-              (!item.isTitle && _isPointerOnAttachment(item.id, event.position));
-          if (dragByPan) {
-            if (event.pointer != _dragPointerId) return;
-            _dragPointerId = null;
-            _dragStartGlobal = null;
-            _pressOnFocusedEditor = false;
-            _pressOnAttachment = false;
-            if (wasDragging) _endNodeDrag();
-          }
+              _pressOnAttachment || _isPointerOnAttachment(item.id, event.position);
+          if (event.pointer != _dragPointerId) return;
+          _dragPointerId = null;
+          _dragStartGlobal = null;
+          _pressOnFocusedEditor = false;
+          _pressOnAttachment = false;
+          if (wasDragging) _endNodeDrag();
           if (onAttachment) return;
           if (wasDragging || item.isTitle || editing || widget.delegate.readOnly) return;
           if (_marqueeDragged) return;
@@ -1157,6 +1153,20 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             : null,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          // 移动端只有真正的点按才选中：拖动平移画布时 tap 会被取消，不会误选落指处的主题
+          onTapUp: tapEnabled
+              ? (details) {
+                  if (widget.delegate.readOnly || item.isTitle || editing) return;
+                  if (_drag != null) return;
+                  if (_isPointerOnAttachment(item.id, details.globalPosition)) return;
+                  final DateTime? dragEndAt = _lastDragEndAt;
+                  if (dragEndAt != null &&
+                      DateTime.now().difference(dragEndAt).inMilliseconds < 200) {
+                    return;
+                  }
+                  _onNodeTapUp(item.id);
+                }
+              : null,
           // 移动端用长按区分节点拖拽与画布平移
           onLongPressStart: dragByLongPress
               ? (details) {
@@ -1528,6 +1538,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return KeyEventResult.ignored;
     }
 
+    // 批量选择模式下画布快捷键不响应，避免创建或编辑主题
+    if (widget.batchMode) return KeyEventResult.ignored;
+
     // 焦点在输入框（节点文本、备注、表格单元格）时不处理画布快捷键
     if (!_focusNode.hasPrimaryFocus) return KeyEventResult.ignored;
 
@@ -1707,6 +1720,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   void _startEditing(String nodeId) {
+    // 批量选择模式下只能勾选与批量操作，不进入编辑
+    if (widget.batchMode) return;
     _updateSelection({nodeId});
     widget.delegate.perform(MindMapNodeAction.edit, nodeId);
   }
@@ -1715,6 +1730,13 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   void _onNodeTapUp(String nodeId) {
     if (_drag != null) return;
     _focusNode.requestFocus();
+    // 批量选择模式：点击主题切换其选中状态
+    if (widget.batchMode) {
+      final Set<String> ids = Set<String>.of(_selectedNodeIds);
+      if (!ids.add(nodeId)) ids.remove(nodeId);
+      _updateSelection(ids);
+      return;
+    }
     final bool isMultiSelect =
         HardwareKeyboard.instance.isShiftPressed ||
         HardwareKeyboard.instance.isControlPressed ||

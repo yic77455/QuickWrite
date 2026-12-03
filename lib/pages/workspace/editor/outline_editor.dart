@@ -313,6 +313,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 供编辑器之外的移动端键盘工具栏监听，同步工具栏的显隐、形态与按钮可用状态
   final ValueNotifier<int> _batchRevision = ValueNotifier(0);
 
+  /// 导图选中主题的变更通知（供移动端快捷操作栏监听）
+  final ValueNotifier<int> _mindMapRevision = ValueNotifier(0);
+
   /// Ctrl/Cmd+A 全选状态：0=未全选，1=已全选主题，2=已全选文档
   int _selectAllLevel = 0;
 
@@ -441,9 +444,6 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 触发导图左右平衡（仅思维导图模式有效）
   void rebalanceMindMap() => _mindMapController.rebalanceLayout();
-
-  /// 进入导图时继承的焦点节点，导图内选中变化不再重新居中画布
-  String? _mindMapEntryFocusId;
 
   /// 导图当前挂载行内输入框的节点，避免「焦点 -> 输入框挂载」循环依赖
   String? _mindMapEditingNodeId;
@@ -599,6 +599,7 @@ class OutlineEditorState extends State<OutlineEditor>
     _titleFocusNode.dispose();
     _scrollController.dispose();
     _batchRevision.dispose();
+    _mindMapRevision.dispose();
     _reorderPointerPosition.dispose();
     super.dispose();
   }
@@ -1004,6 +1005,7 @@ class OutlineEditorState extends State<OutlineEditor>
       _mindMapSelectedIds = {};
       _mindMapEditingNodeId = null;
     });
+    _notifyMindMapChanged();
     // 主题切换改变了可见节点行，丢弃进行中的折叠动画，避免残留过渡
     _clearFoldAnimations();
 
@@ -2787,6 +2789,7 @@ class OutlineEditorState extends State<OutlineEditor>
       final Set<String> restored = source.where((id) => _findNode(id) != null).toSet();
       _mindMapSelectedIds = restored;
       _mindMapEditingNodeId = restored.length == 1 ? restored.first : null;
+      _notifyMindMapChanged();
     }
 
     // 恢复多节点选区状态
@@ -3686,6 +3689,7 @@ class OutlineEditorState extends State<OutlineEditor>
       _mindMapSelectedIds = {};
       _mindMapEditingNodeId = null;
       setState(() {});
+      _notifyMindMapChanged();
       _releaseTextInputFocus();
       _mindMapController.requestFocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3942,6 +3946,35 @@ class OutlineEditorState extends State<OutlineEditor>
     });
   }
 
+  /// 当前视图的节点是否已全部展开
+  bool get _isAllExpanded {
+    bool hasChildren = false;
+    bool expanded = true;
+    void walk(OutlineNode node) {
+      if (node.children.isNotEmpty) {
+        hasChildren = true;
+        if (!node.isExpanded) expanded = false;
+      }
+      for (final child in node.children) {
+        walk(child);
+      }
+    }
+
+    for (final root in _visibleRoots) {
+      walk(root);
+    }
+    return hasChildren && expanded;
+  }
+
+  /// 按当前展开状态切换展开全部/折叠全部
+  void _toggleExpandAll() {
+    if (_isAllExpanded) {
+      _collapseAll();
+    } else {
+      _expandAll();
+    }
+  }
+
   /// 展开当前视图中的所有节点
   void _expandAll() {
     void walk(OutlineNode node) {
@@ -3980,11 +4013,13 @@ class OutlineEditorState extends State<OutlineEditor>
     _saveViewState();
   }
 
-  /// 切换节点树 / 思维导图视图
+  /// 切换节点树 / 思维导图视图，两个方向都按默认视图呈现，不定位到切换前的焦点节点
   void _toggleViewMode() {
     final OutlineViewMode next =
         _viewMode == OutlineViewMode.outline ? OutlineViewMode.mindMap : OutlineViewMode.outline;
-    final String? focusedId = _lastFocusedNodeId;
+    // 大纲列表在导图模式下会被移除，先记下滚动位置供切回时恢复
+    final double? outlineOffset =
+        _scrollController.hasClients ? _scrollController.offset : null;
     // 切换前释放输入焦点，避免输入法候选框停留在即将隐藏的节点上
     _releaseTextInputFocus();
     _collapseTextSelections();
@@ -4002,15 +4037,27 @@ class OutlineEditorState extends State<OutlineEditor>
     // 进入导图后大纲行已隐藏，停止进行中的折叠动画
     if (next == OutlineViewMode.mindMap) {
       _clearFoldAnimations();
-      _mindMapEntryFocusId = focusedId;
-    } else if (focusedId != null) {
-      // 导图切回大纲：滚动到切换前聚焦的节点
+    } else if (outlineOffset != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _scrollToNode(focusedId);
+        if (mounted) _restoreOutlineScrollOffset(outlineOffset);
       });
     }
+    _notifyMindMapChanged();
     _saveViewState();
     widget.onViewModeChanged?.call(next);
+  }
+
+  /// 切回大纲后恢复切换前的滚动位置，滚动范围不足时下一帧继续逼近
+  void _restoreOutlineScrollOffset(double offset, [int retry = 0]) {
+    if (!mounted || !_scrollController.hasClients || retry >= 8) return;
+    final position = _scrollController.position;
+    final double target = offset.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((position.pixels - target).abs() > 0.5) position.jumpTo(target);
+    if (target < offset - 0.5) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _restoreOutlineScrollOffset(offset, retry + 1),
+      );
+    }
   }
 
   /// 切换思维导图中节点的展开状态
@@ -4088,7 +4135,8 @@ class OutlineEditorState extends State<OutlineEditor>
     final bool sameSelection = _mindMapSelectedIds.length == ids.length &&
         _mindMapSelectedIds.containsAll(ids);
     _mindMapSelectedIds = Set.of(ids);
-    final String? next = ids.length == 1 ? ids.first : null;
+    // 批量选择只更新勾选，不挂载输入框
+    final String? next = !_isBatchSelectionMode && ids.length == 1 ? ids.first : null;
     final String? previous = _mindMapEditingNodeId;
     // 选区集合变化时必须重建，否则画布拿到的 selectedNodeIds 会停在旧值上
     if (sameSelection && next == previous && (next == null || _lastFocusedNodeId == next)) {
@@ -4098,6 +4146,8 @@ class OutlineEditorState extends State<OutlineEditor>
       _mindMapEditingNodeId = next;
       if (next != null) _lastFocusedNodeId = next;
     });
+    _notifyMindMapChanged();
+    if (_isBatchSelectionMode) _notifyBatchChanged();
     if (previous != null && previous != next && _focusNodes[previous]?.hasFocus == true) {
       _releaseTextInputFocus();
     }
@@ -4106,6 +4156,8 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 导图模式下让选框跟随焦点节点，避免焦点已到新节点而选框停在旧节点
   void _syncMindMapFocusSelection(String nodeId) {
     if (_viewMode != OutlineViewMode.mindMap) return;
+    // 批量选择期间不因焦点变化改写勾选
+    if (_isBatchSelectionMode) return;
     final bool matched =
         _mindMapEditingNodeId == nodeId &&
         _mindMapSelectedIds.length == 1 &&
@@ -4115,11 +4167,14 @@ class OutlineEditorState extends State<OutlineEditor>
       _mindMapEditingNodeId = nodeId;
       _mindMapSelectedIds = {nodeId};
     });
+    _notifyMindMapChanged();
   }
 
   /// 导图命令统一入口，右键菜单与快捷栏后续可直接复用
   void _performMindMapAction(MindMapNodeAction action, String nodeId) {
     if (widget.readOnly && action != MindMapNodeAction.toggleExpand) return;
+    // 批量选择模式下只能勾选与批量操作，不进入编辑
+    if (_isBatchSelectionMode && action == MindMapNodeAction.edit) return;
     switch (action) {
       case MindMapNodeAction.edit:
         _focusNodeWithSelection(nodeId, moveCursorToEnd: true, ensureVisible: false);
@@ -4328,18 +4383,21 @@ class OutlineEditorState extends State<OutlineEditor>
       ContextMenuItem(
         labelText: '进入主题',
         icon: MaterialIcons.flowchart,
+        // 多选时无法确定进入哪一个主题
+        enabled: !hasMultiSelection,
         onTap: () => _performMindMapAction(MindMapNodeAction.focusTopic, nodeId),
       ),
       ContextMenuItem(
         labelText: '添加同级主题',
         icon: Icons.add_rounded,
-        enabled: editable,
+        // 多选时无法确定以哪一个主题为基准添加
+        enabled: editable && !hasMultiSelection,
         onTap: () => _performMindMapAction(MindMapNodeAction.createSibling, nodeId),
       ),
       ContextMenuItem(
         labelText: '添加子主题',
         icon: Icons.add_rounded,
-        enabled: editable,
+        enabled: editable && !hasMultiSelection,
         onTap: () => _performMindMapAction(MindMapNodeAction.createChild, nodeId),
       ),
       ContextMenuItem.divider(),
@@ -4886,17 +4944,24 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 选中节点的数量
   int get selectedNodeCount => _selectedNodeIds.length;
 
+  /// 批量选择当前生效的选中集合：导图模式取主题选区，其余取节点选区
+  Set<String> get _batchSelectionIds =>
+      _viewMode == OutlineViewMode.mindMap ? _mindMapSelectedIds : _selectedNodeIds;
+
+  /// 当前视图全部可见节点的 ID
+  Set<String> get _visibleNodeIds => _flatten().map((flat) => flat.node.id).toSet();
+
   /// 是否已选中全部可见节点
   bool get isAllNodesSelected {
-    final flatList = _flatten();
-    return flatList.isNotEmpty && flatList.every((f) => _selectedNodeIds.contains(f.node.id));
+    final ids = _visibleNodeIds;
+    return ids.isNotEmpty && ids.every(_batchSelectionIds.contains);
   }
 
   /// 是否仅选中了部分可见节点（有选中项但未全选）
   bool get isPartialNodesSelected {
-    final flatList = _flatten();
-    final selectedVisibleCount = flatList.where((f) => _selectedNodeIds.contains(f.node.id)).length;
-    return selectedVisibleCount > 0 && selectedVisibleCount < flatList.length;
+    final ids = _visibleNodeIds;
+    final selectedVisibleCount = ids.where(_batchSelectionIds.contains).length;
+    return selectedVisibleCount > 0 && selectedVisibleCount < ids.length;
   }
 
   /// 通知批量选择状态发生变化
@@ -4916,13 +4981,18 @@ class OutlineEditorState extends State<OutlineEditor>
       FocusManager.instance.primaryFocus?.unfocus();
       _collapseTextSelections();
       _editorFocusNode.requestFocus();
+      // 批量选择期间不保留行内输入框，避免误入编辑
+      _mindMapEditingNodeId = null;
     } else {
       _selectedNodeIds.clear();
       _selectAllLevel = 0;
       _selectionAnchorIndex = null;
+      _mindMapSelectedIds.clear();
+      _mindMapEditingNodeId = null;
     }
     setState(() {});
     _notifyBatchChanged();
+    _notifyMindMapChanged();
   }
 
   /// 进入批量选择模式（顶部操作栏的批量选择入口）
@@ -4952,6 +5022,18 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 全选或取消全选所有可见节点
   void toggleSelectAllNodes() {
+    if (_viewMode == OutlineViewMode.mindMap) {
+      setState(() {
+        if (isAllNodesSelected) {
+          _mindMapSelectedIds.clear();
+        } else {
+          _mindMapSelectedIds = _visibleNodeIds;
+        }
+      });
+      _notifyBatchChanged();
+      _notifyMindMapChanged();
+      return;
+    }
     setState(() {
       if (isAllNodesSelected) {
         _selectedNodeIds.clear();
@@ -4967,10 +5049,22 @@ class OutlineEditorState extends State<OutlineEditor>
   }
 
   /// 复制批量选中的节点到剪贴板
-  void copySelectedNodes() => _copySelectedNodes();
+  void copySelectedNodes() {
+    if (_viewMode == OutlineViewMode.mindMap) {
+      _copyMindMapNodes();
+      return;
+    }
+    _copySelectedNodes();
+  }
 
   /// 删除批量选中的节点
-  void deleteSelectedNodes() => _deleteSelectedNodes();
+  void deleteSelectedNodes() {
+    if (_viewMode == OutlineViewMode.mindMap) {
+      deleteMindMapTopic();
+      return;
+    }
+    _deleteSelectedNodes();
+  }
 
   /// 选中节点中的顶层节点（父节点未被选中的节点）
   ///
@@ -6058,6 +6152,59 @@ class OutlineEditorState extends State<OutlineEditor>
     return false;
   }
 
+  /// 当前是否为思维导图视图
+  bool get isMindMapMode => _viewMode == OutlineViewMode.mindMap;
+
+  /// 导图选中主题的变更通知
+  Listenable get mindMapRevision => _mindMapRevision;
+
+  /// 导图选中主题的数量
+  int get mindMapSelectionCount => _mindMapSelectedIds.length;
+
+  /// 导图唯一选中的主题 ID（多选或无选中时为空）
+  String? get mindMapSelectedId =>
+      _mindMapSelectedIds.length == 1 ? _mindMapSelectedIds.first : null;
+
+  /// 选中主题是否可以执行结构操作（新建、删除）
+  bool get canModifyMindMapTopic => !widget.readOnly && _mindMapSelectedIds.isNotEmpty;
+
+  /// 选中主题是否可以进入
+  bool get canEnterMindMapTopic => !widget.readOnly && mindMapSelectedId != null;
+
+  /// 新建同级主题
+  void createMindMapSibling() {
+    final String? nodeId = mindMapSelectedId;
+    if (nodeId == null) return;
+    _createSibling(nodeId, mindMapMode: true);
+  }
+
+  /// 新建子主题
+  void createMindMapChild() {
+    final String? nodeId = mindMapSelectedId;
+    if (nodeId == null) return;
+    _createChildForMindMap(nodeId);
+  }
+
+  /// 进入选中主题
+  void enterMindMapTopic() {
+    final String? nodeId = mindMapSelectedId;
+    if (nodeId == null) return;
+    _enterNodeTopic(nodeId);
+  }
+
+  /// 删除选中主题（多选时连同其余选中主题一起删除）
+  void deleteMindMapTopic() {
+    if (_mindMapSelectedIds.isEmpty || widget.readOnly) return;
+    if (_mindMapSelectedIds.length == 1) {
+      _performMindMapAction(MindMapNodeAction.delete, _mindMapSelectedIds.first);
+      return;
+    }
+    _deleteSelectedNodes(targetIds: Set<String>.of(_mindMapSelectedIds), mindMap: true);
+  }
+
+  /// 通知导图选中主题发生变化
+  void _notifyMindMapChanged() => _mindMapRevision.value++;
+
   /// 当前活动节点 ID
   ///
   /// 优先取正在输入的节点，无焦点时回退到最近一次获得焦点的节点。
@@ -6081,6 +6228,8 @@ class OutlineEditorState extends State<OutlineEditor>
   ///
   /// 存在节点选区时返回全部选中节点，否则返回当前活动节点。
   List<String> get _toolbarTargetNodeIds {
+    // 导图批量选择时作用于勾选的主题
+    if (_isBatchSelectionMode && _viewMode == OutlineViewMode.mindMap) return _mindMapTargetNodeIds;
     if (_selectedNodeIds.isNotEmpty) return _selectedNodeIds.toList();
     final nodeId = _activeNodeId;
     return nodeId == null ? const [] : [nodeId];
@@ -6096,7 +6245,10 @@ class OutlineEditorState extends State<OutlineEditor>
   TextSelection? get _toolbarTargetSelection {
     if (_selectedNodeIds.isNotEmpty) return null;
     final nodeId = _activeNodeId;
-    return nodeId == null ? null : _controllers[nodeId]?.selection;
+    if (nodeId == null) return null;
+    // 导图里选中主题但未进入输入状态时，格式操作作用于整个主题
+    if (_viewMode == OutlineViewMode.mindMap && !hasEditorFocus) return null;
+    return _controllers[nodeId]?.selection;
   }
 
   /// 当前标题级别
@@ -6449,6 +6601,7 @@ class OutlineEditorState extends State<OutlineEditor>
     _mindMapEditingNodeId = null;
     _mindMapRevealNodeId = pastedNodes.first.id;
     setState(() {});
+    _notifyMindMapChanged();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -6522,6 +6675,7 @@ class OutlineEditorState extends State<OutlineEditor>
     }
     setState(() {});
     _notifyBatchChanged();
+    if (mindMap) _notifyMindMapChanged();
 
     // 导图删除后保持画布选中态，不把焦点交给相邻节点
     if (mindMap) {
@@ -9043,9 +9197,9 @@ class OutlineEditorState extends State<OutlineEditor>
             textOf: _nodeDisplayText,
             delegate: _buildMindMapDelegate(),
             controller: _mindMapController,
-            focusNodeId: _mindMapEntryFocusId,
             revealNodeId: _mindMapRevealNodeId,
             selectedNodeIds: _mindMapSelectedIds,
+            batchMode: _isBatchSelectionMode,
             loading: !_isContentReady,
           )
         : null;
@@ -9062,8 +9216,8 @@ class OutlineEditorState extends State<OutlineEditor>
             readOnly: widget.readOnly || !_isContentReady,
             viewMode: _viewMode,
             onToggleViewMode: _toggleViewMode,
-            onExpandAll: _expandAll,
-            onCollapseAll: _collapseAll,
+            isAllExpanded: _isAllExpanded,
+            onToggleExpandAll: _toggleExpandAll,
             onAddRoot: _viewMode == OutlineViewMode.mindMap ? _addTopicForMindMap : _addRootNode,
             isShortcutPanelVisible: _isShortcutPanelVisible,
             onToggleShortcutPanel: _toggleShortcutPanel,

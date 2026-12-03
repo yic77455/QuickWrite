@@ -52,6 +52,9 @@ enum OutlineToolbarPanel {
   /// 插入：关键词、关联、备注、图片、表格
   insert,
 
+  /// 主题：导图选中主题后的同级、子主题、进入与删除
+  topic,
+
   /// 表格单元格：整表对齐方式
   tableAlignment,
 
@@ -91,6 +94,9 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
   /// 当前展开的二级面板，null 表示未展开
   OutlineToolbarPanel? _panel = OutlineToolbarPanel.quickInput;
+
+  /// 本次操作栏是否因导图选中主题而显示（据此默认展开主题面板）
+  bool _mindMapSelectionBar = false;
 
   @override
   void initState() {
@@ -179,13 +185,19 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     setState(() => _panel = _panel == panel ? null : panel);
   }
 
-  /// 当前应当展开的二级面板
-  ///
-  /// 批量选择模式下不提供快捷输入与插入面板。
+  /// 当前应当展开的二级面板，批量模式与导图选中态会收起或回落对应面板
   OutlineToolbarPanel? _effectivePanel(OutlineEditorState state) {
+    if (!state.isMindMapMode && _panel == OutlineToolbarPanel.topic) return null;
     final bool nodeScopedPanel =
         _panel == OutlineToolbarPanel.quickInput || _panel == OutlineToolbarPanel.insert;
-    if (state.isBatchSelectionMode && nodeScopedPanel) return null;
+    // 批量选择模式下不提供节点编辑类面板（快捷输入、插入、主题）
+    if (state.isBatchSelectionMode &&
+        (nodeScopedPanel || _panel == OutlineToolbarPanel.topic)) {
+      return null;
+    }
+    if (state.isMindMapMode && !state.hasEditorFocus && _panel == OutlineToolbarPanel.quickInput) {
+      return OutlineToolbarPanel.topic;
+    }
     return _panel;
   }
 
@@ -231,7 +243,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
       valueListenable: MobileTableToolbarBinding.active,
       builder: (context, table, _) {
         return ListenableBuilder(
-          listenable: Listenable.merge(<Listenable?>[table, state?.batchRevision]),
+          listenable: Listenable.merge(<Listenable?>[
+            table,
+            state?.batchRevision,
+            state?.mindMapRevision,
+          ]),
           builder: (context, _) {
             // 表格所在标签页已切走、节点正在输入或节点处于批量选择模式时，
             // 表格快捷栏让位给节点工具栏，并顺带清除表格的选中态
@@ -260,21 +276,45 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     final state = _currentEditorState();
     if (state == null) return const SizedBox.shrink();
 
-    // 监听批量选择状态与节点选区变化，同步工具栏的显隐、形态与按钮可用状态
+    // 监听批量选择与节点选区变化，同步工具栏的显隐、形态与按钮可用状态
+    // （导图主题选区变化由外层监听 mindMapRevision 后整栏重建）
     return ListenableBuilder(
       listenable: state.batchRevision,
       builder: (context, _) {
         final bool batchMode = state.isBatchSelectionMode;
+        // 批量选择模式下仅在选中至少一个节点时显示操作栏
+        final int batchSelectionCount =
+            state.isMindMapMode ? state.mindMapSelectionCount : state.selectedNodeCount;
+        final bool batchBar = batchMode && batchSelectionCount > 0;
+        // 导图选中主题时无需键盘也显示操作栏，供主题操作与格式设置
+        final bool mindMapSelectionBar =
+            !batchMode &&
+            state.isMindMapMode &&
+            state.mindMapSelectionCount > 0 &&
+            !state.hasEditorFocus;
 
-        // 批量选择模式下工具栏常显；其余情况仅在软键盘弹出且输入焦点位于编辑器时显示，
+        // 批量选择模式下选中节点后常显；其余情况仅在软键盘弹出且输入焦点位于编辑器时显示，
         // 键盘一开始收起即隐藏，避免跟随键盘下滑到屏幕底部
-        if (!batchMode && (!_keyboardShown || !state.hasEditorFocus)) {
+        if (!batchBar && !mindMapSelectionBar && (!_keyboardShown || !state.hasEditorFocus)) {
+          _mindMapSelectionBar = false;
           return const SizedBox.shrink();
         }
 
         final controller = state.activeController;
         // 非批量模式下没有活动输入框时无需显示
-        if (!batchMode && controller == null) return const SizedBox.shrink();
+        if (!batchBar && !mindMapSelectionBar && controller == null) {
+          return const SizedBox.shrink();
+        }
+
+        // 选中主题唤起的操作栏默认展开主题操作；进入编辑状态后默认仍是快捷输入
+        if (mindMapSelectionBar) {
+          if (!_mindMapSelectionBar) {
+            _mindMapSelectionBar = true;
+            _panel = OutlineToolbarPanel.topic;
+          }
+        } else {
+          _mindMapSelectionBar = false;
+        }
 
         final panel = _effectivePanel(state);
 
@@ -296,7 +336,10 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                       fit: FlexFit.loose,
                       child: _buildPanel(context, state: state, table: null, panel: panel),
                     ),
-                  Flexible(fit: FlexFit.loose, child: _buildMainBar(context, state, batchMode)),
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: _buildMainBar(context, state, batchMode, panel),
+                  ),
                 ],
               ),
             ),
@@ -360,9 +403,18 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   /// 构建主工具栏
   ///
   /// 左侧为二级面板入口（可横向滚动），右侧为节点层级调整按钮；
-  /// 批量选择模式下隐藏快捷输入入口、追加复制与删除按钮，操作对象为选中的节点。
-  Widget _buildMainBar(BuildContext context, OutlineEditorState state, bool batchMode) {
+  /// 导图模式下右侧改为「主题」入口，承载同级、子主题、进入与删除；
+  /// 批量选择模式下隐藏快捷输入与主题入口，追加复制与删除，操作对象为选中的节点。
+  Widget _buildMainBar(
+    BuildContext context,
+    OutlineEditorState state,
+    bool batchMode,
+    OutlineToolbarPanel? panel,
+  ) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool mindMap = state.isMindMapMode;
+    // 导图选中主题但未进入输入状态时没有光标，快捷输入不可用
+    final bool showQuickInput = !batchMode && !(mindMap && !state.hasEditorFocus);
 
     return Container(
       height: _barHeight,
@@ -380,18 +432,39 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
               padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
               children: [
                 // 快捷输入仅作用于当前节点，批量选择模式下不提供
-                if (!batchMode)
-                  _buildPanelEntry(OutlineToolbarPanel.quickInput, Icons.keyboard_alt_outlined, '快捷输入'),
-                _buildPanelEntry(OutlineToolbarPanel.format, Icons.text_fields_rounded, '文字格式'),
-                _buildPanelEntry(OutlineToolbarPanel.fontColor, Icons.format_color_text_rounded, '字体颜色'),
+                if (showQuickInput)
+                  _buildPanelEntry(
+                    OutlineToolbarPanel.quickInput,
+                    Icons.keyboard_alt_outlined,
+                    '快捷输入',
+                    panel,
+                  ),
+                _buildPanelEntry(
+                  OutlineToolbarPanel.format,
+                  Icons.text_fields_rounded,
+                  '文字格式',
+                  panel,
+                ),
+                _buildPanelEntry(
+                  OutlineToolbarPanel.fontColor,
+                  Icons.format_color_text_rounded,
+                  '字体颜色',
+                  panel,
+                ),
                 _buildPanelEntry(
                   OutlineToolbarPanel.backgroundColor,
                   Icons.format_color_fill_rounded,
                   '字底颜色',
+                  panel,
                 ),
                 // 插入仅作用于当前节点，批量选择模式下不提供
                 if (!batchMode)
-                  _buildPanelEntry(OutlineToolbarPanel.insert, Icons.library_add_outlined, '插入'),
+                  _buildPanelEntry(
+                    OutlineToolbarPanel.insert,
+                    Icons.library_add_outlined,
+                    '插入',
+                    panel,
+                  ),
                 // 批量选择模式下的复制与删除
                 if (batchMode) ...[
                   _buildActionButton(
@@ -410,23 +483,32 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
           ),
 
           // 与层级调整按钮之间的分隔线，上下留白避免顶满整栏
-          _buildDivider(colorScheme),
+          // 导图批量选择时右侧没有层级或主题操作，不再保留分隔线
+          if (!mindMap || !batchMode) ...[
+            _buildDivider(colorScheme),
+            if (mindMap)
+              // 导图没有缩进层级，右侧改为主题操作入口
+              _buildPanelEntry(OutlineToolbarPanel.topic, MaterialIcons.account_tree, '主题', panel)
+            else ...[
+              // 向左提升层级
+              _buildLevelButton(
+                icon: Icons.first_page_rounded,
+                tooltip: '提升层级',
+                enabled: batchMode ? state.canOutdentSelectedNodes : state.canOutdentActiveNode,
+                onPressed: () =>
+                    _runLevelAction(batchMode ? state.outdentSelectedNodes : state.outdentActiveNode),
+              ),
 
-          // 向左提升层级
-          _buildLevelButton(
-            icon: Icons.first_page_rounded,
-            tooltip: '提升层级',
-            enabled: batchMode ? state.canOutdentSelectedNodes : state.canOutdentActiveNode,
-            onPressed: () => _runLevelAction(batchMode ? state.outdentSelectedNodes : state.outdentActiveNode),
-          ),
-
-          // 向右缩进为子节点
-          _buildLevelButton(
-            icon: Icons.last_page_rounded,
-            tooltip: '缩进为子节点',
-            enabled: batchMode ? state.canIndentSelectedNodes : state.canIndentActiveNode,
-            onPressed: () => _runLevelAction(batchMode ? state.indentSelectedNodes : state.indentActiveNode),
-          ),
+              // 向右缩进为子节点
+              _buildLevelButton(
+                icon: Icons.last_page_rounded,
+                tooltip: '缩进为子节点',
+                enabled: batchMode ? state.canIndentSelectedNodes : state.canIndentActiveNode,
+                onPressed: () =>
+                    _runLevelAction(batchMode ? state.indentSelectedNodes : state.indentActiveNode),
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -546,14 +628,19 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   /// 构建二级面板入口按钮
   ///
   /// 对应面板展开时按钮图标点亮。
-  Widget _buildPanelEntry(OutlineToolbarPanel panel, IconData icon, String tooltip) {
+  Widget _buildPanelEntry(
+    OutlineToolbarPanel entry,
+    IconData icon,
+    String tooltip,
+    OutlineToolbarPanel? current,
+  ) {
     return PressScaleIconButton(
       icon: icon,
       tooltip: tooltip,
-      isSelected: _panel == panel,
+      isSelected: current == entry,
       size: _buttonSize,
       iconSize: _iconSize,
-      onPressed: () => _togglePanel(panel),
+      onPressed: () => _togglePanel(entry),
     );
   }
 
@@ -601,6 +688,8 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
         return _buildQuickInputPanel(context, state!);
       case OutlineToolbarPanel.insert:
         return _buildInsertPanel(context, state!);
+      case OutlineToolbarPanel.topic:
+        return _buildTopicPanel(context, state!);
       case OutlineToolbarPanel.tableAlignment:
         return _buildTableAlignmentPanel(context, table!);
       case OutlineToolbarPanel.tableActions:
@@ -823,6 +912,48 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             tooltip: '表格',
             enabled: !state.activeNodeHasTable,
             onPressed: state.insertTableForActiveNode,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 构建导图主题操作面板：添加同级、添加子主题、进入主题、删除主题
+  Widget _buildTopicPanel(BuildContext context, OutlineEditorState state) {
+    final bool editable = state.canModifyMindMapTopic;
+    final bool single = state.mindMapSelectedId != null;
+
+    return _buildPanelContainer(
+      context,
+      ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+        children: [
+          _buildActionButton(
+            icon: Icons.playlist_add_rounded,
+            tooltip: '添加同级主题',
+            enabled: editable && single,
+            onPressed: state.createMindMapSibling,
+          ),
+          _buildActionButton(
+            icon: Icons.add_rounded,
+            tooltip: '添加子主题',
+            enabled: editable && single,
+            onPressed: state.createMindMapChild,
+          ),
+          _buildActionButton(
+            icon: MaterialIcons.flowchart,
+            tooltip: '进入主题',
+            enabled: state.canEnterMindMapTopic,
+            onPressed: state.enterMindMapTopic,
+          ),
+          _buildDivider(Theme.of(context).colorScheme, height: _panelDividerHeight),
+          _buildActionButton(
+            icon: Icons.delete_outline_rounded,
+            tooltip: '删除主题',
+            iconColor: Colors.redAccent,
+            enabled: editable,
+            onPressed: state.deleteMindMapTopic,
           ),
         ],
       ),
