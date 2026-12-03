@@ -96,6 +96,32 @@ class _DragSession {
   MindMapDropTarget? target;
 }
 
+/// 一次折叠/展开的过渡快照：整张导图按同一进度在旧布局与新布局间插值
+class _ToggleTransition {
+  const _ToggleTransition({
+    required this.previous,
+    required this.layout,
+    this.anchorNode,
+    this.exitingEdges = const [],
+    this.exitingCards = const [],
+  });
+
+  /// 变化前的布局，卡片与连线都从这里的矩形出发
+  final MindMapLayout previous;
+
+  /// 变化后的布局，卡片与连线滑向这里的矩形
+  final MindMapLayout layout;
+
+  /// 本次切换的主题，收起时子卡片收进它的折叠按钮
+  final MindMapNodeLayout? anchorNode;
+
+  /// 收起时消失的连线
+  final List<MindMapEdge> exitingEdges;
+
+  /// 收起时淡出的卡片快照
+  final List<({Rect rect, Widget child})> exitingCards;
+}
+
 class _OutlineMindMapViewState extends State<OutlineMindMapView>
     with TickerProviderStateMixin {
   /// 导图底部快捷键提示内容，{按键} 渲染为按键徽标
@@ -113,6 +139,12 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   static const double _autoPanSpeed = 11;
   static const Duration _reflowDuration = Duration(milliseconds: 150);
   static const Curve _reflowCurve = Curves.easeOutCubic;
+
+  /// 展开时新卡片从折叠按钮处缩放到最终大小的起始比例
+  static const double _enterScaleFrom = 0.2;
+
+  /// 收起时子卡片收进折叠按钮时缩到的比例
+  static const double _exitScaleFrom = 0.1;
 
   /// 原位残影的不透明度
   static const double _ghostOpacity = 0.3;
@@ -141,10 +173,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 重排时让新节点完整露出的视口留白
   static const double _revealMargin = 32;
 
-  /// 移动端进入编辑时主题至少放大到的缩放比例
+  /// 移动端进入编辑时放大到的缩放比例，1.0 为原始字号尺寸
   static const double _editFocusScale = 1.0;
 
-  /// 编辑聚焦时主题四周保留的视口留白
+  /// 编辑聚焦时卡片两侧保留的视口留白
   static const double _editFocusMargin = 24;
 
   /// 视口裁剪外扩距离（画布坐标），避免边缘节点在平移时闪烁
@@ -182,6 +214,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 下一次布局变化时优先保持屏幕位置的节点（如刚点开的折叠按钮）
   String? _anchorOverrideId;
+
+  /// 正在播放的折叠/展开动效，动画结束后清空
+  _ToggleTransition? _toggleTransition;
+
+  late final AnimationController _toggleController;
 
   /// 等待下一次布局变化定位的新建节点
   String? _pendingRevealNodeId;
@@ -252,7 +289,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   Offset _lastFocalPoint = Offset.zero;
   final FocusNode _focusNode = FocusNode();
 
-  /// 移动端正在监听的编辑主题输入框焦点，聚焦时放大并居中该主题
+  /// 当前编辑主题的输入框焦点
   String? _editingFocusNodeId;
   FocusNode? _editingFocusNode;
 
@@ -263,6 +300,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _offsetController = AnimationController(vsync: this, duration: _reflowDuration)
       ..addListener(_onOffsetTick)
       ..addStatusListener(_onOffsetStatus);
+    _toggleController = AnimationController(vsync: this, duration: _reflowDuration)
+      ..addStatusListener(_onToggleStatus);
     _selectedNodeIds = Set.of(widget.selectedNodeIds);
     _syncTextListeners();
     _syncEditingFocusNode();
@@ -286,6 +325,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     // 进入或退出主题后整张图已换掉，重新适应画布
     if (widget.rootNodeId != oldWidget.rootNodeId) {
       _hasFitted = false;
+      _clearToggleTransition();
     }
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
@@ -319,6 +359,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _clearTextListeners();
     _autoPanTicker.dispose();
     _offsetController.dispose();
+    _toggleController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -351,6 +392,13 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 补正动画结束后按最终偏移刷新视口裁剪范围
   void _onOffsetStatus(AnimationStatus status) {
     if (status == AnimationStatus.completed && mounted) setState(() {});
+  }
+
+  /// 折叠/展开动效结束后清空动效层
+  void _onToggleStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && _toggleTransition != null && mounted) {
+      setState(() => _toggleTransition = null);
+    }
   }
 
   /// 平移画布到目标偏移，带与节点重排一致的回弹动画；[scale] 非空时同时缩放
@@ -523,6 +571,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final MindMapLayout? layout = resolved.layout;
     // 平衡已生效，后续重排继续沿用这次的分配
     _rebalanceRequested = false;
+    _prepareToggleTransition(resolved.previous, layout, branchColors);
 
     return Container(
       key: _canvasKey,
@@ -544,7 +593,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           // 内容重排后把正在操作的节点留在原处，避免用户到画布别处寻找工作区
           if (!viewAdjusted) {
             _applyViewportAnchor(resolved.previous, layout);
-            // 键盘升降改变可见区域高度：编辑中的主题跟随居中，避免被输入法遮挡
+            // 视口变化时重新居中编辑中的主题
             if (viewportChanged && (_editingFocusNode?.hasFocus ?? false)) {
               _scheduleEditingNodeFocus(zoom: false);
             }
@@ -624,19 +673,26 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                                   child: Stack(
                                     clipBehavior: Clip.none,
                                     children: [
-                                      Positioned.fill(
-                                        child: CustomPaint(
-                                          painter: MindMapConnectionPainter(
-                                            edges: _buildEdgePaints(
-                                              layout,
-                                              drag,
-                                              branchColors,
-                                              visibleScene,
+                                      if (_toggleTransition != null && drag == null) ...[
+                                        _buildTransitionEdges(layout, branchColors, visibleScene),
+                                        _buildTransitionGhosts(),
+                                        ..._buildTransitionNodes(layout, branchColors, visibleScene),
+                                        ..._buildTransitionToggles(layout, visibleScene),
+                                      ] else ...[
+                                        Positioned.fill(
+                                          child: CustomPaint(
+                                            painter: MindMapConnectionPainter(
+                                              edges: _buildEdgePaints(
+                                                layout,
+                                                drag,
+                                                branchColors,
+                                                visibleScene,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                      ..._buildNodeWidgets(layout, drag, branchColors, visibleScene),
+                                        ..._buildNodeWidgets(layout, drag, branchColors, visibleScene),
+                                      ],
                                       // 指示器压在跟手卡片之下：卡片挡住小卡片时自己变半透明，
                                       // 指示器不反过来盖到卡片上
                                       if (drag != null) _buildDropIndicator(drag, layout),
@@ -712,25 +768,27 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     List<Color> branchColors,
     Rect? visibleScene,
   ) {
-    final String? editingId = widget.delegate.editingNodeId;
-    // 编辑中的节点即使移出视口也保持挂载，避免输入框被回收
-    bool onScreen(MindMapNodeLayout item) =>
-        visibleScene == null || visibleScene.overlaps(item.rect) || item.id == editingId;
     final List<Widget> widgets = [];
     for (final item in layout.nodes) {
-      if (!onScreen(item)) continue;
+      if (!_isNodeOnScreen(item, visibleScene)) continue;
       final bool ghost = drag != null && drag.subtree.containsKey(item.id);
       widgets.add(_positionedNode(item, item.rect, branchColors, ghost: ghost));
     }
     // 折叠按钮压在卡片边框上，需排在节点之后才能盖住边框与连接线
     if (drag == null) {
       for (final item in layout.nodes) {
-        if (!onScreen(item)) continue;
+        if (!_isNodeOnScreen(item, visibleScene)) continue;
         if (_isToggleVisible(item)) widgets.add(_positionedToggle(item));
       }
     }
     return widgets;
   }
+
+  /// 节点是否参与本帧构建：编辑中的节点即使移出视口也保持挂载，避免输入框被回收
+  bool _isNodeOnScreen(MindMapNodeLayout item, Rect? visibleScene) =>
+      visibleScene == null ||
+      visibleScene.overlaps(item.rect) ||
+      item.id == widget.delegate.editingNodeId;
 
   /// 视口在画布坐标系中的范围，四周外扩避免平移时边缘节点闪烁
   ///
@@ -1456,6 +1514,291 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     );
   }
 
+  /// 布局变化时识别单个主题的展开/收起，生成整张导图的过渡快照
+  void _prepareToggleTransition(
+    MindMapLayout? previous,
+    MindMapLayout? layout,
+    List<Color> branchColors,
+  ) {
+    if (previous == null || layout == null || identical(previous, layout)) return;
+
+    // 只处理单个主题的切换；整体展开/收起等批量变化不做逐个动效
+    ({String nodeId, bool expanding})? toggle;
+    for (final item in layout.nodes) {
+      final MindMapNodeLayout? before = previous.byId[item.id];
+      if (before == null || before.isExpanded == item.isExpanded) continue;
+      if (toggle != null) return;
+      toggle = (nodeId: item.id, expanding: item.isExpanded);
+    }
+    if (toggle == null) return;
+
+    List<MindMapNodeLayout> exiting = const [];
+    if (!toggle.expanding) {
+      exiting = [
+        for (final item in previous.nodes)
+          if (!layout.byId.containsKey(item.id) &&
+              _isInSubtree(item, toggle.nodeId, previous.byId))
+            item,
+      ];
+      if (exiting.isEmpty) return;
+    }
+    final Set<String> exitingIds = {for (final item in exiting) item.id};
+
+    _startToggleTransition(
+      _ToggleTransition(
+        previous: previous,
+        layout: layout,
+        anchorNode: layout.byId[toggle.nodeId],
+        exitingEdges: [
+          for (final edge in previous.edges)
+            if (exitingIds.contains(edge.child.id)) edge,
+        ],
+        exitingCards: [
+          for (final item in exiting)
+            (
+              rect: item.rect,
+              // 有附加内容的卡片按原高度撑住，收起时轮廓不跳变
+              child: SizedBox(
+                height: item.rect.height,
+                child: _buildPreviewCard(item, branchColors),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _startToggleTransition(_ToggleTransition transition) {
+    _toggleTransition = transition;
+    _toggleController.forward(from: 0);
+  }
+
+  /// 中断并清空折叠/展开动效
+  void _clearToggleTransition() {
+    if (_toggleTransition == null) return;
+    _toggleController.stop();
+    _toggleTransition = null;
+  }
+
+  /// 节点在进度 [p] 时的矩形：旧节点在布局间插值，新节点从旧布局的折叠按钮处展开
+  Rect _transitionRect(MindMapNodeLayout item, double p) {
+    final _ToggleTransition? transition = _toggleTransition;
+    if (transition == null) return item.rect;
+    final MindMapNodeLayout? before = transition.previous.byId[item.id];
+    if (before != null) return Rect.lerp(before.rect, item.rect, p)!;
+    final Rect start = _smallRectAt(
+      _toggleAnchorIn(transition.previous),
+      item.rect,
+      _enterScaleFrom,
+    );
+    return Rect.lerp(start, item.rect, p)!;
+  }
+
+  /// 收起中的节点在进度 [p] 时的矩形：从原位缩向新布局的折叠按钮
+  Rect _exitRect(Rect rect, double p) {
+    final Rect end = _smallRectAt(
+      _toggleAnchorIn(_toggleTransition!.layout),
+      rect,
+      _exitScaleFrom,
+    );
+    return Rect.lerp(rect, end, p)!;
+  }
+
+  /// 切换主题在指定布局中的折叠按钮圆心
+  Offset _toggleAnchorIn(MindMapLayout layout) {
+    final MindMapNodeLayout? anchorNode = _toggleTransition?.anchorNode;
+    final MindMapNodeLayout? node = anchorNode == null ? null : layout.byId[anchorNode.id];
+    return node == null ? Offset.zero : _toggleAnchor(node);
+  }
+
+  /// 以 [anchor] 为中心、按 [scale] 缩小的矩形
+  Rect _smallRectAt(Offset anchor, Rect target, double scale) => Rect.fromCenter(
+    center: anchor,
+    width: target.width * scale,
+    height: target.height * scale,
+  );
+
+  /// 折叠按钮圆心：卡片朝外一侧边缘、文字垂直居中处
+  Offset _toggleAnchor(MindMapNodeLayout node) => Offset(
+    node.isLeft ? node.rect.left : node.rect.right,
+    node.rect.top + node.textRect.top + node.textRect.height / 2,
+  );
+
+  /// 卡片保持布局尺寸，只按 [visual] 平移缩放，避免动画中文字重排
+  Widget _transitionVisual(Rect base, Rect visual, Widget child) {
+    if (base.width <= 0) return child;
+    return Transform.translate(
+      offset: visual.topLeft - base.topLeft,
+      child: Transform.scale(
+        scale: visual.width / base.width,
+        alignment: null,
+        origin: Offset.zero,
+        child: child,
+      ),
+    );
+  }
+
+  /// 节点是否位于 [ancestorId] 的子树内
+  bool _isInSubtree(
+    MindMapNodeLayout item,
+    String ancestorId,
+    Map<String, MindMapNodeLayout> byId,
+  ) {
+    String current = item.parentId;
+    while (current.isNotEmpty) {
+      if (current == ancestorId) return true;
+      final MindMapNodeLayout? parent = byId[current];
+      if (parent == null) return false;
+      current = parent.parentId;
+    }
+    return false;
+  }
+
+  /// 动效中的卡片：已存在的节点滑动补位，新节点围绕父主题的折叠按钮缩放展开
+  List<Widget> _buildTransitionNodes(
+    MindMapLayout layout,
+    List<Color> branchColors,
+    Rect? visibleScene,
+  ) {
+    final _ToggleTransition transition = _toggleTransition!;
+    final List<Widget> widgets = [];
+    for (final item in layout.nodes) {
+      if (!_isNodeOnScreen(item, visibleScene)) continue;
+      final bool entering = !transition.previous.byId.containsKey(item.id);
+      widgets.add(
+        _AnimatedNodePosition(
+          key: ValueKey<String>(item.id),
+          left: item.rect.left,
+          top: item.rect.top,
+          width: item.rect.width,
+          duration: _reflowDuration,
+          curve: _reflowCurve,
+          driver: _toggleController,
+          rectAt: entering ? (_) => item.rect : (p) => _transitionRect(item, p),
+          visualAt: entering ? (p) => _transitionRect(item, p) : null,
+          fadeIn: entering,
+          child: _buildNode(item, branchColors),
+        ),
+      );
+    }
+    return widgets;
+  }
+
+  /// 动效中的连线：与卡片共用同一进度，两端同时插值
+  Widget _buildTransitionEdges(
+    MindMapLayout layout,
+    List<Color> branchColors,
+    Rect? visibleScene,
+  ) {
+    return Positioned.fill(
+      child: AnimatedBuilder(
+        animation: _toggleController,
+        builder: (context, _) => CustomPaint(
+          painter: MindMapConnectionPainter(
+            edges: _buildTransitionEdgePaints(
+              layout,
+              branchColors,
+              _reflowCurve.transform(_toggleController.value),
+              visibleScene,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 收起时子卡片连同连线一起收进折叠按钮并淡出
+  Widget _buildTransitionGhosts() {
+    final _ToggleTransition transition = _toggleTransition!;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _toggleController,
+          builder: (context, _) {
+            final double t = _reflowCurve.transform(_toggleController.value);
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (final card in transition.exitingCards)
+                  Positioned(
+                    left: card.rect.left,
+                    top: card.rect.top,
+                    width: card.rect.width,
+                    child: Opacity(
+                      opacity: 1 - t,
+                      child: _transitionVisual(
+                        card.rect,
+                        _exitRect(card.rect, t),
+                        card.child,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// 动效期间的折叠按钮：新节点浮现后再出现，其余按钮随卡片平移
+  List<Widget> _buildTransitionToggles(MindMapLayout layout, Rect? visibleScene) {
+    final _ToggleTransition transition = _toggleTransition!;
+    return [
+      for (final item in layout.nodes)
+        if (_isNodeOnScreen(item, visibleScene) &&
+            transition.previous.byId.containsKey(item.id) &&
+            _isToggleVisible(item))
+          _positionedToggle(item),
+    ];
+  }
+
+  /// 动效连线：两端按同一进度插值，收起中的旧连线同步淡出
+  List<MindMapEdgePaint> _buildTransitionEdgePaints(
+    MindMapLayout layout,
+    List<Color> colors,
+    double p,
+    Rect? visibleScene,
+  ) {
+    final _ToggleTransition transition = _toggleTransition!;
+    final List<MindMapEdgePaint> result = [];
+    for (final edge in layout.edges) {
+      if (visibleScene != null &&
+          !edge.parent.rect.expandToInclude(edge.child.rect).overlaps(visibleScene)) {
+        continue;
+      }
+      final Color color = colors[edge.child.branchIndex % colors.length];
+      // 新连线随卡片一起从折叠按钮处淡入，避免起点先以一段实线闪现
+      final bool entering = !transition.previous.byId.containsKey(edge.child.id);
+      result.add(
+        MindMapEdgePaint(
+          parentRect: _transitionRect(edge.parent, p),
+          childRect: _transitionRect(edge.child, p),
+          isLeft: edge.child.isLeft,
+          color: entering ? color.withValues(alpha: p) : color,
+          width: edge.parent.depth == 0 ? 2.0 : 1.4,
+          elbow: edge.child.depth >= 2,
+          groupKey: 'p-${edge.parent.id}',
+        ),
+      );
+    }
+    for (final edge in transition.exitingEdges) {
+      final MindMapNodeLayout? parent = layout.byId[edge.parent.id];
+      result.add(
+        MindMapEdgePaint(
+          parentRect: parent != null ? _transitionRect(parent, p) : _exitRect(edge.parent.rect, p),
+          childRect: _exitRect(edge.child.rect, p),
+          isLeft: edge.child.isLeft,
+          color: colors[edge.child.branchIndex % colors.length].withValues(alpha: 1 - p),
+          width: edge.parent.depth == 0 ? 2.0 : 1.4,
+          elbow: edge.child.depth >= 2,
+          groupKey: 'exit-${edge.parent.id}',
+        ),
+      );
+    }
+    return result;
+  }
+
   Widget _buildControls(MindMapLayout layout) {
     return Material(
       color: widget.colorScheme.surface,
@@ -1912,6 +2255,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     _restoreEditorTimer?.cancel();
     _stopOffsetAnimation();
+    _clearToggleTransition();
     final Offset viewportPoint = box.globalToLocal(globalPosition);
     final Set<String> ids = _descendantIds(nodeId, layout)..add(nodeId);
 
@@ -2283,7 +2627,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     );
   }
 
-  /// 监听当前编辑主题的输入框焦点，移动端聚焦时放大并居中该主题
+  /// 监听当前编辑主题的输入框焦点
   void _syncEditingFocusNode() {
     final String? id = PlatformCapabilities.isMobile ? widget.delegate.editingNodeId : null;
     final FocusNode? node = id == null ? null : widget.delegate.focusNodeFor(id);
@@ -2299,35 +2643,36 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     if (_editingFocusNode?.hasFocus ?? false) _scheduleEditingNodeFocus();
   }
 
-  /// 帧末再定位：焦点可能先于输入框挂载到达
+  /// 在下一帧执行聚焦定位
   void _scheduleEditingNodeFocus({bool zoom = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusEditingNode(zoom: zoom);
     });
   }
 
-  /// 把正在编辑的主题放大并居中到当前可见区域，避免被输入法遮挡
-  ///
-  /// 键盘弹出时视口逐帧变矮，重复调用只平移即可让卡片跟随可见区域。
+  /// 把正在编辑的主题放大并居中到当前可见区域
   void _focusEditingNode({required bool zoom}) {
     final String? id = widget.delegate.editingNodeId;
     final MindMapNodeLayout? node = id == null ? null : _lastLayout?.byId[id];
     final Size viewport = _viewportSize;
     if (node == null || viewport.isEmpty) return;
-    // 帧末回调可能晚于失焦，退编辑后不再移动画布
+    // 失焦后不再移动画布
     if (!(_editingFocusNode?.hasFocus ?? false)) return;
 
-    double scale = _scale;
+    // 动画进行中取目标比例，否则取当前比例
+    double scale = _offsetController.isAnimating ? _scaleTo : _scale;
+    double? targetScale;
     if (zoom && scale < _editFocusScale) {
-      // 卡片过宽时按视口宽度收住放大比例，保证整张卡片都能看到
+      // 卡片过宽时按视口宽度收住
       final double fitWidth = (viewport.width - _editFocusMargin * 2) / node.rect.width;
       scale = math.min(_editFocusScale, math.max(scale, fitWidth));
+      targetScale = scale;
     }
     final Offset offset = Offset(
       viewport.width / 2 - node.rect.center.dx * scale,
       viewport.height / 2 - node.rect.center.dy * scale,
     );
-    _animateOffsetTo(offset, scale: scale);
+    _animateOffsetTo(offset, scale: targetScale);
   }
 
   /// 把画布居中到指定节点（查找替换与全文搜索定位）
@@ -2445,12 +2790,21 @@ class _MindMapScaleGestureRecognizer extends ScaleGestureRecognizer {
 /// 节点位置动画：只对左上角做隐式动画，宽度立即生效
 ///
 /// 位置动画与画布补正同曲线同时长，重排时锚点节点在屏幕上保持不动。
+/// [driver] 非空时位置改由共享进度驱动，用于折叠/展开时整张导图的统一过渡。
 class _AnimatedNodePosition extends StatefulWidget {
   final double left;
   final double top;
   final double width;
   final Duration duration;
   final Curve curve;
+  final Animation<double>? driver;
+  final Rect Function(double progress)? rectAt;
+
+  /// 过渡中卡片的实际绘制矩形（相对 [rectAt] 平移缩放），用于新节点从折叠按钮展开
+  final Rect Function(double progress)? visualAt;
+
+  /// 过渡中作为新出现的节点淡入
+  final bool fadeIn;
   final Widget child;
 
   const _AnimatedNodePosition({
@@ -2460,6 +2814,10 @@ class _AnimatedNodePosition extends StatefulWidget {
     required this.width,
     required this.duration,
     required this.curve,
+    this.driver,
+    this.rectAt,
+    this.visualAt,
+    this.fadeIn = false,
     required this.child,
   });
 
@@ -2486,6 +2844,13 @@ class _AnimatedNodePositionState extends State<_AnimatedNodePosition>
     super.didUpdateWidget(oldWidget);
     _controller.duration = widget.duration;
     final Offset target = Offset(widget.left, widget.top);
+    // 整图过渡期间位置由共享进度决定，隐式动画停在终态，结束后无缝衔接
+    if (widget.driver != null) {
+      _controller.stop();
+      _from = target;
+      _to = target;
+      return;
+    }
     if (target == _to) return;
     if (widget.duration == Duration.zero) {
       _controller.stop();
@@ -2510,6 +2875,38 @@ class _AnimatedNodePositionState extends State<_AnimatedNodePosition>
 
   @override
   Widget build(BuildContext context) {
+    final Animation<double>? driver = widget.driver;
+    if (driver != null) {
+      return AnimatedBuilder(
+        animation: driver,
+        builder: (context, child) {
+          final double t = widget.curve.transform(driver.value);
+          final Rect rect = widget.rectAt!(t);
+          Widget content = child!;
+          final Rect? visual = widget.visualAt?.call(t);
+          if (visual != null && rect.width > 0) {
+            // 布局矩形保持不变，只把绘制结果平移缩放到动效位置，避免文字重排
+            content = Transform.translate(
+              offset: visual.topLeft - rect.topLeft,
+              child: Transform.scale(
+                scale: visual.width / rect.width,
+                alignment: null,
+                origin: Offset.zero,
+                child: content,
+              ),
+            );
+          }
+          if (widget.fadeIn) content = Opacity(opacity: t, child: content);
+          return Positioned(
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            child: content,
+          );
+        },
+        child: widget.child,
+      );
+    }
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) => Positioned(

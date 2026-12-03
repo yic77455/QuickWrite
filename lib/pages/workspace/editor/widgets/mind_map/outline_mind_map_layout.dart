@@ -548,11 +548,13 @@ MindMapLayout _placeMindMap(
   double leftTop = MindMapLayoutConfig.padding + (contentHeight - leftHeight) / 2;
   for (final root in leftRoots) {
     _assignY(root, leftTop);
+    _centerRootInSlot(root, leftTop);
     leftTop += root.subtreeHeight + MindMapLayoutConfig.branchGap;
   }
   double rightTop = MindMapLayoutConfig.padding + (contentHeight - rightHeight) / 2;
   for (final root in rightRoots) {
     _assignY(root, rightTop);
+    _centerRootInSlot(root, rightTop);
     rightTop += root.subtreeHeight + MindMapLayoutConfig.branchGap;
   }
 
@@ -1008,6 +1010,14 @@ void _assignY(_MeasureNode node, double top) {
       ? centers[middle]
       : (centers[middle - 1] + centers[middle]) / 2;
   node.top = math.max(top, targetCenter - node.size.height / 2);
+}
+
+/// 一级主题在自己的槽位内垂直居中
+///
+/// 子主题高度不一致时，按中间子主题对齐会让一级主题偏离槽位中心，
+/// 与标题的连线呈现明显的弯曲；居中后连线保持水平。
+void _centerRootInSlot(_MeasureNode root, double slotTop) {
+  root.top = slotTop + (root.subtreeHeight - root.size.height) / 2;
 }
 
 /// 按父节点边缘加固定间距分配横坐标，使每层连接线长度一致
