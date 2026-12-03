@@ -2226,6 +2226,10 @@ class _CodeLineEditingCache {
         _node.value.codeLines.equals(value.codeLines)) {
       if (_node.value.composing.isValid) {
         _node.value = value;
+        // 组合提交后正文可能不再变化，但光标随提交移动，同样影响下次撤销的还原位置
+        if (!value.composing.isValid) {
+          _pendingSelectionBefore = value.selection;
+        }
       } else {
         _pendingSelectionBefore = value.selection;
       }
@@ -2244,8 +2248,10 @@ class _CodeLineEditingCache {
       _appendNewNode();
       return;
     }
-    // 与上一条记录同属一次编辑（如连续键入），直接更新该记录的快照
+    // 与上一条记录同属一次编辑（如连续键入），直接更新该记录的快照；
+    // 同步选区，否则下一次操作记录的操作前选区会停留在旧光标处
     _node.value = value;
+    _pendingSelectionBefore = value.selection;
   }
 
   void _appendNewNode() {
