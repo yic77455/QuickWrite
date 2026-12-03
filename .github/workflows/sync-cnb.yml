@@ -17,7 +17,7 @@ jobs:
       - name: Sync to CNB Repository
         uses: docker://tencentcom/git-sync
         env:
-          PLUGIN_TARGET_URL: "https://cnb.cool/yic77455/QuickWrite/quick-write.git"
+          PLUGIN_TARGET_URL: "https://cnb.cool/yic77455/QuickWrite.git"
           PLUGIN_AUTH_TYPE: "https"
           PLUGIN_USERNAME: "cnb"
           PLUGIN_PASSWORD: ${{ secrets.GIT_PASSWORD }}
