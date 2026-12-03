@@ -8,6 +8,7 @@ import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/providers/bookshelf_provider.dart';
 import 'package:quick_write/core/services/cloud_sync/cloud_sync_service.dart';
 import 'package:quick_write/core/services/data_integrity_service.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 显示数据完整性校验结果对话框
@@ -32,7 +33,10 @@ Future<bool> showIntegrityCheckDialog(
     context: context,
     title: '数据完整性校验',
     width: 480,
-    height: 500,
+    // 移动端问题列表是主要内容，占满可用高度以获得更大的滚动区域
+    height: PlatformCapabilities.isMobile
+        ? MediaQuery.sizeOf(context).height
+        : 500,
     barrierDismissible: false,
     content: _IntegrityCheckDialogContent(
       isar: isar,
@@ -178,15 +182,20 @@ class _IntegrityCheckDialogContentState
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bool isMobile = PlatformCapabilities.isMobile;
+    // 移动端收紧留白，把有限高度尽量留给问题列表
+    final double blockGap = isMobile ? 12 : 16;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      padding: isMobile
+          ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+          : const EdgeInsets.fromLTRB(20, 16, 20, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 说明文字
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: EdgeInsets.all(isMobile ? 10 : 12),
             decoration: BoxDecoration(
               color: colorScheme.primaryContainer.withValues(alpha: 0.3),
               borderRadius: BorderRadius.circular(8),
@@ -197,7 +206,9 @@ class _IntegrityCheckDialogContentState
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    '检测到数据库与本地文件存在不一致，可能是文件被手动删除或移动导致的。请确认处理方案：',
+                    isMobile
+                        ? '检测到数据库与本地文件不一致，请确认处理方案：'
+                        : '检测到数据库与本地文件存在不一致，可能是文件被手动删除或移动导致的。请确认处理方案：',
                     style: context.bodyMedium?.copyWith(
                       color: colorScheme.onSurface.withValues(alpha: 0.8),
                     ),
@@ -206,15 +217,15 @@ class _IntegrityCheckDialogContentState
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: blockGap),
 
           // 云端恢复提示（已连接云服务且存在可恢复内容时展示）
           if (_canRestoreFromCloud) ...[
             _buildCloudRestoreNotice(colorScheme),
-            const SizedBox(height: 16),
+            SizedBox(height: blockGap),
           ],
 
-          // 问题列表
+          // 问题列表：唯一的滚动区域，按剩余空间伸展
           Expanded(
             child: SingleChildScrollView(
               child: Column(
@@ -232,7 +243,7 @@ class _IntegrityCheckDialogContentState
                     const SizedBox(height: 8),
                     ...widget.result.missingFolderBooks.map((book) =>
                         _buildBookCheckbox(colorScheme, book)),
-                    const SizedBox(height: 16),
+                    SizedBox(height: blockGap),
                   ],
 
                   // 丢失文件的章节
@@ -248,7 +259,7 @@ class _IntegrityCheckDialogContentState
                     ...widget.result.missingFileChapters.entries.expand(
                         (entry) => entry.value.map((info) =>
                             _buildChapterItem(colorScheme, info))),
-                    const SizedBox(height: 16),
+                    SizedBox(height: blockGap),
                   ],
 
                   // 孤儿章节
@@ -268,13 +279,12 @@ class _IntegrityCheckDialogContentState
               ),
             ),
           ),
-
-          const SizedBox(height: 16),
+          SizedBox(height: blockGap),
 
           // 清理风险警告（已连接云服务时展示）
           if (_isCloudConnected) ...[
             _buildCleanupWarning(colorScheme),
-            const SizedBox(height: 12),
+            SizedBox(height: isMobile ? 8 : 12),
           ],
 
           // 状态信息
@@ -312,48 +322,62 @@ class _IntegrityCheckDialogContentState
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: blockGap),
           ],
 
-          // 底部按钮
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                // 回传 false 表示稍后处理，重新进入界面时会再次提示
-                onPressed: _isProcessing ? null : () => Navigator.of(context).pop(false),
-                child: Text(_isCloudConnected ? '稍后处理' : '跳过'),
-              ),
-              const SizedBox(width: 12),
-              // 已连接云服务时清理为破坏性操作，按钮改用警示样式
-              if (_isCloudConnected)
-                OutlinedButton(
-                  onPressed: _isProcessing ||
-                          (_selectedBookUuids.isEmpty &&
-                              widget.result.missingFileChapters.isEmpty &&
-                              widget.result.orphanChapters.isEmpty)
-                      ? null
-                      : _performCleanup,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colorScheme.error,
-                    side: BorderSide(color: colorScheme.error),
-                  ),
-                  child: const Text('确认清理'),
-                )
-              else
-                FilledButton(
-                  onPressed: _isProcessing ||
-                          (_selectedBookUuids.isEmpty &&
-                              widget.result.missingFileChapters.isEmpty &&
-                              widget.result.orphanChapters.isEmpty)
-                      ? null
-                      : _performCleanup,
-                  child: const Text('确认清理'),
-                ),
-            ],
-          ),
+          _buildActions(colorScheme, isMobile),
         ],
       ),
+    );
+  }
+
+  /// 构建底部操作按钮
+  ///
+  /// 移动端按钮等宽铺满，扩大触摸区域
+  Widget _buildActions(ColorScheme colorScheme, bool isMobile) {
+    final bool canCleanup = !_isProcessing &&
+        (_selectedBookUuids.isNotEmpty ||
+            widget.result.missingFileChapters.isNotEmpty ||
+            widget.result.orphanChapters.isNotEmpty);
+
+    final Widget skipButton = TextButton(
+      // 回传 false 表示稍后处理，重新进入界面时会再次提示
+      onPressed: _isProcessing ? null : () => Navigator.of(context).pop(false),
+      child: Text(_isCloudConnected ? '稍后处理' : '跳过'),
+    );
+
+    // 已连接云服务时清理为破坏性操作，按钮改用警示样式
+    final Widget cleanupButton = _isCloudConnected
+        ? OutlinedButton(
+            onPressed: canCleanup ? _performCleanup : null,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: colorScheme.error,
+              side: BorderSide(color: colorScheme.error),
+            ),
+            child: const Text('确认清理'),
+          )
+        : FilledButton(
+            onPressed: canCleanup ? _performCleanup : null,
+            child: const Text('确认清理'),
+          );
+
+    if (isMobile) {
+      return Row(
+        children: [
+          Expanded(child: skipButton),
+          const SizedBox(width: 12),
+          Expanded(child: cleanupButton),
+        ],
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        skipButton,
+        const SizedBox(width: 12),
+        cleanupButton,
+      ],
     );
   }
 
@@ -391,7 +415,10 @@ class _IntegrityCheckDialogContentState
   }
 
   /// 构建书籍复选框
+  ///
+  /// 移动端隐藏 UUID 副标题，避免占用纵向空间
   Widget _buildBookCheckbox(ColorScheme colorScheme, BookModel book) {
+    final bool isMobile = PlatformCapabilities.isMobile;
     return CheckboxListTile(
       value: _selectedBookUuids.contains(book.uuid),
       onChanged: _isProcessing
@@ -409,19 +436,22 @@ class _IntegrityCheckDialogContentState
         book.title,
         style: context.titleSmall,
       ),
-      subtitle: Text(
-        'UUID: ${book.uuid.substring(0, 8)}...',
-        style: context.labelSmall?.copyWith(
-          color: colorScheme.onSurface.withValues(alpha: 0.5),
-        ),
-      ),
+      subtitle: isMobile
+          ? null
+          : Text(
+              'UUID: ${book.uuid.substring(0, 8)}...',
+              style: context.labelSmall?.copyWith(
+                color: colorScheme.onSurface.withValues(alpha: 0.5),
+              ),
+            ),
       dense: true,
-      contentPadding: const EdgeInsets.only(left: 12, right: 12),
+      contentPadding: EdgeInsets.only(left: isMobile ? 0 : 12, right: 12),
     );
   }
 
   /// 构建章节项
   Widget _buildChapterItem(ColorScheme colorScheme, MissingChapterInfo info) {
+    final bool isMobile = PlatformCapabilities.isMobile;
     return ListTile(
       leading: Icon(
         Icons.article_outlined,
@@ -438,12 +468,15 @@ class _IntegrityCheckDialogContentState
           final lastParts = parts.length > 3 ? parts.skip(parts.length - 3).toList() : parts;
           return lastParts.join(Platform.pathSeparator);
         }()}',
+        // 移动端路径压缩为单行，避免长路径把列表项撑高
+        maxLines: isMobile ? 1 : null,
+        overflow: isMobile ? TextOverflow.ellipsis : null,
         style: context.labelSmall?.copyWith(
           color: colorScheme.onSurface.withValues(alpha: 0.5),
         ),
       ),
       dense: true,
-      contentPadding: const EdgeInsets.only(left: 28, right: 12),
+      contentPadding: EdgeInsets.only(left: isMobile ? 16 : 28, right: 12),
     );
   }
 
@@ -472,8 +505,41 @@ class _IntegrityCheckDialogContentState
 
   /// 构建云端恢复提示
   ///
-  /// 引导用户优先从云端补齐缺失的书籍文件夹与章节文件，并提供恢复入口
+  /// 引导用户优先从云端补齐缺失的书籍文件夹与章节文件，并提供恢复入口；
+  /// 移动端压缩为单行提示 + 恢复按钮，节省纵向空间
   Widget _buildCloudRestoreNotice(ColorScheme colorScheme) {
+    if (PlatformCapabilities.isMobile) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+        decoration: BoxDecoration(
+          color: colorScheme.tertiaryContainer.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.cloud_download_outlined,
+              size: 18,
+              color: colorScheme.tertiary,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '云端有备份，可从云端恢复缺失内容。',
+                style: context.bodyMedium?.copyWith(
+                  color: colorScheme.onSurface.withValues(alpha: 0.85),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: _isProcessing ? null : _restoreFromCloud,
+              child: const Text('从云端恢复'),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -517,8 +583,24 @@ class _IntegrityCheckDialogContentState
 
   /// 构建清理风险警告
   ///
-  /// 说明清理会删除数据库记录且删除会被同步到云端，并提示缺失章节与无主章节无法选择性保留
+  /// 说明清理会删除数据库记录且删除会被同步到云端，并提示缺失章节与无主章节无法选择性保留；
+  /// 移动端压缩为一行提示，避免长段落占用列表空间
   Widget _buildCleanupWarning(ColorScheme colorScheme) {
+    if (PlatformCapabilities.isMobile) {
+      return Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 16, color: colorScheme.error),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '清理会删除记录并同步到云端，操作不可逆。',
+              style: context.bodySmall?.copyWith(color: colorScheme.error),
+            ),
+          ),
+        ],
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
