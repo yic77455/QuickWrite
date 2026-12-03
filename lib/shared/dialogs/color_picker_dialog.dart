@@ -117,7 +117,8 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
               maxLength: 6,
               inputFormatters: [
                 UpperCaseTextFormatter(),
-                FilteringTextInputFormatter.allow(RegExp(kValidHexPattern)),
+                // 仅保留十六进制字符，粘贴带 # 的色值时自动去除 #
+                FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
               ],
               decoration: InputDecoration(
                 isDense: true,
