@@ -1,0 +1,107 @@
+name: Sync Release to CNB
+
+# GitHub Release 发布后把同名 Release 和全部安装包同步到 CNB
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download GitHub release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir -p release-assets
+          gh release download "$TAG" --repo yic77455/QuickWrite --dir release-assets
+
+      - name: Sync to CNB Release
+        env:
+          CNB_TOKEN: ${{ secrets.GIT_PASSWORD }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+
+          token = os.environ['CNB_TOKEN']
+          tag = os.environ['TAG']
+          base = 'https://api.cnb.cool/yic77455/QuickWrite/-/releases'
+          headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
+
+          def api(method, url, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(url, data=data, method=method, headers=headers)
+              with urllib.request.urlopen(req, timeout=120) as r:
+                  raw = r.read()
+                  return json.loads(raw) if raw else {}
+
+          # 同 tag 已存在时先删除，保证重复发布幂等
+          try:
+              old = api('GET', f'{base}/tags/{tag}')
+              api('DELETE', f'{base}/{old["id"]}')
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+
+          release = api('POST', base, {
+              'tag_name': tag,
+              'name': os.environ.get('RELEASE_NAME') or tag,
+              'body': os.environ.get('RELEASE_BODY') or '',
+              'target_commitish': 'main',
+              'prerelease': False,
+              'make_latest': 'true',
+          })
+          rid = release['id']
+
+          for fname in sorted(os.listdir('release-assets')):
+              path = os.path.join('release-assets', fname)
+              up = api('POST', f'{base}/{rid}/asset-upload-url', {
+                  'asset_name': fname,
+                  'size': os.path.getsize(path),
+                  'overwrite': True,
+                  'ttl': 0,
+              })
+              with open(path, 'rb') as f:
+                  req = urllib.request.Request(up['upload_url'], data=f.read(), method='PUT')
+                  urllib.request.urlopen(req, timeout=600).close()
+              req = urllib.request.Request(up['verify_url'], data=b'', method='POST', headers=headers)
+              urllib.request.urlopen(req, timeout=120).close()
+
+          # version.json 供应用匿名读取检查更新，格式与 GitHub release 一致
+          detail = api('GET', f'{base}/{rid}')
+          version_json = {
+              'tag_name': tag,
+              'body': os.environ.get('RELEASE_BODY') or '',
+              'assets': [
+                  {
+                      'name': a['name'],
+                      'browser_download_url': a['browser_download_url'],
+                      'size': a['size'],
+                  }
+                  for a in detail.get('assets', [])
+              ],
+          }
+          with open('version.json', 'w', encoding='utf-8') as f:
+              json.dump(version_json, f, ensure_ascii=False)
+          print('synced assets:', [a['name'] for a in version_json['assets']])
+          PY
+
+      - name: Push version.json to CNB repo
+        env:
+          CNB_TOKEN: ${{ secrets.GIT_PASSWORD }}
+        run: |
+          git clone --depth 1 -b main "https://cnb:${CNB_TOKEN}@cnb.cool/yic77455/QuickWrite.git" cnb-repo
+          cp version.json cnb-repo/
+          cd cnb-repo
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git add version.json
+          git diff --cached --quiet || git commit -m "chore: sync version.json"
+          git push

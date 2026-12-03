@@ -2,7 +2,8 @@ name: Release QuickWrite
 
 # 打 v 开头的 tag 即触发发版；也支持在 Actions 页面手动指定已有 tag 重跑。
 # 产物先生成 GitHub 草稿 Release，人工确认文案后再 Publish；
-# Publish 事件会触发 sync-gitee-release.yml 把同一份 Release 同步到 Gitee。
+# Publish 事件会触发 sync-cnb-release.yml 把 Release 和安装包同步到 CNB，
+# 并推送 version.json 供应用检查更新。
 on:
   push:
     tags:

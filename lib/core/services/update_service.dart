@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
@@ -103,29 +104,26 @@ class UpdateCancelToken {
 /// 应用更新服务
 ///
 /// 通过发布仓库 API 检查最新版本，并支持下载当前平台对应的安装包。
-/// 优先使用 Gitee，国内访问更快更稳定，无法连接时自动切换到 GitHub 兜底。
+/// 优先使用 CNB，无法连接时自动切换到 GitHub 兜底。
 class UpdateService {
   UpdateService._();
 
   /// 仓库所有者
   static const String _owner = 'yic77455';
 
-  /// Gitee 仓库名称
-  static const String _giteeRepo = 'quick-write';
-
-  /// GitHub 仓库名称
+  /// GitHub 仓库名称（CNB 沿用同名仓库）
   static const String _githubRepo = 'QuickWrite';
 
   /// 版本发布页地址
-  static const String releasesPageUrl = 'https://github.com/$_owner/$_githubRepo/releases';
+  static const String releasesPageUrl = 'https://cnb.cool/$_owner/$_githubRepo/-/releases';
 
   /// 更新源列表
   ///
-  /// 按优先级排序：优先 Gitee，无法连接时自动切换到 GitHub 兜底
+  /// 按优先级排序：优先 CNB，无法连接时自动切换到 GitHub 兜底
   static const List<_UpdateSource> _sources = [
     _UpdateSource(
-      name: 'Gitee',
-      latestApi: 'https://gitee.com/api/v5/repos/$_owner/$_giteeRepo/releases/latest',
+      name: 'CNB',
+      latestApi: 'https://cnb.cool/$_owner/$_githubRepo/-/git/raw/main/version.json',
     ),
     _UpdateSource(
       name: 'GitHub',
@@ -154,9 +152,7 @@ class UpdateService {
 
     for (final source in _sources) {
       try {
-        final response = await _requestLatest(source);
-        final data = response.data;
-        if (data == null) throw const UpdateException('未获取到版本信息');
+        final data = await _requestLatest(source);
         return _buildResult(source, data, currentVersion);
       } on UpdateException catch (e) {
         lastError = e;
@@ -187,14 +183,26 @@ class UpdateService {
   }
 
   /// 请求指定更新源的最新发布
-  static Future<Response<Map<String, dynamic>>> _requestLatest(_UpdateSource source) async {
+  ///
+  /// CNB 的 raw 直链返回 text/plain，需手动解码
+  static Future<Map<String, dynamic>> _requestLatest(_UpdateSource source) async {
     try {
-      return await _apiDio.get<Map<String, dynamic>>(
+      final response = await _apiDio.get<dynamic>(
         source.latestApi,
         options: Options(headers: source.headers),
       );
+      final data = response.data;
+      if (data is String) {
+        final decoded = jsonDecode(data);
+        if (decoded is Map<String, dynamic>) return decoded;
+      } else if (data is Map<String, dynamic>) {
+        return data;
+      }
+      throw const UpdateException('版本信息格式错误');
     } on DioException catch (e) {
       throw UpdateException(_describeError(e));
+    } on FormatException {
+      throw const UpdateException('版本信息格式错误');
     }
   }
 
@@ -204,30 +212,40 @@ class UpdateService {
   ///
   /// [asset] 待下载的发布资产；[onProgress] 为进度回调（0~1，总大小未知时传 null）；
   /// [cancelToken] 可用于中止下载。返回下载完成后的本地文件路径；
-  /// 当前源下载失败时自动改用其他源的同名资产重试；
+  /// 依次尝试 CNB、GitHub，Gitee 不提供安装包下载；
   /// 失败抛出 [UpdateException]，被中止抛出 [UpdateCancelledException]
   static Future<String> downloadAsset(
     UpdateAsset asset, {
     void Function(double? progress)? onProgress,
     UpdateCancelToken? cancelToken,
   }) async {
-    try {
-      return await _downloadToFile(asset, onProgress: onProgress, cancelToken: cancelToken);
-    } on UpdateException {
-      // 当前源不可用时，改用其他源的同名资产重试
-      final fallback = await _resolveFallbackAsset(asset);
-      if (fallback == null) rethrow;
-      return await _downloadToFile(fallback, onProgress: onProgress, cancelToken: cancelToken);
+    final tag = RegExp(r'/releases/download/([^/]+)/')
+        .firstMatch(asset.downloadUrl)
+        ?.group(1);
+    if (tag == null) throw const UpdateException('无法解析安装包版本，请手动下载');
+
+    UpdateException? lastError;
+    for (final url in [
+      'https://cnb.cool/$_owner/$_githubRepo/-/releases/download/$tag/${asset.name}',
+      'https://github.com/$_owner/$_githubRepo/releases/download/$tag/${asset.name}',
+    ]) {
+      try {
+        return await _downloadUrl(url, asset.name, onProgress: onProgress, cancelToken: cancelToken);
+      } on UpdateException catch (e) {
+        lastError = e;
+      }
     }
+    throw lastError ?? const UpdateException('下载失败，请稍后重试');
   }
 
-  /// 将资产下载到本地并返回保存路径
-  static Future<String> _downloadToFile(
-    UpdateAsset asset, {
+  /// 将指定地址的资产下载到本地并返回保存路径
+  static Future<String> _downloadUrl(
+    String url,
+    String fileName, {
     void Function(double? progress)? onProgress,
     UpdateCancelToken? cancelToken,
   }) async {
-    final savePath = await _resolveSavePath(asset.name);
+    final savePath = await _resolveSavePath(fileName);
 
     final downloadDio = Dio(
       BaseOptions(
@@ -239,7 +257,7 @@ class UpdateService {
 
     try {
       await downloadDio.download(
-        asset.downloadUrl,
+        url,
         savePath,
         cancelToken: cancelToken?.raw,
         onReceiveProgress: (received, total) {
@@ -252,26 +270,6 @@ class UpdateService {
     }
 
     return savePath;
-  }
-
-  /// 在其他更新源中查找与 [asset] 同名的资产
-  ///
-  /// 供下载兜底使用：找不到或源不可用时返回 null
-  static Future<UpdateAsset?> _resolveFallbackAsset(UpdateAsset asset) async {
-    for (final source in _sources) {
-      if (source.name == asset.sourceName) continue;
-      try {
-        final response = await _requestLatest(source);
-        final data = response.data;
-        if (data == null) continue;
-        for (final candidate in _parseAssets(data['assets'], source.name)) {
-          if (candidate.name == asset.name) return candidate;
-        }
-      } on UpdateException {
-        // 兜底源不可用时跳过，继续尝试其他源
-      }
-    }
-    return null;
   }
 
   // ================= 版本比较 =================
