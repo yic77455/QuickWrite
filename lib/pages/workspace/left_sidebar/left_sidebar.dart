@@ -47,9 +47,12 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
   @override
   void initState() {
     super.initState();
-    // 初始面板取 Provider 记录的选中索引，使 PageView 直接以该面板起步
-    // （移动端以抽屉展示时本组件每次开合都会重新挂载，需按记录的面板直接呈现）
-    _currentPageIndex = context.read<WorkspaceProvider>().leftSidebarSelectedIndex;
+    // 移动端抽屉每次开合都会重新挂载本组件，初始面板优先跟随当前标签页，
+    // 避免打开抽屉后才发现面板不对、再从另一个面板滑动切换过来
+    final provider = context.read<WorkspaceProvider>();
+    _lastTabId = provider.currentTab?.id;
+    _currentPageIndex =
+        _panelIndexForTab(provider.currentTab) ?? provider.leftSidebarSelectedIndex;
     // 初始化 PageController，初始页面为上述面板
     _pageController = PageController(initialPage: _currentPageIndex);
     
@@ -83,17 +86,13 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
     final currentTab = provider.currentTab;
     if (currentTab != null && currentTab.id != _lastTabId) {
       _lastTabId = currentTab.id;
-      // 备份预览标签页不触发左侧边栏面板切换，保持当前状态不变
-      if (currentTab.type != EditorTabType.backupPreview) {
-        final isSettingTab = currentTab.type == EditorTabType.settings;
-        final targetIndex = isSettingTab ? 1 : 0;
-        if (targetIndex != _currentPageIndex && !_isProgrammaticPageChange) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            provider.setLeftSidebarSelectedIndex(targetIndex);
-            _syncPageFromProvider(targetIndex);
-          });
-        }
+      final targetIndex = _panelIndexForTab(currentTab);
+      if (targetIndex != null && targetIndex != _currentPageIndex && !_isProgrammaticPageChange) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          provider.setLeftSidebarSelectedIndex(targetIndex);
+          _syncPageFromProvider(targetIndex);
+        });
       }
     }
     
@@ -108,6 +107,12 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
         _expandController.reverse();   // 收起动画
       }
     }
+  }
+
+  /// 标签页对应的面板索引：设定为 1，其余为 0；备份预览与无标签页不联动面板
+  int? _panelIndexForTab(EditorTab? tab) {
+    if (tab == null || tab.type == EditorTabType.backupPreview) return null;
+    return tab.type == EditorTabType.settings ? 1 : 0;
   }
 
   /// 从 Provider 同步页面索引到 PageView
