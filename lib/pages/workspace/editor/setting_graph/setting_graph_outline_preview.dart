@@ -1,0 +1,339 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:quick_write/core/models/outline_table.dart';
+import 'package:quick_write/core/utils/rich_text_controller.dart';
+import 'package:quick_write/core/utils/text_style_range.dart';
+import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
+import 'setting_graph_outline_data.dart';
+
+/// 图谱卡片中的大纲节点预览
+///
+/// 按层级缩进渲染节点文本、备注、图片与表格，
+/// 折叠状态只保存在卡片内部，不影响设定文件。
+class SettingGraphOutlinePreview extends StatefulWidget {
+  const SettingGraphOutlinePreview({
+    super.key,
+    required this.node,
+    required this.accent,
+    required this.colorScheme,
+    this.showSelfContent = false,
+  });
+
+  /// 要展示子节点的大纲节点（整篇设定时为虚拟根节点）
+  final SettingGraphOutlineNode node;
+
+  /// 是否同时展示节点自身的备注、图片与表格
+  final bool showSelfContent;
+
+  final Color accent;
+  final ColorScheme colorScheme;
+
+  @override
+  State<SettingGraphOutlinePreview> createState() =>
+      _SettingGraphOutlinePreviewState();
+}
+
+class _SettingGraphOutlinePreviewState
+    extends State<SettingGraphOutlinePreview> {
+  static const double _baseFontSize = 12.5;
+  static const double _lineHeight = 1.5;
+  static const double _indent = 14;
+  static const int _noteMaxLines = 4;
+
+  /// 卡片内已折叠的节点键
+  final Set<String> _collapsed = {};
+
+  /// 鼠标悬停的节点键，用于在圆点上显示折叠图标
+  String? _hoveredNodeKey;
+
+  @override
+  void didUpdateWidget(covariant SettingGraphOutlinePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 切换到另一份大纲内容时重置折叠与悬停状态
+    if (!identical(oldWidget.node, widget.node)) {
+      _collapsed.clear();
+      _hoveredNodeKey = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool showSelf =
+        widget.showSelfContent && _hasAttachments(widget.node);
+    if (!showSelf && widget.node.children.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Center(
+          child: Text(
+            '该节点没有子节点',
+            style: TextStyle(
+              fontSize: 12,
+              color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showSelf) ..._buildAttachments(widget.node),
+        ..._buildNodes(widget.node.children, 0),
+      ],
+    );
+  }
+
+  bool _hasAttachments(SettingGraphOutlineNode node) =>
+      node.imagePath.isNotEmpty || node.note.isNotEmpty || node.table != null;
+
+  /// 构建节点自身的备注、图片与表格
+  List<Widget> _buildAttachments(SettingGraphOutlineNode node) {
+    return [
+      if (node.imagePath.isNotEmpty) ...[
+        _buildImage(node),
+        const SizedBox(height: 5),
+      ],
+      if (node.note.isNotEmpty) ...[
+        Text(
+          node.note,
+          maxLines: _noteMaxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            height: 1.45,
+            color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
+          ),
+        ),
+        const SizedBox(height: 4),
+      ],
+      if (node.table != null) _buildTable(node.table!),
+    ];
+  }
+
+  List<Widget> _buildNodes(List<SettingGraphOutlineNode> nodes, int depth) {
+    return [
+      for (final SettingGraphOutlineNode node in nodes)
+        ..._buildNode(node, depth),
+    ];
+  }
+
+  List<Widget> _buildNode(SettingGraphOutlineNode node, int depth) {
+    final bool hasChildren = node.children.isNotEmpty;
+    final bool expanded = !_collapsed.contains(node.key);
+    final double fontSize =
+        _baseFontSize + outlineHeadingFontOffset(node.headingLevel);
+
+    return [
+      Padding(
+        padding: EdgeInsets.only(left: depth * _indent, top: 2, bottom: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildFoldHandle(node, hasChildren, expanded, fontSize),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (node.text.isNotEmpty) _buildRichText(node, fontSize),
+                  if (node.text.isNotEmpty && _hasAttachments(node))
+                    const SizedBox(height: 5),
+                  ..._buildAttachments(node),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (hasChildren && expanded) ..._buildNodes(node.children, depth + 1),
+    ];
+  }
+
+  /// 圆点默认显示；有子节点时悬停显示折叠图标，折叠状态常显展开图标
+  Widget _buildFoldHandle(
+    SettingGraphOutlineNode node,
+    bool hasChildren,
+    bool expanded,
+    double fontSize,
+  ) {
+    final double lineHeight = fontSize * _lineHeight;
+    final bool hovering = _hoveredNodeKey == node.key;
+    final bool showArrow = hasChildren && (!expanded || hovering);
+
+    final Widget marker = showArrow
+        ? AnimatedRotation(
+            turns: expanded ? 0.25 : 0,
+            duration: const Duration(milliseconds: 140),
+            child: Icon(
+              Icons.chevron_right_rounded,
+              size: 15,
+              color: widget.colorScheme.onSurfaceVariant.withValues(
+                alpha: 0.65,
+              ),
+            ),
+          )
+        : Container(
+            width: 4,
+            height: 4,
+            decoration: BoxDecoration(
+              color: widget.accent.withValues(alpha: 0.6),
+              shape: BoxShape.circle,
+            ),
+          );
+
+    final Widget handle = SizedBox(
+      width: 18,
+      height: lineHeight,
+      child: Center(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 120),
+          child: KeyedSubtree(key: ValueKey<bool>(showArrow), child: marker),
+        ),
+      ),
+    );
+
+    if (!hasChildren) return handle;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hoveredNodeKey = node.key),
+      onExit: (_) {
+        if (_hoveredNodeKey == node.key) {
+          setState(() => _hoveredNodeKey = null);
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() {
+          if (!_collapsed.add(node.key)) _collapsed.remove(node.key);
+        }),
+        child: handle,
+      ),
+    );
+  }
+
+  Widget _buildRichText(SettingGraphOutlineNode node, double fontSize) {
+    final TextStyle baseStyle = TextStyle(
+      fontSize: fontSize,
+      height: _lineHeight,
+      color: widget.colorScheme.onSurface.withValues(alpha: 0.92),
+    );
+    final List<TextStyleRange> ranges = List<TextStyleRange>.of(
+      node.styleRanges,
+    )..sort((a, b) => a.start.compareTo(b.start));
+    final String text = node.text;
+    final List<TextSpan> spans = [];
+    int position = 0;
+
+    for (final TextStyleRange range in ranges) {
+      if (range.flags.isEmpty) continue;
+      final int start = range.start.clamp(0, text.length);
+      final int end = range.end.clamp(0, text.length);
+      if (start >= end || start < position) continue;
+      if (position < start) {
+        spans.add(
+          TextSpan(text: text.substring(position, start), style: baseStyle),
+        );
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(start, end),
+          style: defaultStyleResolver(baseStyle, range.flags),
+        ),
+      );
+      position = end;
+    }
+
+    if (spans.isEmpty) return Text(text, style: baseStyle);
+    if (position < text.length) {
+      spans.add(TextSpan(text: text.substring(position), style: baseStyle));
+    }
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
+  }
+
+  Widget _buildImage(SettingGraphOutlineNode node) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 150, maxHeight: 110),
+        child: Image.file(
+          File(node.imagePath),
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) => Container(
+            width: 110,
+            height: 64,
+            color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
+            child: Icon(
+              Icons.broken_image_outlined,
+              size: 22,
+              color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTable(OutlineTableData table) {
+    if (table.rowCount == 0 || table.columnCount == 0) {
+      return const SizedBox.shrink();
+    }
+
+    final Color gridColor = widget.colorScheme.outlineVariant.withValues(
+      alpha: 0.55,
+    );
+    final TextAlign textAlign = switch (table.alignment) {
+      OutlineTableAlignment.left => TextAlign.left,
+      OutlineTableAlignment.center => TextAlign.center,
+      OutlineTableAlignment.right => TextAlign.right,
+    };
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Table(
+        border: TableBorder.all(color: gridColor, width: 0.8),
+        defaultColumnWidth: const FlexColumnWidth(),
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          for (int row = 0; row < table.rowCount; row++)
+            TableRow(
+              decoration: row == 0
+                  ? BoxDecoration(
+                      color: widget.colorScheme.surfaceContainerHighest
+                          .withValues(alpha: 0.5),
+                    )
+                  : null,
+              children: [
+                for (final OutlineTableCell cell in table.rows[row])
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 3,
+                    ),
+                    child: Text(
+                      cell.text,
+                      textAlign: textAlign,
+                      style: defaultStyleResolver(
+                        TextStyle(
+                          fontSize:
+                              11.5 +
+                              outlineHeadingFontOffset(cell.headingLevel),
+                          height: 1.35,
+                          color: widget.colorScheme.onSurface.withValues(
+                            alpha: 0.9,
+                          ),
+                        ),
+                        cell.flags,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}

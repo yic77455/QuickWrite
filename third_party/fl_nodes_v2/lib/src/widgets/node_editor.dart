@@ -83,6 +83,7 @@ class NodeEditor extends StatefulWidget {
     super.key,
     required this.controller,
     required this.nodeBuilder,
+    this.commentBuilder,
     this.theme,
     this.dragCursor = SystemMouseCursors.grabbing,
     this.canvasDragBehavior = CanvasDragBehavior.marquee,
@@ -117,6 +118,12 @@ class NodeEditor extends StatefulWidget {
 
   /// Builds the body of each node.
   final NodeWidgetBuilder nodeBuilder;
+
+  /// Builds the body of a comment note, in place of the editor's own.
+  ///
+  /// The note is still an ordinary node for selection, dragging and undo, but
+  /// its body — and with it the editing — is the host's to provide.
+  final NodeWidgetBuilder? commentBuilder;
 
   /// Defaults to [NodeEditorTheme.dark] or [NodeEditorTheme.light] based on
   /// the ambient [Theme] brightness.
@@ -303,8 +310,10 @@ class NodeEditorState extends State<NodeEditor>
   Widget _buildComment(
     BuildContext context,
     GraphNode node,
-    NodeRenderState _,
-  ) => CommentView(node: node, controller: _controller);
+    NodeRenderState state,
+  ) =>
+      widget.commentBuilder?.call(context, node, state) ??
+      CommentView(node: node, controller: _controller);
 
   /// Held for the same reason [_commentBuilder] is: [_MinimapSlot] compares
   /// its inputs by identity, and a closure built per frame is the one input
@@ -1513,14 +1522,13 @@ class NodeEditorState extends State<NodeEditor>
   /// pointer it started from.
   ({String id, Size size, Offset origin})? _resize;
 
+  /// 缩放时允许的最小高度，保留标题栏与少量内容
+  static const double _minResizeHeight = 160;
+
   /// Starts resizing [node] from its bottom-right corner, as one undo step.
   ///
-  /// The width is the node's own. The height is a floor —
-  /// [GraphNode.minHeight] — under what the definition or the content already
-  /// says: the corner adds room below the rows and never takes it away.
-  /// Dragged back to the natural height or under it, the floor is cleared
-  /// rather than left as a number that happens to equal it, so a card that
-  /// later loses a row is free to shrink.
+  /// A node that declares a height follows the drag in both directions; an
+  /// auto-height node keeps its content height as the floor.
   void _handleNodeResizeStart(GraphNode node, Offset globalPosition) {
     if (_secondaryPressed || _touchNavigating) return;
     _focusNode.requestFocus();
@@ -1555,11 +1563,30 @@ class NodeEditorState extends State<NodeEditor>
       node.position.dx,
       resize.size.width + delta.dx,
     ).clamp(definition.resizeFloor, definition.maxWidth ?? double.infinity);
+    final double maxHeight = definition.maxHeight ?? double.infinity;
+
+    // 声明了高度的卡片可增可减，内容超出时由卡片内部滚动
+    if (node.height != null) {
+      final double height = edge(
+        node.position.dy,
+        resize.size.height + delta.dy,
+      ).clamp(_minResizeHeight, maxHeight);
+      if (width == node.width && height == node.height) return;
+      _controller.updateNode(
+        resize.id,
+        (node) => node
+            .copyWith(width: width)
+            .withMinHeight(null)
+            .withHeight(height),
+      );
+      return;
+    }
+
     final natural = _controller.layout.naturalSizeOf(node).height;
     final wanted = edge(
       node.position.dy,
       resize.size.height + delta.dy,
-    ).clamp(natural, definition.maxHeight ?? double.infinity);
+    ).clamp(natural, maxHeight);
     final double? floor = wanted > natural ? wanted : null;
 
     if (width == node.width && floor == node.minHeight) return;

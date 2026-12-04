@@ -1,0 +1,201 @@
+import 'package:fl_nodes_v2/fl_nodes_v2.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/shared/widgets/qw_text_field.dart';
+
+/// 设定图谱注释节点
+///
+/// 非编辑态整块可拖动，双击进入编辑。
+class SettingGraphCommentView extends StatefulWidget {
+  const SettingGraphCommentView({
+    super.key,
+    required this.node,
+    required this.controller,
+  });
+
+  final GraphNode node;
+  final NodeEditorController controller;
+
+  @override
+  State<SettingGraphCommentView> createState() =>
+      _SettingGraphCommentViewState();
+}
+
+/// 注释遮板配色，按画布明暗各取一套
+class _CommentPalette {
+  const _CommentPalette({
+    required this.fill,
+    required this.edge,
+    required this.ink,
+    required this.placeholder,
+  });
+
+  final Color fill;
+  final Color edge;
+  final Color ink;
+  final Color placeholder;
+
+  static const _CommentPalette dark = _CommentPalette(
+    fill: Color.fromARGB(127, 109, 114, 124),
+    edge: Color(0xFF868C96),
+    ink: Color(0xFFF2F3F5),
+    placeholder: Color(0xFFBEC3CB),
+  );
+
+  static const _CommentPalette light = _CommentPalette(
+    fill: Color.fromARGB(64, 109, 114, 124),
+    edge: Color(0xFF9EA5B0),
+    ink: Color(0xFF1B1E24),
+    placeholder: Color(0xFF6B7280),
+  );
+
+  static _CommentPalette forCanvas(Color background) =>
+      background.computeLuminance() > 0.5 ? light : dark;
+}
+
+class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
+  static const double _radius = 8;
+  static const EdgeInsets _padding = EdgeInsets.fromLTRB(12, 8, 12, 8);
+  static const double _fontSize = 13;
+  static const double _lineHeight = 1.35;
+  static const double _minHeight = _fontSize * _lineHeight;
+
+  late final TextEditingController _textController = TextEditingController(
+    text: NodeComment.textOf(widget.node),
+  );
+  final FocusNode _focusNode = FocusNode(debugLabel: 'SettingGraphComment');
+
+  bool _isEditing = false;
+  DateTime? _lastTapAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_handleFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingGraphCommentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_focusNode.hasFocus) return;
+    final String text = NodeComment.textOf(widget.node);
+    if (_textController.text != text) _textController.text = text;
+  }
+
+  @override
+  void dispose() {
+    if (_focusNode.hasFocus) widget.controller.endCommentEdit();
+    _focusNode.removeListener(_handleFocusChanged);
+    _focusNode.dispose();
+    _textController.dispose();
+    super.dispose();
+  }
+
+  void _handleFocusChanged() {
+    if (_focusNode.hasFocus || !_isEditing) return;
+    setState(() => _isEditing = false);
+    widget.controller.endCommentEdit();
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    final DateTime now = DateTime.now();
+    final DateTime? last = _lastTapAt;
+    if (last != null && now.difference(last) <= kDoubleTapTimeout) {
+      _lastTapAt = null;
+      _startEdit();
+      return;
+    }
+    _lastTapAt = now;
+  }
+
+  void _startEdit() {
+    if (_isEditing) return;
+    setState(() => _isEditing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusNode.requestFocus();
+      _textController.selection = TextSelection.collapsed(
+        offset: _textController.text.length,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final _CommentPalette palette = _CommentPalette.forCanvas(
+      NodeEditorScope.of(context).theme.background,
+    );
+
+    return Material(
+      color: palette.fill,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_radius),
+        side: BorderSide(color: palette.edge),
+      ),
+      child: Padding(
+        padding: _padding,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: _minHeight),
+          child: _isEditing
+              ? _buildField(context, palette)
+              : _buildText(context, palette),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildText(BuildContext context, _CommentPalette palette) {
+    final String text = NodeComment.textOf(widget.node);
+    final bool empty = text.isEmpty;
+
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerUp: _handlePointerUp,
+      child: Text(
+        empty ? NodeEditorLocalizations.of(context).commentHint : text,
+        style: TextStyle(
+          color: empty ? palette.placeholder : palette.ink,
+          fontSize: _fontSize,
+          height: _lineHeight,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildField(BuildContext context, _CommentPalette palette) {
+    return ImeCursorFixerWrapper(
+      controller: _textController,
+      focusNode: _focusNode,
+      child: QwTextField(
+        controller: _textController,
+        focusNode: _focusNode,
+        minLines: 2,
+        maxLines: null,
+        keyboardType: TextInputType.multiline,
+        cursorColor: palette.ink,
+        style: TextStyle(
+          color: palette.ink,
+          fontSize: _fontSize,
+          height: _lineHeight,
+        ),
+        // 去掉主题自带的填充与边框，让输入区与遮板融为一体
+        decoration: InputDecoration(
+          isDense: true,
+          filled: false,
+          contentPadding: EdgeInsets.zero,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          hintText: NodeEditorLocalizations.of(context).commentHint,
+          hintStyle: TextStyle(color: palette.placeholder, fontSize: _fontSize),
+        ),
+        onChanged: (value) =>
+            widget.controller.setCommentText(widget.node.id, value),
+      ),
+    );
+  }
+}

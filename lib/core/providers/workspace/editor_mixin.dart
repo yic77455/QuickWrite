@@ -125,7 +125,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 当前匹配的序号（从1开始，0表示尚未定位，显示为?）
   int get currentMatchDisplayIndex =>
-      _findMatches.isEmpty || _currentMatchIndex < 0 ? 0 : _currentMatchIndex + 1;
+      _findMatches.isEmpty || _currentMatchIndex < 0
+      ? 0
+      : _currentMatchIndex + 1;
 
   /// 总匹配数
   int get totalMatchCount => _findMatches.length;
@@ -196,8 +198,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 无可用选区时清空起点，后续匹配将回退到从文档开头查找。
   void _captureFindAnchor() {
     final selection = _currentFindReplaceTarget?.selection;
-    _findAnchorOffset =
-        selection != null && selection.isValid ? selection.extentOffset : null;
+    _findAnchorOffset = selection != null && selection.isValid
+        ? selection.extentOffset
+        : null;
   }
 
   /// 打开查找替换栏
@@ -508,8 +511,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
 
     try {
-      final searchText =
-          _findCaseSensitive ? _findText : _findText.toLowerCase();
+      final searchText = _findCaseSensitive
+          ? _findText
+          : _findText.toLowerCase();
       final searchTextLength = _findText.length;
       final sourceText = _findCaseSensitive ? text : text.toLowerCase();
 
@@ -517,10 +521,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       while (startIndex < sourceText.length) {
         final index = sourceText.indexOf(searchText, startIndex);
         if (index == -1) break;
-        _findMatches.add(TextSelection(
-          baseOffset: index,
-          extentOffset: index + searchTextLength,
-        ));
+        _findMatches.add(
+          TextSelection(
+            baseOffset: index,
+            extentOffset: index + searchTextLength,
+          ),
+        );
         startIndex = index + searchTextLength;
       }
     } catch (e) {
@@ -569,8 +575,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     try {
       // 普通文本匹配
-      final searchText =
-          _findCaseSensitive ? _findText : _findText.toLowerCase();
+      final searchText = _findCaseSensitive
+          ? _findText
+          : _findText.toLowerCase();
       final searchTextLength = _findText.length;
       final sourceText = _findCaseSensitive ? text : text.toLowerCase();
 
@@ -578,10 +585,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       while (startIndex < sourceText.length) {
         final index = sourceText.indexOf(searchText, startIndex);
         if (index == -1) break;
-        _findMatches.add(TextSelection(
-          baseOffset: index,
-          extentOffset: index + searchTextLength,
-        ));
+        _findMatches.add(
+          TextSelection(
+            baseOffset: index,
+            extentOffset: index + searchTextLength,
+          ),
+        );
         startIndex = index + searchTextLength;
       }
     } catch (e) {
@@ -739,7 +748,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     List<String> lines,
     List<({String? nodeKey, String? label})> meta,
   ) async {
-    final notes = await OutlineCompanionStore.instance.readNotes(getSettingItemFilePath(item));
+    final notes = await OutlineCompanionStore.instance.readNotes(
+      getSettingItemFilePath(item),
+    );
     for (final entry in notes.entries) {
       for (final rawLine in entry.value.note.split('\n')) {
         final line = rawLine.replaceAll('\r', '').trim();
@@ -751,7 +762,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       if (table == null) continue;
       for (final row in table.rows) {
         final cells = row
-            .map((cell) => cell.text.replaceAll('\r', ' ').replaceAll('\n', ' ').trim())
+            .map(
+              (cell) =>
+                  cell.text.replaceAll('\r', ' ').replaceAll('\n', ' ').trim(),
+            )
             .where((text) => text.isNotEmpty);
         final line = cells.join('  ');
         if (line.isEmpty) continue;
@@ -803,14 +817,16 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         final meta = lineMeta != null && lineIndex < lineMeta.length
             ? lineMeta[lineIndex]
             : null;
-        matchLines.add(GlobalSearchMatchLine(
-          lineNumber: lineIndex + 1,
-          lineContent: line,
-          matchCount: matchCountInLine,
-          startOffset: lineStartOffset,
-          attachmentNodeKey: meta?.nodeKey,
-          attachmentLabel: meta?.label,
-        ));
+        matchLines.add(
+          GlobalSearchMatchLine(
+            lineNumber: lineIndex + 1,
+            lineContent: line,
+            matchCount: matchCountInLine,
+            startOffset: lineStartOffset,
+            attachmentNodeKey: meta?.nodeKey,
+            attachmentLabel: meta?.label,
+          ),
+        );
       }
 
       lineStartOffset += line.length + 1;
@@ -830,9 +846,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 点击全文搜索结果，打开对应文件并定位
   Future<void> navigateToGlobalSearchResult(
-      GlobalSearchResult result, GlobalSearchMatchLine matchLine) async {
-    final existingIndex =
-        _openedTabs.indexWhere((t) => t.id == result.targetUuid);
+    GlobalSearchResult result,
+    GlobalSearchMatchLine matchLine,
+  ) async {
+    final existingIndex = _openedTabs.indexWhere(
+      (t) => t.id == result.targetUuid,
+    );
 
     if (existingIndex != -1) {
       // 目标文件已打开，直接切换标签页
@@ -841,8 +860,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 查找搜索结果对应的章节或设定项；目标已不存在时不跳转
       final EditorTab? tab;
       if (result.isOutline) {
-        final item =
-            _settingItems.where((i) => i.uuid == result.targetUuid).firstOrNull;
+        final item = _settingItems
+            .where((i) => i.uuid == result.targetUuid)
+            .firstOrNull;
         tab = item == null
             ? null
             : EditorTab(
@@ -852,8 +872,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
                 isPreview: true,
               );
       } else {
-        final chapter =
-            _chapters.where((c) => c.uuid == result.targetUuid).firstOrNull;
+        final chapter = _chapters
+            .where((c) => c.uuid == result.targetUuid)
+            .firstOrNull;
         tab = chapter == null
             ? null
             : EditorTab(
@@ -894,9 +915,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 章节标签页通过文本控制器设置选区，大纲标签页通过大纲编辑器设置选区，
   /// 两者使用相同的全局偏移量（所有文本行以换行拼接后的位置）。
   void _locateSearchMatchInTab(
-      GlobalSearchResult result, GlobalSearchMatchLine matchLine) {
-    final tab =
-        _openedTabs.where((t) => t.id == result.targetUuid).firstOrNull;
+    GlobalSearchResult result,
+    GlobalSearchMatchLine matchLine,
+  ) {
+    final tab = _openedTabs.where((t) => t.id == result.targetUuid).firstOrNull;
     if (tab == null) return;
 
     final nodeKey = matchLine.attachmentNodeKey;
@@ -943,9 +965,15 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   }
 
   /// 在编辑器挂载并加载完成后定位备注/表格所属节点
-  void _revealAttachmentWhenReady(EditorTab tab, String nodeKey, int maxFrames) {
+  void _revealAttachmentWhenReady(
+    EditorTab tab,
+    String nodeKey,
+    int maxFrames,
+  ) {
     final editorState = tab.editorKey.currentState;
-    if (editorState is OutlineEditorState && editorState.revealNodeByKey(nodeKey)) return;
+    if (editorState is OutlineEditorState &&
+        editorState.revealNodeByKey(nodeKey))
+      return;
     if (maxFrames <= 0 || !_openedTabs.contains(tab)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _revealAttachmentWhenReady(tab, nodeKey, maxFrames - 1);
@@ -992,7 +1020,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   ///
   /// [words] 为当前词库；每个章节读取一次正文，按行收集命中，
   /// 结果顺序与章节顺序一致，便于用户按目录顺序逐章检查。
-  Future<List<SensitiveWordScanResult>> scanSensitiveWords(List<String> words) async {
+  Future<List<SensitiveWordScanResult>> scanSensitiveWords(
+    List<String> words,
+  ) async {
     if (words.isEmpty || _currentBook == null) return const [];
 
     final results = <SensitiveWordScanResult>[];
@@ -1026,12 +1056,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       final line = lines[lineIndex];
       final matchCount = _countSensitiveWordsInLine(line, words);
       if (matchCount > 0) {
-        matchLines.add(GlobalSearchMatchLine(
-          lineNumber: lineIndex + 1,
-          lineContent: line,
-          matchCount: matchCount,
-          startOffset: lineStartOffset,
-        ));
+        matchLines.add(
+          GlobalSearchMatchLine(
+            lineNumber: lineIndex + 1,
+            lineContent: line,
+            matchCount: matchCount,
+            startOffset: lineStartOffset,
+          ),
+        );
       }
       lineStartOffset += line.length + 1;
     }
@@ -1072,22 +1104,26 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     GlobalSearchMatchLine matchLine,
     List<String> words,
   ) async {
-    final existingIndex =
-        _openedTabs.indexWhere((t) => t.id == result.chapterUuid);
+    final existingIndex = _openedTabs.indexWhere(
+      (t) => t.id == result.chapterUuid,
+    );
 
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
     } else {
       // 目标章节已被删除时不跳转
-      final chapter =
-          _chapters.where((c) => c.uuid == result.chapterUuid).firstOrNull;
+      final chapter = _chapters
+          .where((c) => c.uuid == result.chapterUuid)
+          .firstOrNull;
       if (chapter == null) return;
-      await _openSearchResultTab(EditorTab(
-        id: chapter.uuid,
-        title: chapter.title,
-        type: EditorTabType.chapter,
-        isPreview: true,
-      ));
+      await _openSearchResultTab(
+        EditorTab(
+          id: chapter.uuid,
+          title: chapter.title,
+          type: EditorTabType.chapter,
+          isPreview: true,
+        ),
+      );
     }
 
     _locateSensitiveWordInTab(result.chapterUuid, matchLine, words);
@@ -1134,7 +1170,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 目标设定项未打开时以预览标签页打开并等待内容加载完成；
   /// 随后逐帧等待大纲编辑器就绪，定位并聚焦对应节点。
   Future<void> navigateToOutlineKeyword(OutlineKeywordEntry entry) async {
-    final int existingIndex = _openedTabs.indexWhere((t) => t.id == entry.settingItemUuid);
+    final int existingIndex = _openedTabs.indexWhere(
+      (t) => t.id == entry.settingItemUuid,
+    );
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
       notifyListeners();
@@ -1147,7 +1185,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
 
     // 目标设定项已被删除时不跳转
-    final item = _settingItems.where((i) => i.uuid == entry.settingItemUuid).firstOrNull;
+    final item = _settingItems
+        .where((i) => i.uuid == entry.settingItemUuid)
+        .firstOrNull;
     if (item == null) return;
 
     final EditorTab tab = EditorTab(
@@ -1159,7 +1199,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     await _openSearchResultTab(tab);
     notifyListeners();
 
-    final EditorTab? openedTab = _openedTabs.where((t) => t.id == entry.settingItemUuid).firstOrNull;
+    final EditorTab? openedTab = _openedTabs
+        .where((t) => t.id == entry.settingItemUuid)
+        .firstOrNull;
     if (openedTab == null) return;
     _revealOutlineNodeWhenReady(
       openedTab,
@@ -1225,9 +1267,94 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     return _navigateToLinkedChapter(target);
   }
 
+  /// 跳转到来源文件（设定项或章节），可定位到指定节点或段落
+  ///
+  /// [paragraphIndex] 小于 0 表示只打开整个文件，不做段落定位；
+  /// [locateNode] 为 false 时设定文件只打开整个文件，为 true 时即使没有
+  /// 节点键也按 [anchorText] 尝试定位节点。
+  Future<bool> navigateToSourceLocation({
+    required bool isChapter,
+    required String sourceUuid,
+    bool locateNode = false,
+    String nodeId = '',
+    String nodePath = '',
+    String anchorText = '',
+    int paragraphIndex = -1,
+    int paragraphCount = 0,
+  }) async {
+    if (sourceUuid.isEmpty) return false;
+
+    final int existingIndex = _openedTabs.indexWhere((t) => t.id == sourceUuid);
+    if (isChapter) {
+      if (paragraphIndex < 0) {
+        if (existingIndex != -1) {
+          _currentTabIndex = existingIndex;
+          notifyListeners();
+          return true;
+        }
+        final chapter = _chapters
+            .where((c) => c.uuid == sourceUuid)
+            .firstOrNull;
+        if (chapter == null) return false;
+        await _openSearchResultTab(
+          EditorTab(
+            id: chapter.uuid,
+            title: chapter.title,
+            type: EditorTabType.chapter,
+            isPreview: true,
+          ),
+        );
+        notifyListeners();
+        return true;
+      }
+      return _navigateToLinkedChapter(
+        OutlineLinkTarget(
+          type: OutlineLinkTargetType.chapter,
+          targetUuid: sourceUuid,
+          paragraphIndex: paragraphIndex,
+          paragraphCount: paragraphCount,
+          anchorText: anchorText,
+        ),
+      );
+    }
+
+    if (!locateNode) {
+      if (existingIndex != -1) {
+        _currentTabIndex = existingIndex;
+        notifyListeners();
+        return true;
+      }
+      final item = _settingItems.where((i) => i.uuid == sourceUuid).firstOrNull;
+      if (item == null) return false;
+      await _openSearchResultTab(
+        EditorTab(
+          id: item.uuid,
+          title: item.title,
+          type: EditorTabType.settings,
+          isPreview: true,
+        ),
+      );
+      notifyListeners();
+      return true;
+    }
+
+    return _navigateToLinkedSetting(
+      OutlineLinkTarget(
+        type: OutlineLinkTargetType.setting,
+        targetUuid: sourceUuid,
+        targetTitle: '',
+        nodeId: nodeId,
+        nodePath: nodePath,
+        anchorText: anchorText,
+      ),
+    );
+  }
+
   /// 跳转到关联的设定文件节点
   Future<bool> _navigateToLinkedSetting(OutlineLinkTarget target) async {
-    final int existingIndex = _openedTabs.indexWhere((t) => t.id == target.targetUuid);
+    final int existingIndex = _openedTabs.indexWhere(
+      (t) => t.id == target.targetUuid,
+    );
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
       notifyListeners();
@@ -1245,7 +1372,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
 
     // 目标设定项已被删除时不跳转
-    final item = _settingItems.where((i) => i.uuid == target.targetUuid).firstOrNull;
+    final item = _settingItems
+        .where((i) => i.uuid == target.targetUuid)
+        .firstOrNull;
     if (item == null) return false;
 
     final EditorTab tab = EditorTab(
@@ -1257,7 +1386,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     await _openSearchResultTab(tab);
     notifyListeners();
 
-    final EditorTab? openedTab = _openedTabs.where((t) => t.id == target.targetUuid).firstOrNull;
+    final EditorTab? openedTab = _openedTabs
+        .where((t) => t.id == target.targetUuid)
+        .firstOrNull;
     if (openedTab == null) return false;
 
     final completer = Completer<bool>();
@@ -1275,13 +1406,17 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 跳转到关联的正文文件段落
   Future<bool> _navigateToLinkedChapter(OutlineLinkTarget target) async {
-    final int existingIndex = _openedTabs.indexWhere((t) => t.id == target.targetUuid);
+    final int existingIndex = _openedTabs.indexWhere(
+      (t) => t.id == target.targetUuid,
+    );
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
       notifyListeners();
     } else {
       // 目标章节已被删除时不跳转
-      final chapter = _chapters.where((c) => c.uuid == target.targetUuid).firstOrNull;
+      final chapter = _chapters
+          .where((c) => c.uuid == target.targetUuid)
+          .firstOrNull;
       if (chapter == null) return false;
 
       final EditorTab tab = EditorTab(
@@ -1294,7 +1429,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       notifyListeners();
     }
 
-    final EditorTab? tab = _openedTabs.where((t) => t.id == target.targetUuid).firstOrNull;
+    final EditorTab? tab = _openedTabs
+        .where((t) => t.id == target.targetUuid)
+        .firstOrNull;
     if (tab == null) return false;
 
     final completer = Completer<bool>();
@@ -1314,9 +1451,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     int maxFrames,
     void Function(bool) onResult,
   ) {
-    final bool contentReady = tab.textController != null && !tab.isContentLoading;
+    final bool contentReady =
+        tab.textController != null && !tab.isContentLoading;
     if (contentReady) {
-      if (tab.loadErrorMessage != null || !_locateChapterParagraph(tab, target)) {
+      if (tab.loadErrorMessage != null ||
+          !_locateChapterParagraph(tab, target)) {
         onResult(false);
         return;
       }
@@ -1344,10 +1483,17 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final String text = controller.text;
     if (text.isEmpty) return false;
 
-    final ({int start, int end})? range = _resolveChapterParagraphRange(text, target);
+    final ({int start, int end})? range = _resolveChapterParagraphRange(
+      text,
+      target,
+    );
     if (range == null) return false;
 
-    controller.selection = CodeLineSelectionUtils.selectionFromFlat(text, range.start, range.end);
+    controller.selection = CodeLineSelectionUtils.selectionFromFlat(
+      text,
+      range.start,
+      range.end,
+    );
     return true;
   }
 
@@ -1356,7 +1502,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 依次尝试：记录段落序号处的精确文本匹配、全文精确文本匹配、
   /// 文本相似度模糊匹配，最后回退到记录段落序号。
   /// 目标段落已被大幅改写且段落序号也失效时返回 null。
-  ({int start, int end})? _resolveChapterParagraphRange(String text, OutlineLinkTarget target) {
+  ({int start, int end})? _resolveChapterParagraphRange(
+    String text,
+    OutlineLinkTarget target,
+  ) {
     final List<({int start, int end})> spans = _chapterParagraphSpans(text);
     if (spans.isEmpty) return null;
 
@@ -1371,7 +1520,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         if (anchor.isEmpty) return (start: span.start, end: span.end);
         final int anchorStart = text.indexOf(anchor, span.start);
         if (anchorStart >= 0 && anchorStart < span.end) {
-          final int anchorEnd = anchorStart + anchor.length > span.end ? span.end : anchorStart + anchor.length;
+          final int anchorEnd = anchorStart + anchor.length > span.end
+              ? span.end
+              : anchorStart + anchor.length;
           return (start: anchorStart, end: anchorEnd);
         }
       }
@@ -1401,7 +1552,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         }
         searchStart = index + anchor.length;
       }
-      if (bestStart != null) return (start: bestStart, end: bestStart + anchor.length);
+      if (bestStart != null)
+        return (start: bestStart, end: bestStart + anchor.length);
     }
 
     // 段落被局部修改导致文本无法精确匹配时，按相似度寻找最接近的段落
@@ -1409,7 +1561,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (anchor.length >= 4) {
       final List<double> scores = [
         for (final span in spans)
-          TextSimilarity.similarity(anchor, text.substring(span.start, span.end)),
+          TextSimilarity.similarity(
+            anchor,
+            text.substring(span.start, span.end),
+          ),
       ];
       int? bestIndex;
       double bestScore = 0;
@@ -1441,7 +1596,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     // 段落数量变化说明序号可能整体偏移，此时宁可不跳转也不跳到错误段落
     final bool paragraphCountUnchanged =
         target.paragraphCount <= 0 || target.paragraphCount == spans.length;
-    if (paragraphCountUnchanged && paragraphIndex >= 0 && paragraphIndex < spans.length) {
+    if (paragraphCountUnchanged &&
+        paragraphIndex >= 0 &&
+        paragraphIndex < spans.length) {
       final span = spans[paragraphIndex];
       return (start: span.start, end: span.end);
     }
@@ -1602,7 +1759,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     // 按 backupFilePath 去重
     final existingIndex = _openedTabs.indexWhere(
-      (t) => t.type == EditorTabType.backupPreview && t.backupFilePath == backupFilePath,
+      (t) =>
+          t.type == EditorTabType.backupPreview &&
+          t.backupFilePath == backupFilePath,
     );
 
     if (existingIndex != -1) {
@@ -1626,7 +1785,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         // 当前标签页为预览模式的章节/设定时，固定该标签页，
         // 将历史版本预览作为新标签页打开，避免当前文档被替换
         final currentTab = this.currentTab;
-        final shouldPinCurrent = currentTab != null &&
+        final shouldPinCurrent =
+            currentTab != null &&
             currentTab.isPreview &&
             (currentTab.type == EditorTabType.chapter ||
                 currentTab.type == EditorTabType.settings ||
@@ -1728,8 +1888,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 确保无论是手动保存还是自动保存都能持久化光标位置。
   @override
   Future<void> saveChapterCursorPositionIfAny(String chapterUuid) async {
-    final tab =
-        _openedTabs.where((t) => t.id == chapterUuid).firstOrNull;
+    final tab = _openedTabs.where((t) => t.id == chapterUuid).firstOrNull;
     if (tab != null && tab.cursorPosition != null) {
       await _saveChapterCursorPosition(tab);
     }
@@ -2018,12 +2177,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final entries = <TabSessionEntry>[];
     for (final tab in _openedTabs) {
       if (tab.type == EditorTabType.backupPreview) continue;
-      entries.add(TabSessionEntry(
-        id: tab.id,
-        title: tab.title,
-        type: tab.type.name,
-        cursorOffset: tab.cursorPosition?.baseOffset,
-      ));
+      entries.add(
+        TabSessionEntry(
+          id: tab.id,
+          title: tab.title,
+          type: tab.type.name,
+          cursorOffset: tab.cursorPosition?.baseOffset,
+        ),
+      );
     }
 
     // 计算保存列表中被选中的标签页索引（跳过备份预览后按标识重新定位）
@@ -2051,45 +2212,52 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (!SettingsService.instance.restoreTabsOnOpenWork) return;
     if (_currentBook == null) return;
 
-    final session =
-        WorkspaceSessionCacheService.instance.getSession(_currentBook!.uuid);
+    final session = WorkspaceSessionCacheService.instance.getSession(
+      _currentBook!.uuid,
+    );
     if (session == null || session.tabs.isEmpty) return;
 
     // 记录退出时选中的标签页标识，过滤失效标签页后据此重新定位
     final savedCurrentId =
         session.currentIndex >= 0 && session.currentIndex < session.tabs.length
-            ? session.tabs[session.currentIndex].id
-            : null;
+        ? session.tabs[session.currentIndex].id
+        : null;
 
     for (final entry in session.tabs) {
       final type = _parseEditorTabType(entry.type);
       if (type == EditorTabType.chapter) {
         final chapter = _chapters.where((c) => c.uuid == entry.id).firstOrNull;
         if (chapter == null) continue;
-        _openedTabs.add(EditorTab(
-          id: chapter.uuid,
-          title: chapter.title,
-          type: EditorTabType.chapter,
-          cursorPosition: _restoredCursorPosition(entry),
-        ));
+        _openedTabs.add(
+          EditorTab(
+            id: chapter.uuid,
+            title: chapter.title,
+            type: EditorTabType.chapter,
+            cursorPosition: _restoredCursorPosition(entry),
+          ),
+        );
       } else if (type == EditorTabType.settings) {
         final item = _settingItems.where((i) => i.uuid == entry.id).firstOrNull;
         if (item == null || item.isGraph) continue;
-        _openedTabs.add(EditorTab(
-          id: item.uuid,
-          title: item.title,
-          type: EditorTabType.settings,
-          // 恢复出的设定标签页回到关闭前的编辑节点
-          restoreLastEditPosition: true,
-        ));
+        _openedTabs.add(
+          EditorTab(
+            id: item.uuid,
+            title: item.title,
+            type: EditorTabType.settings,
+            // 恢复出的设定标签页回到关闭前的编辑节点
+            restoreLastEditPosition: true,
+          ),
+        );
       } else if (type == EditorTabType.settingGraph) {
         final item = _settingItems.where((i) => i.uuid == entry.id).firstOrNull;
         if (item == null || !item.isGraph) continue;
-        _openedTabs.add(EditorTab(
-          id: item.uuid,
-          title: item.title,
-          type: EditorTabType.settingGraph,
-        ));
+        _openedTabs.add(
+          EditorTab(
+            id: item.uuid,
+            title: item.title,
+            type: EditorTabType.settingGraph,
+          ),
+        );
       }
     }
 
@@ -2107,7 +2275,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 回退到章节光标缓存（该缓存在切换、关闭与保存章节时都会写入）。
   /// 均无记录时返回 null，由「打开文件时」的设置决定定位位置。
   TextSelection? _restoredCursorPosition(TabSessionEntry entry) {
-    final int? offset = entry.cursorOffset ??
+    final int? offset =
+        entry.cursorOffset ??
         ChapterCursorCacheService.instance
             .getCursorPosition(
               bookUuid: _currentBook!.uuid,
@@ -2197,8 +2366,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       final content = outlineState.serializeToText();
 
       // 更新设定项标题
-      final titleUpdated =
-          await renameSettingItem(itemUuid: item.uuid, newTitle: tab.title);
+      final titleUpdated = await renameSettingItem(
+        itemUuid: item.uuid,
+        newTitle: tab.title,
+      );
       if (!titleUpdated) return false;
 
       final success = await saveSettingItemContent(item, content);
@@ -2279,8 +2450,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           final content = outlineState.serializeToText();
 
           // 更新设定项标题
-          final titleUpdated =
-              await renameSettingItem(itemUuid: item.uuid, newTitle: tab.title);
+          final titleUpdated = await renameSettingItem(
+            itemUuid: item.uuid,
+            newTitle: tab.title,
+          );
           if (!titleUpdated) continue;
 
           final success = await saveSettingItemContent(item, content);
@@ -2333,7 +2506,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     // 跳过内容仍在载入或读取失败的标签页，避免把空内容写回文件
     final modifiedTabs = _openedTabs
-        .where((t) => t.isModified && !t.isContentLoading && t.loadErrorMessage == null)
+        .where(
+          (t) =>
+              t.isModified && !t.isContentLoading && t.loadErrorMessage == null,
+        )
         .toList();
     if (modifiedTabs.isEmpty) return;
 
@@ -2419,7 +2595,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         tab.updateWordCount();
         tab.sessionBaselineWordCount = tab.wordCount;
         tab.recordedSessionWords = 0;
-      } else if (tab.type == EditorTabType.settings && tab.sessionBaselineInitialized) {
+      } else if (tab.type == EditorTabType.settings &&
+          tab.sessionBaselineInitialized) {
         // 设定项字数由大纲编辑器持续上报，直接以当前字数重置基线
         tab.sessionBaselineWordCount = tab.wordCount;
         tab.recordedSessionWords = 0;
@@ -2457,7 +2634,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 大纲类型：恢复正文，并还原备份中的关键词、关联、备注、图片与表格
   /// [backupFilePath] 备份文件路径，用于定位伴生数据
   /// 标记为已修改
-  Future<void> restoreFromBackup(String content, {String? backupFilePath}) async {
+  Future<void> restoreFromBackup(
+    String content, {
+    String? backupFilePath,
+  }) async {
     final tab = currentTab;
     if (tab == null) return;
 
@@ -2518,7 +2698,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         NovelEditorState.runSilently(() {
           chapterTab.textController!.text = content;
           chapterTab.textController!.selection =
-              CodeLineSelectionUtils.collapsedSelection(content, content.length);
+              CodeLineSelectionUtils.collapsedSelection(
+                content,
+                content.length,
+              );
         });
         chapterTab.isModified = true;
         chapterTab.updateWordCount();

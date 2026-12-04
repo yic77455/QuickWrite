@@ -115,7 +115,7 @@ class ChineseNodeEditorLocalizations extends DefaultNodeEditorLocalizations {
   String minimapIdleOpacityLabel(double opacity) =>
       '${(opacity * 100).round()}%';
   @override
-  String get commentHint => '写点注释…';
+  String get commentHint => '输入注释…';
 }
 
 /// 图谱画布本地化代理

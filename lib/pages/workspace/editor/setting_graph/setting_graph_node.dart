@@ -1,6 +1,8 @@
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/core/utils/text_style_range.dart';
 
 /// 设定图谱节点类型
 enum SettingGraphNodeType {
@@ -49,7 +51,7 @@ final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
       defaultWidth: 268,
       resizable: true,
       minWidth: 220,
-      maxWidth: 520,
+      maxWidth: 760,
       maxHeight: 900,
     ),
 ]);
@@ -65,20 +67,32 @@ GraphNode createSettingGraphNode({
   String content = '',
   String sourceId = '',
   String sourceLabel = '',
+  String sourceNodeId = '',
+  String sourceNodePath = '',
+  int sourceParagraphIndex = -1,
+  int sourceParagraphCount = 0,
   String imageFileName = '',
+  double? width,
+  double? height,
 }) {
   return GraphNode(
     id: id,
     type: type.value,
     position: position,
-    width: 268,
-    height: type == SettingGraphNodeType.image ? 220 : 180,
+    width: width ?? 268,
+    height: height ?? (type == SettingGraphNodeType.image ? 220 : 180),
     ports: settingGraphPorts,
     data: <String, Object?>{
       'title': title,
       'content': content,
       'sourceId': sourceId,
       'sourceLabel': sourceLabel,
+      'sourceNodeId': sourceNodeId,
+      'sourceNodePath': sourceNodePath,
+      if (sourceParagraphIndex >= 0)
+        'sourceParagraphIndex': sourceParagraphIndex,
+      if (sourceParagraphCount > 0)
+        'sourceParagraphCount': sourceParagraphCount,
       'imageFileName': imageFileName,
     },
   );
@@ -90,6 +104,25 @@ String settingGraphNodeTitle(GraphNode node) => node.fieldOr('title', '未命名
 /// 节点正文
 String settingGraphNodeContent(GraphNode node) => node.fieldOr('content', '');
 
+/// 来源文件 UUID
+String settingGraphNodeSourceId(GraphNode node) => node.fieldOr('sourceId', '');
+
+/// 来源大纲节点的稳定 ID
+String settingGraphNodeSourceNodeId(GraphNode node) =>
+    node.fieldOr('sourceNodeId', '');
+
+/// 来源大纲节点的层级路径（老文件使用）
+String settingGraphNodeSourceNodePath(GraphNode node) =>
+    node.fieldOr('sourceNodePath', '');
+
+/// 来源正文段落序号，-1 表示引用整个文件
+int settingGraphNodeSourceParagraphIndex(GraphNode node) =>
+    node.fieldOr('sourceParagraphIndex', -1);
+
+/// 来源正文段落总数
+int settingGraphNodeSourceParagraphCount(GraphNode node) =>
+    node.fieldOr('sourceParagraphCount', 0);
+
 /// 图片来源文件名
 String settingGraphNodeImageFileName(GraphNode node) =>
     node.fieldOr('imageFileName', '');
@@ -97,3 +130,65 @@ String settingGraphNodeImageFileName(GraphNode node) =>
 /// 来源说明（如「大纲 · 主角」）
 String settingGraphNodeSourceLabel(GraphNode node) =>
     node.fieldOr('sourceLabel', '');
+
+/// 文本卡片的标题级别（0=正文）
+int settingGraphNodeContentHeadingLevel(GraphNode node) =>
+    node.fieldOr('contentHeadingLevel', 0);
+
+/// 文本卡片的文字样式区间
+List<TextStyleRange> settingGraphNodeContentStyleRanges(GraphNode node) {
+  final Object? raw = node.data['contentStyleRanges'];
+  if (raw is! List) return const [];
+  final List<TextStyleRange> ranges = [];
+  for (final Object? item in raw) {
+    if (item is! Map) continue;
+    final int start = _intField(item['start']);
+    final int end = _intField(item['end']);
+    if (start >= end) continue;
+    final String? foreground = item['foregroundColor'] as String?;
+    final String? background = item['backgroundColor'] as String?;
+    ranges.add(
+      TextStyleRange(
+        start: start,
+        end: end,
+        flags: TextStyleFlags(
+          bold: item['bold'] == true,
+          italic: item['italic'] == true,
+          underline: item['underline'] == true,
+          strikethrough: item['strikethrough'] == true,
+          foregroundColor: foreground == null
+              ? null
+              : ColorUtils.tryParseHex(foreground),
+          backgroundColor: background == null
+              ? null
+              : ColorUtils.tryParseHex(background),
+        ),
+      ),
+    );
+  }
+  return ranges;
+}
+
+/// 文字样式区间转为图谱数据
+List<Map<String, Object?>> settingGraphContentStyleRangesToJson(
+  List<TextStyleRange> ranges,
+) {
+  return [
+    for (final TextStyleRange range in ranges)
+      if (range.start < range.end && !range.flags.isEmpty)
+        <String, Object?>{
+          'start': range.start,
+          'end': range.end,
+          if (range.flags.bold) 'bold': true,
+          if (range.flags.italic) 'italic': true,
+          if (range.flags.underline) 'underline': true,
+          if (range.flags.strikethrough) 'strikethrough': true,
+          if (range.flags.foregroundColor != null)
+            'foregroundColor': ColorUtils.toHex(range.flags.foregroundColor!),
+          if (range.flags.backgroundColor != null)
+            'backgroundColor': ColorUtils.toHex(range.flags.backgroundColor!),
+        },
+  ];
+}
+
+int _intField(Object? value) => value is num ? value.toInt() : 0;

@@ -39,7 +39,8 @@ class SettingGraphSettingsCard extends StatelessWidget {
       math.max(0.0, screenSize.width - cardWidth),
     );
     final double top = anchorRect.bottom + anchorGap;
-    final double maxHeight = screenSize.height - top - SettingsCard.screenMargin;
+    final double maxHeight =
+        screenSize.height - top - SettingsCard.screenMargin;
 
     return showGeneralDialog<void>(
       context: context,
@@ -108,8 +109,9 @@ class SettingGraphSettingsCard extends StatelessWidget {
             SegmentedControl(
               labels: const ['曲线', '折线'],
               selectedIndex: styleIndex,
-              onChanged: (index) =>
-                  settings.updateSettingGraphConnectionStyle(_connectionStyles[index]),
+              onChanged: (index) => settings.updateSettingGraphConnectionStyle(
+                _connectionStyles[index],
+              ),
             ),
             const SizedBox(height: SettingsCard.rowSpacing),
             _buildSwitchRow(

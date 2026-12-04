@@ -4,10 +4,14 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/clean_scroll.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 import 'setting_graph_node.dart';
+import 'setting_graph_outline_data.dart';
+import 'setting_graph_outline_preview.dart';
+import 'setting_graph_text_editor.dart';
 
 /// 设定图谱节点卡片
 class SettingGraphNodeCard extends StatefulWidget {
@@ -16,8 +20,10 @@ class SettingGraphNodeCard extends StatefulWidget {
     required this.node,
     required this.state,
     this.imageFilePath,
+    this.sourcePreview,
     this.onTitleChanged,
-    this.onContentChanged,
+    this.onTextContentChanged,
+    this.onContentDoubleTap,
     this.onEditBegin,
     this.onEditEnd,
   });
@@ -28,8 +34,14 @@ class SettingGraphNodeCard extends StatefulWidget {
   /// 图片节点的绝对路径
   final String? imageFilePath;
 
+  /// 设定或节点卡片引用的大纲内容
+  final SettingGraphOutlineNode? sourcePreview;
+
   final ValueChanged<String>? onTitleChanged;
-  final ValueChanged<String>? onContentChanged;
+  final SettingGraphTextChanged? onTextContentChanged;
+
+  /// 内容区双击回调，仅内容区响应，标题与底部来源区不触发
+  final VoidCallback? onContentDoubleTap;
   final VoidCallback? onEditBegin;
   final VoidCallback? onEditEnd;
 
@@ -41,48 +53,38 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   late final TextEditingController _titleController = TextEditingController(
     text: settingGraphNodeTitle(widget.node),
   );
-  late final TextEditingController _contentController = TextEditingController(
-    text: settingGraphNodeContent(widget.node),
-  );
   final FocusNode _titleFocusNode = FocusNode();
-  final FocusNode _contentFocusNode = FocusNode();
   final ScrollController _contentScrollController = ScrollController();
 
   bool _isEditingTitle = false;
   DateTime? _lastTitleTapAt;
 
+  /// 内容区最近一次有效点击的位置与时间，用于识别双击
+  Offset? _lastContentTapPosition;
+  DateTime? _lastContentTapAt;
+  Offset? _contentPointerDownPosition;
+
   @override
   void initState() {
     super.initState();
     _titleFocusNode.addListener(_handleTitleFocusChanged);
-    _contentFocusNode.addListener(_handleContentFocusChanged);
   }
 
   @override
   void didUpdateWidget(covariant SettingGraphNodeCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_titleFocusNode.hasFocus) {
-      final String title = settingGraphNodeTitle(widget.node);
-      if (_titleController.text != title) _titleController.text = title;
-    }
-    if (!_contentFocusNode.hasFocus) {
-      final String content = settingGraphNodeContent(widget.node);
-      if (_contentController.text != content) _contentController.text = content;
-    }
+    if (_titleFocusNode.hasFocus) return;
+    final String title = settingGraphNodeTitle(widget.node);
+    if (_titleController.text != title) _titleController.text = title;
   }
 
   @override
   void dispose() {
-    if (_titleFocusNode.hasFocus || _contentFocusNode.hasFocus) {
-      widget.onEditEnd?.call();
-    }
+    if (_titleFocusNode.hasFocus) widget.onEditEnd?.call();
     _titleFocusNode.removeListener(_handleTitleFocusChanged);
-    _contentFocusNode.removeListener(_handleContentFocusChanged);
     _titleController.dispose();
-    _contentController.dispose();
     _contentScrollController.dispose();
     _titleFocusNode.dispose();
-    _contentFocusNode.dispose();
     super.dispose();
   }
 
@@ -96,14 +98,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     widget.onEditEnd?.call();
   }
 
-  void _handleContentFocusChanged() {
-    if (_contentFocusNode.hasFocus) {
-      widget.onEditBegin?.call();
-    } else {
-      widget.onEditEnd?.call();
-    }
-  }
-
   void _handleTitlePointerUp(PointerUpEvent event) {
     final DateTime now = DateTime.now();
     final DateTime? last = _lastTitleTapAt;
@@ -113,6 +107,37 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
       return;
     }
     _lastTitleTapAt = now;
+  }
+
+  /// 内容区按下时只记录左键起点，拖动与滚动不参与双击判断
+  void _handleContentPointerDown(PointerDownEvent event) {
+    _contentPointerDownPosition = (event.buttons & kPrimaryButton) == 0
+        ? null
+        : event.position;
+  }
+
+  /// 内容区抬手时识别双击并触发跳转
+  void _handleContentPointerUp(PointerUpEvent event) {
+    final Offset? downPosition = _contentPointerDownPosition;
+    _contentPointerDownPosition = null;
+    final VoidCallback? onDoubleTap = widget.onContentDoubleTap;
+    if (onDoubleTap == null || downPosition == null) return;
+    if ((event.position - downPosition).distance > 8) return;
+
+    final DateTime now = DateTime.now();
+    final DateTime? last = _lastContentTapAt;
+    final Offset? lastPosition = _lastContentTapPosition;
+    if (last != null &&
+        lastPosition != null &&
+        now.difference(last) <= kDoubleTapTimeout &&
+        (event.position - lastPosition).distance <= 16) {
+      _lastContentTapAt = null;
+      _lastContentTapPosition = null;
+      onDoubleTap();
+      return;
+    }
+    _lastContentTapAt = now;
+    _lastContentTapPosition = event.position;
   }
 
   void _startTitleEdit() {
@@ -160,52 +185,63 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                   ? constraints.minHeight
                   : fallback);
 
-        return SizedBox(
-          height: height,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOut,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: colorScheme.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: highlighted
-                    ? colorScheme.primary
-                    : widget.state.isHovered
-                    ? accent.withValues(alpha: 0.55)
-                    : colorScheme.outlineVariant.withValues(alpha: 0.65),
-                width: highlighted ? 1.6 : 1,
+        Widget body = _buildBody(context, type, accent);
+        if (widget.onContentDoubleTap != null) {
+          body = Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _handleContentPointerDown,
+            onPointerUp: _handleContentPointerUp,
+            child: body,
+          );
+        }
+
+        final Widget card = AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: _cardColor(type, colorScheme),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: highlighted
+                  ? colorScheme.primary
+                  : widget.state.isHovered
+                  ? accent.withValues(alpha: 0.55)
+                  : type == SettingGraphNodeType.text
+                  ? accent.withValues(alpha: 0.28)
+                  : colorScheme.outlineVariant.withValues(alpha: 0.65),
+              width: highlighted ? 1.6 : 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(
+                  alpha: widget.state.isDragging ? 0.18 : 0.07,
+                ),
+                blurRadius: widget.state.isDragging ? 22 : 10,
+                offset: Offset(0, widget.state.isDragging ? 10 : 3),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(
-                    alpha: widget.state.isDragging ? 0.18 : 0.07,
-                  ),
-                  blurRadius: widget.state.isDragging ? 22 : 10,
-                  offset: Offset(0, widget.state.isDragging ? 10 : 3),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHeader(context, type, accent),
+              Divider(
+                height: 1,
+                color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+              ),
+              Expanded(child: body),
+              if (settingGraphNodeSourceLabel(widget.node).isNotEmpty)
+                _buildSource(
+                  context,
+                  accent,
+                  settingGraphNodeSourceLabel(widget.node),
                 ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildHeader(context, type, accent),
-                Divider(
-                  height: 1,
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-                ),
-                Expanded(child: _buildBody(context, type)),
-                if (settingGraphNodeSourceLabel(widget.node).isNotEmpty)
-                  _buildSource(
-                    context,
-                    accent,
-                    settingGraphNodeSourceLabel(widget.node),
-                  ),
-              ],
-            ),
+            ],
           ),
         );
+
+        return SizedBox(height: height, child: card);
       },
     );
   }
@@ -290,51 +326,86 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
       );
     }
 
+    final String title = settingGraphNodeTitle(widget.node);
+    final TextStyle style =
+        context.titleSmall?.copyWith(
+          fontWeight: FontWeight.w600,
+          color: Theme.of(context).colorScheme.onSurface,
+        ) ??
+        const TextStyle();
+
+    Widget titleWidget = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+
+    final SettingGraphOutlineNode? preview = widget.sourcePreview;
+    if (preview != null &&
+        preview.styleRanges.isNotEmpty &&
+        preview.text.trim() == title.trim()) {
+      final List<TextSpan>? spans = buildTextSpanFromRanges(
+        text: preview.text,
+        baseStyle: style,
+        ranges: preview.styleRanges,
+        resolveStyle: defaultStyleResolver,
+      );
+      if (spans != null) {
+        titleWidget = Text.rich(
+          TextSpan(style: style, children: spans),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+      }
+    }
+
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerUp: _handleTitlePointerUp,
-      child: Text(
-        settingGraphNodeTitle(widget.node),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: context.titleSmall?.copyWith(
-          fontWeight: FontWeight.w600,
-          color: Theme.of(context).colorScheme.onSurface,
-        ),
-      ),
+      child: titleWidget,
     );
   }
 
-  Widget _buildBody(BuildContext context, SettingGraphNodeType type) {
+  Widget _buildBody(
+    BuildContext context,
+    SettingGraphNodeType type,
+    Color accent,
+  ) {
     if (type == SettingGraphNodeType.image) {
       return _buildImage(context);
     }
 
     if (type == SettingGraphNodeType.text) {
+      final ColorScheme colorScheme = Theme.of(context).colorScheme;
       return _HoverScrollbar(
         controller: _contentScrollController,
-        child: ImeCursorFixerWrapper(
-          controller: _contentController,
-          focusNode: _contentFocusNode,
-          child: QwTextField(
-            controller: _contentController,
-            focusNode: _contentFocusNode,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+          child: SettingGraphTextContent(
+            node: widget.node,
+            textColor: colorScheme.onSurfaceVariant,
+            hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
             scrollController: _contentScrollController,
-            expands: true,
-            maxLines: null,
-            minLines: null,
-            textAlignVertical: TextAlignVertical.top,
-            style: context.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              height: 1.55,
-            ),
-            decoration: _silentDecoration(
-              context,
-              hintText: '输入文本内容',
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-            ),
-            onChanged: (value) => widget.onContentChanged?.call(value),
+            onChanged: widget.onTextContentChanged,
+            onEditBegin: widget.onEditBegin,
+            onEditEnd: widget.onEditEnd,
           ),
+        ),
+      );
+    }
+
+    final SettingGraphOutlineNode? preview = widget.sourcePreview;
+    if (preview != null &&
+        (type == SettingGraphNodeType.setting ||
+            type == SettingGraphNodeType.outline)) {
+      return _HoverScrollView(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: SettingGraphOutlinePreview(
+          node: preview,
+          accent: accent,
+          colorScheme: Theme.of(context).colorScheme,
+          showSelfContent: type == SettingGraphNodeType.outline,
         ),
       );
     }
@@ -349,6 +420,22 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           height: 1.55,
         ),
       ),
+    );
+  }
+
+  /// 卡片底色：文本卡片用更明显的紫色调，内容卡片按类型轻微着色
+  static Color _cardColor(SettingGraphNodeType type, ColorScheme colorScheme) {
+    final Color accent = _accentOf(type);
+    final double alpha = switch (type) {
+      SettingGraphNodeType.text => 0.1,
+      SettingGraphNodeType.setting ||
+      SettingGraphNodeType.outline ||
+      SettingGraphNodeType.chapter => 0.035,
+      SettingGraphNodeType.image => 0,
+    };
+    return Color.alphaBlend(
+      accent.withValues(alpha: alpha),
+      colorScheme.surface,
     );
   }
 
@@ -530,7 +617,10 @@ class _HoverScrollbarState extends State<_HoverScrollbar> {
         // 内容滚到边界后仍吞掉滚轮，避免继续滚动触发画布缩放
         onPointerSignal: (event) {
           if (event is PointerScrollEvent) {
-            GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+            GestureBinding.instance.pointerSignalResolver.register(
+              event,
+              (_) {},
+            );
           }
         },
         child: Scrollbar(

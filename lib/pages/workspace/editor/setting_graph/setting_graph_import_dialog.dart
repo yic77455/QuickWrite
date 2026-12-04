@@ -11,6 +11,10 @@ class SettingGraphImportResult {
     required this.content,
     this.sourceId = '',
     this.sourceLabel = '',
+    this.sourceNodeId = '',
+    this.sourceNodePath = '',
+    this.sourceParagraphIndex = -1,
+    this.sourceParagraphCount = 0,
   });
 
   final SettingGraphNodeType type;
@@ -18,6 +22,14 @@ class SettingGraphImportResult {
   final String content;
   final String sourceId;
   final String sourceLabel;
+
+  /// 来源大纲节点的定位信息
+  final String sourceNodeId;
+  final String sourceNodePath;
+
+  /// 来源正文段落的定位信息
+  final int sourceParagraphIndex;
+  final int sourceParagraphCount;
 }
 
 /// 显示引入内容的弹窗
@@ -56,6 +68,8 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
       sourceLabel: pick.wholeFile
           ? '正文 · ${pick.fileTitle}'
           : '正文 · ${pick.fileTitle} 第${pick.paragraphIndex + 1}段',
+      sourceParagraphIndex: pick.wholeFile ? -1 : pick.paragraphIndex,
+      sourceParagraphCount: pick.paragraphCount,
     );
   }
 
@@ -75,6 +89,8 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
     content: pick.content,
     sourceId: pick.fileUuid,
     sourceLabel: '设定 · ${pick.fileTitle}',
+    sourceNodeId: pick.nodeId,
+    sourceNodePath: pick.nodePath,
   );
 }
 

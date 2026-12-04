@@ -14,14 +14,18 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
+import 'setting_graph_auto_size.dart';
+import 'setting_graph_comment_view.dart';
 import 'setting_graph_import_dialog.dart';
 import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
+import 'setting_graph_outline_data.dart';
 import 'setting_graph_settings_card.dart';
 
 /// 设定图谱编辑器
@@ -74,6 +78,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
   /// 上一次上报的节点数，避免拖动时反复通知状态栏
   int _lastNodeCount = -1;
+
+  /// 图谱节点 ID → 引用的大纲内容
+  final Map<String, SettingGraphOutlineNode> _sourcePreviews = {};
+
+  /// 来源预览加载序号，用于丢弃过期结果
+  int _sourcePreviewRequest = 0;
 
   /// 图谱导航面板的尺寸、显示项等状态
   late final MinimapController _minimapController;
@@ -189,6 +199,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       _controller.project.open(document);
       _suppressDirty = false;
       _notifyNodeCount();
+      unawaited(_refreshSourcePreviews());
 
       setState(() {
         _isLoading = false;
@@ -256,8 +267,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     String content = '',
     String sourceId = '',
     String sourceLabel = '',
+    String sourceNodeId = '',
+    String sourceNodePath = '',
+    int sourceParagraphIndex = -1,
+    int sourceParagraphCount = 0,
     String imageFileName = '',
     Offset? position,
+    double? width,
+    double? height,
   }) {
     _controller.addNode(
       createSettingGraphNode(
@@ -268,9 +285,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         content: content,
         sourceId: sourceId,
         sourceLabel: sourceLabel,
+        sourceNodeId: sourceNodeId,
+        sourceNodePath: sourceNodePath,
+        sourceParagraphIndex: sourceParagraphIndex,
+        sourceParagraphCount: sourceParagraphCount,
         imageFileName: imageFileName,
+        width: width,
+        height: height,
       ),
     );
+    unawaited(_refreshSourcePreviews());
   }
 
   Future<void> _handleImport([Offset? position]) async {
@@ -281,13 +305,74 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
     if (result == null || !mounted) return;
 
+    final Size? size = await _autoSizeForImport(result);
+    if (!mounted) return;
+
     _addNode(
       type: result.type,
       title: result.title,
       content: result.content,
       sourceId: result.sourceId,
       sourceLabel: result.sourceLabel,
+      sourceNodeId: result.sourceNodeId,
+      sourceNodePath: result.sourceNodePath,
+      sourceParagraphIndex: result.sourceParagraphIndex,
+      sourceParagraphCount: result.sourceParagraphCount,
       position: position,
+      width: size?.width,
+      height: size?.height,
+    );
+  }
+
+  /// 按引入的内容计算卡片初始尺寸，仅影响引入这一次，用户后续可自由调整
+  Future<Size?> _autoSizeForImport(SettingGraphImportResult result) async {
+    switch (result.type) {
+      case SettingGraphNodeType.chapter:
+        // 与正文卡片一致的行高
+        final TextStyle style =
+            (Theme.of(context).textTheme.bodySmall ??
+                    const TextStyle(fontSize: 12))
+                .copyWith(height: 1.55);
+        return settingGraphAutoSizeForText(style, result.content);
+      case SettingGraphNodeType.setting:
+      case SettingGraphNodeType.outline:
+        final SettingGraphOutlineNode? preview = await _readImportOutline(
+          result,
+        );
+        if (preview == null) return null;
+        return settingGraphAutoSizeForOutline(
+          preview,
+          showSelfContent: result.type == SettingGraphNodeType.outline,
+        );
+      case SettingGraphNodeType.text:
+      case SettingGraphNodeType.image:
+        return null;
+    }
+  }
+
+  /// 读取引入的设定或节点的大纲快照，用于计算卡片尺寸
+  Future<SettingGraphOutlineNode?> _readImportOutline(
+    SettingGraphImportResult result,
+  ) async {
+    final WorkspaceProvider provider = context.read<WorkspaceProvider>();
+    final item = provider.settingItems
+        .where((item) => item.uuid == result.sourceId)
+        .firstOrNull;
+    if (item == null) return null;
+
+    final String filePath = provider.getSettingItemFilePath(item);
+    if (filePath.isEmpty) return null;
+    final SettingGraphOutlineNode? document = await SettingGraphOutlineData.read(
+      filePath,
+    );
+    if (document == null) return null;
+    if (result.type == SettingGraphNodeType.setting) return document;
+
+    return SettingGraphOutlineNode.find(
+      document,
+      nodeId: result.sourceNodeId,
+      nodePath: result.sourceNodePath,
+      textFallback: result.title,
     );
   }
 
@@ -310,11 +395,102 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
   }
 
-  void _updateNodeContent(GraphNode node, String content) {
+  void _updateTextContent(
+    GraphNode node,
+    String content,
+    List<TextStyleRange> styleRanges,
+    int headingLevel,
+  ) {
     _controller.updateNode(
       node.id,
-      (current) => current.withData({'content': content}),
+      (current) => current.withData({
+        'content': content,
+        'contentStyleRanges': settingGraphContentStyleRangesToJson(styleRanges),
+        'contentHeadingLevel': headingLevel,
+      }),
     );
+  }
+
+  /// 加载设定/节点卡片引用的大纲内容
+  Future<void> _refreshSourcePreviews() async {
+    final int request = ++_sourcePreviewRequest;
+    final WorkspaceProvider provider = context.read<WorkspaceProvider>();
+    final Map<String, SettingGraphOutlineNode?> documents = {};
+    final Map<String, SettingGraphOutlineNode> previews = {};
+
+    for (final GraphNode node in _controller.graph.nodes.values) {
+      final SettingGraphNodeType type = SettingGraphNodeType.fromValue(
+        node.type,
+      );
+      if (type != SettingGraphNodeType.setting &&
+          type != SettingGraphNodeType.outline) {
+        continue;
+      }
+      final String sourceId = settingGraphNodeSourceId(node);
+      final item = provider.settingItems
+          .where((item) => item.uuid == sourceId)
+          .firstOrNull;
+      if (item == null) continue;
+
+      final String filePath = provider.getSettingItemFilePath(item);
+      if (filePath.isEmpty) continue;
+      if (!documents.containsKey(filePath)) {
+        documents[filePath] = await SettingGraphOutlineData.read(filePath);
+      }
+      final SettingGraphOutlineNode? document = documents[filePath];
+      if (document == null) continue;
+
+      final SettingGraphOutlineNode? preview =
+          type == SettingGraphNodeType.setting
+          ? document
+          : SettingGraphOutlineNode.find(
+              document,
+              nodeId: settingGraphNodeSourceNodeId(node),
+              nodePath: settingGraphNodeSourceNodePath(node),
+              textFallback: settingGraphNodeTitle(node),
+            );
+      if (preview != null) previews[node.id] = preview;
+    }
+
+    if (!mounted || request != _sourcePreviewRequest) return;
+    setState(() {
+      _sourcePreviews
+        ..clear()
+        ..addAll(previews);
+    });
+  }
+
+  /// 双击卡片跳转到来源文件与节点
+  Future<void> _handleNodeJump(GraphNode node) async {
+    final SettingGraphNodeType type = SettingGraphNodeType.fromValue(node.type);
+    if (type != SettingGraphNodeType.setting &&
+        type != SettingGraphNodeType.outline &&
+        type != SettingGraphNodeType.chapter) {
+      return;
+    }
+
+    final String sourceId = settingGraphNodeSourceId(node);
+    if (sourceId.isEmpty) {
+      SnackBarService.show(context, '来源信息缺失，无法跳转');
+      return;
+    }
+
+    final WorkspaceProvider provider = context.read<WorkspaceProvider>();
+    final bool isChapter = type == SettingGraphNodeType.chapter;
+    final bool found = await provider.navigateToSourceLocation(
+      isChapter: isChapter,
+      sourceUuid: sourceId,
+      locateNode: type == SettingGraphNodeType.outline,
+      nodeId: settingGraphNodeSourceNodeId(node),
+      nodePath: settingGraphNodeSourceNodePath(node),
+      anchorText: isChapter
+          ? settingGraphNodeContent(node)
+          : settingGraphNodeTitle(node),
+      paragraphIndex: settingGraphNodeSourceParagraphIndex(node),
+      paragraphCount: settingGraphNodeSourceParagraphCount(node),
+    );
+    if (!mounted || found) return;
+    SnackBarService.show(context, '找不到对应的来源内容');
   }
 
   void _beginNodeEdit() {
@@ -455,7 +631,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       onClosed();
       return;
     }
-    const ChineseNodeEditorLocalizations words = ChineseNodeEditorLocalizations();
+    const ChineseNodeEditorLocalizations words =
+        ChineseNodeEditorLocalizations();
     final MinimapController minimap = _minimapController;
     ContextMenu.showMenuAt(
       context: context,
@@ -917,6 +1094,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
               controller: _controller,
               theme: _buildTheme(context),
               nodeBuilder: _buildNode,
+              commentBuilder: _buildComment,
               // 左键拖动画布，Shift+左键框选；中键、右键也能拖动画布
               canvasDragBehavior: CanvasDragBehavior.pan,
               dragCursor: _dragCursor,
@@ -961,6 +1139,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     GraphNode node,
     NodeRenderState state,
   ) {
+    final SettingGraphNodeType type = SettingGraphNodeType.fromValue(node.type);
     final String imageFileName = settingGraphNodeImageFileName(node);
     final String? imagePath = imageFileName.isEmpty
         ? null
@@ -973,11 +1152,22 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       node: node,
       state: state,
       imageFilePath: imagePath,
+      sourcePreview: _sourcePreviews[node.id],
       onTitleChanged: (title) => _updateNodeTitle(node, title),
-      onContentChanged: (content) => _updateNodeContent(node, content),
+      onTextContentChanged: (content, ranges, headingLevel) =>
+          _updateTextContent(node, content, ranges, headingLevel),
+      onContentDoubleTap:
+          type == SettingGraphNodeType.text ||
+              type == SettingGraphNodeType.image
+          ? null
+          : () => unawaited(_handleNodeJump(node)),
       onEditBegin: _beginNodeEdit,
       onEditEnd: _endNodeEdit,
     );
+  }
+
+  Widget _buildComment(BuildContext _, GraphNode node, NodeRenderState _) {
+    return SettingGraphCommentView(node: node, controller: _controller);
   }
 
   NodeEditorTheme _buildTheme(BuildContext context) {
@@ -1139,7 +1329,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '右键管理连接点 · Alt+拖拽端口移动 · 双击标题编辑',
+            '双击设定/节点/正文卡片跳转 · 右键管理连接点 · Alt+拖拽端口移动',
             style: context.labelSmall?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
