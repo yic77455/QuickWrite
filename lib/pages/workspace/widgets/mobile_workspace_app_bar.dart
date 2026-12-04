@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
+import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
 import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_format_card.dart';
 import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_tools_card.dart';
 
@@ -218,10 +219,12 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
     if (layout == null) return;
 
     // 卡片通过弹窗返回值回传所选动作，遮罩点击关闭时返回 null
-    // 弹窗卡片的 context 不在工作台 Provider 之下，故由操作栏读取标签页类型后透传，
-    // 供卡片决定章节专属动作是否可用
-    final bool isChapterTab =
-        context.read<WorkspaceProvider>().currentTab?.type == EditorTabType.chapter;
+    // 弹窗卡片的 context 不在工作台 Provider 之下，故由操作栏读取当前编辑器形态后透传
+    final tab = context.read<WorkspaceProvider>().currentTab;
+    final bool isChapterTab = tab?.type == EditorTabType.chapter;
+    final bool isOutlineTab = tab?.usesOutlineEditor ?? false;
+    final editorState = tab?.editorKey.currentState;
+    final bool isMindMapMode = editorState is OutlineEditorState && editorState.isMindMapMode;
     setState(() => _isToolsCardOpen = true);
     final action = await showGeneralDialog<MobileToolAction>(
       context: context,
@@ -236,6 +239,8 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
             child: MobileToolsCard(
               onSelected: (selected) => Navigator.of(dialogContext).pop(selected),
               isChapterTab: isChapterTab,
+              isOutlineTab: isOutlineTab,
+              isMindMapMode: isMindMapMode,
               maxHeight: layout.maxHeight,
             ),
           ),

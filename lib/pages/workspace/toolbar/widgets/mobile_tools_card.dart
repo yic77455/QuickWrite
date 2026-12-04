@@ -9,6 +9,7 @@ import 'package:quick_write/core/utils/clipboard_state_cache.dart';
 import 'package:quick_write/core/utils/code_line_selection_utils.dart';
 import 'package:quick_write/core/utils/paragraph_formatter.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
+import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
 import 'package:quick_write/pages/workspace/name_gen/name_generator_dialog_mobile.dart';
 import 'package:quick_write/pages/workspace/sensitive_word/sensitive_word_check_dialog.dart';
 import 'package:quick_write/shared/dialogs/export_dialog.dart';
@@ -22,6 +23,8 @@ enum MobileToolAction {
   fullTextSearch,
   /// 段落整理
   formatParagraph,
+  /// 平衡布局（导图模式下替代段落整理）
+  balanceMindMap,
   /// 历史版本
   history,
   /// 导出本章
@@ -59,14 +62,31 @@ class MobileToolsCard extends StatelessWidget {
   /// 每行的图标数量（不足时补空位，保证各行图标纵向对齐）
   static const int _columns = 3;
 
-  /// 卡片分区
-  static const List<_ToolSection> _sections = [
-    // 针对当前文档的编辑与检索操作
-    _ToolSection('编辑', [
-      _ToolEntry(MobileToolAction.findReplace, Icons.find_replace_rounded, '查找替换'),
-      _ToolEntry(MobileToolAction.fullTextSearch, Icons.search_rounded, '全文搜索'),
-      _ToolEntry(MobileToolAction.formatParagraph, Icons.format_align_left_rounded, '段落整理'),
-    ]),
+  /// 编辑分区的固定入口
+  static const List<_ToolEntry> _editEntries = [
+    _ToolEntry(MobileToolAction.findReplace, Icons.find_replace_rounded, '查找替换'),
+    _ToolEntry(MobileToolAction.fullTextSearch, Icons.search_rounded, '全文搜索'),
+  ];
+
+  /// 段落整理（仅正文编辑器可用）
+  static const _paragraphEntry = _ToolEntry(
+    MobileToolAction.formatParagraph,
+    Icons.format_align_left_rounded,
+    '段落整理',
+    textEditorOnly: true,
+    tooltip: '根据排版设置一键整理段落',
+  );
+
+  /// 平衡布局（导图模式下替换段落整理）
+  static const _balanceEntry = _ToolEntry(
+    MobileToolAction.balanceMindMap,
+    Icons.balance,
+    '平衡布局',
+    tooltip: '按两侧高度重新分配一级主题',
+  );
+
+  /// 除编辑分区外的固定分区
+  static const List<_ToolSection> _otherSections = [
     // 内容辅助工具
     _ToolSection('工具', [
       _ToolEntry(MobileToolAction.history, Icons.history_rounded, '历史版本'),
@@ -94,6 +114,14 @@ class MobileToolsCard extends StatelessWidget {
   /// 无法自行读取标签页状态。章节专属动作在非章节标签页下置灰禁用。
   final bool isChapterTab;
 
+  /// 当前标签页是否为大纲编辑器
+  ///
+  /// 大纲模式下段落整理不可用，导图模式下则由平衡布局替代
+  final bool isOutlineTab;
+
+  /// 当前大纲编辑器是否处于思维导图视图
+  final bool isMindMapMode;
+
   /// 卡片的最大高度
   ///
   /// 由弹出方按操作栏下方的屏幕剩余空间给出，内容超出该高度时转为内部纵向滚动，
@@ -104,11 +132,21 @@ class MobileToolsCard extends StatelessWidget {
     super.key,
     required this.onSelected,
     required this.isChapterTab,
+    required this.isOutlineTab,
+    required this.isMindMapMode,
     required this.maxHeight,
   });
 
   @override
   Widget build(BuildContext context) {
+    // 导图模式下同一位置改为平衡布局，其余情况保持段落整理
+    final sections = <_ToolSection>[
+      _ToolSection('编辑', [
+        ..._editEntries,
+        isMindMapMode ? _balanceEntry : _paragraphEntry,
+      ]),
+      ..._otherSections,
+    ];
     return SettingsCard(
       maxHeight: maxHeight,
       child: Column(
@@ -116,11 +154,11 @@ class MobileToolsCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 依次渲染各分区，分区之间用分隔线隔开
-          for (int i = 0; i < _sections.length; i++) ...[
+          for (int i = 0; i < sections.length; i++) ...[
             if (i > 0) SettingsCard.divider(context),
-            SettingsCard.groupLabel(context, _sections[i].label),
+            SettingsCard.groupLabel(context, sections[i].label),
             const SizedBox(height: SettingsCard.labelSpacing),
-            ..._buildSectionRows(_sections[i].entries, isChapterTab),
+            ..._buildSectionRows(sections[i].entries),
           ],
         ],
       ),
@@ -128,26 +166,28 @@ class MobileToolsCard extends StatelessWidget {
   }
 
   /// 将分区内的工具项按 [_columns] 个一行拆分为若干行
-  ///
-  /// [isChapterTab] 决定章节专属工具项是否可用（非章节标签页下置灰禁用）
-  List<Widget> _buildSectionRows(List<_ToolEntry> entries, bool isChapterTab) {
+  List<Widget> _buildSectionRows(List<_ToolEntry> entries) {
     final rows = <Widget>[];
     for (int i = 0; i < entries.length; i += _columns) {
       if (i > 0) rows.add(const SizedBox(height: 6));
-      rows.add(_buildRow(entries.sublist(i, math.min(i + _columns, entries.length)), isChapterTab));
+      rows.add(_buildRow(entries.sublist(i, math.min(i + _columns, entries.length))));
     }
     return rows;
   }
 
   /// 构建一行工具项，并为不足一行的部分补空位，保证各行图标纵向对齐
-  Widget _buildRow(List<_ToolEntry> entries, bool isChapterTab) {
+  Widget _buildRow(List<_ToolEntry> entries) {
     return Row(
       children: [
         for (final entry in entries)
           Expanded(
             child: _ToolItem(
               entry: entry,
-              enabled: !entry.chapterOnly || isChapterTab,
+              enabled: (!entry.chapterOnly || isChapterTab) &&
+                  (!entry.textEditorOnly || !isOutlineTab),
+              tooltip: entry.textEditorOnly && isOutlineTab
+                  ? '大纲编辑器不支持段落整理'
+                  : entry.tooltip,
               onTap: () => onSelected(entry.action),
             ),
           ),
@@ -173,11 +213,19 @@ class _ToolEntry {
   /// 为 true 时，设定项等非章节标签页下该项置灰且不可点击
   final bool chapterOnly;
 
+  /// 是否仅正文编辑器可用（大纲编辑器下置灰）
+  final bool textEditorOnly;
+
+  /// 悬停提示
+  final String? tooltip;
+
   const _ToolEntry(
     this.action,
     this.icon,
     this.label, {
     this.chapterOnly = false,
+    this.textEditorOnly = false,
+    this.tooltip,
   });
 }
 
@@ -208,10 +256,14 @@ class _ToolItem extends StatelessWidget {
   /// 是否可用
   final bool enabled;
 
+  /// 悬停提示，禁用态用于说明不可用原因
+  final String? tooltip;
+
   const _ToolItem({
     required this.entry,
     required this.onTap,
     this.enabled = true,
+    this.tooltip,
   });
 
   @override
@@ -224,7 +276,7 @@ class _ToolItem extends StatelessWidget {
         ? colorScheme.primary.withValues(alpha: 0.08)
         : colorScheme.onSurfaceVariant.withValues(alpha: 0.08);
 
-    return InkWell(
+    final Widget item = InkWell(
       // 禁用时不挂载点击回调，水波纹与按压反馈随之一并关闭
       onTap: enabled ? onTap : null,
       borderRadius: BorderRadius.circular(12),
@@ -255,6 +307,7 @@ class _ToolItem extends StatelessWidget {
         ),
       ),
     );
+    return tooltip == null ? item : Tooltip(message: tooltip!, child: item);
   }
 }
 
@@ -276,6 +329,10 @@ Future<void> handleMobileToolAction(BuildContext context, MobileToolAction actio
     case MobileToolAction.formatParagraph:
       // 依据排版设置一键整理当前段落
       _formatCurrentParagraph(provider);
+      break;
+    case MobileToolAction.balanceMindMap:
+      // 导图模式下按两侧高度重新分配一级主题
+      _rebalanceCurrentMindMap(provider);
       break;
     case MobileToolAction.history:
       // 打开历史版本面板
@@ -372,6 +429,12 @@ void _formatCurrentParagraph(WorkspaceProvider provider) {
 
   // 触发自动保存
   provider.triggerAutoSave();
+}
+
+/// 重新平衡当前大纲编辑器的导图布局
+void _rebalanceCurrentMindMap(WorkspaceProvider provider) {
+  final state = provider.currentTab?.editorKey.currentState;
+  if (state is OutlineEditorState && state.isMindMapMode) state.rebalanceMindMap();
 }
 
 /// 导出当前标签页对应的章节
