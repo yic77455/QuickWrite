@@ -33,7 +33,11 @@ jobs:
           token = os.environ['CNB_TOKEN']
           tag = os.environ['TAG']
           base = 'https://api.cnb.cool/yic77455/QuickWrite/-/releases'
-          headers = {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}
+          headers = {
+              'Authorization': f'Bearer {token}',
+              'Content-Type': 'application/json',
+              'Accept': 'application/vnd.cnb.api+json',
+          }
 
           def api(method, url, body=None):
               data = json.dumps(body).encode() if body is not None else None
