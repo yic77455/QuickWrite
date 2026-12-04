@@ -4,18 +4,39 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
+/// 让选中的注释卡片进入编辑的一次性请求
+///
+/// 图谱级快捷键无法直接触达卡片内部，编辑器通过它在两者之间传递请求。
+class SettingGraphCommentEditRequest extends ChangeNotifier {
+  String? _targetId;
+
+  /// 当前请求的目标注释节点 ID，仅在通知期间有值
+  String? get targetId => _targetId;
+
+  /// 请求 [nodeId] 对应的注释进入编辑
+  void request(String nodeId) {
+    _targetId = nodeId;
+    notifyListeners();
+    _targetId = null;
+  }
+}
+
 /// 设定图谱注释节点
 ///
-/// 非编辑态整块可拖动，双击进入编辑。
+/// 非编辑态整块可拖动，双击或快捷键进入编辑。
 class SettingGraphCommentView extends StatefulWidget {
   const SettingGraphCommentView({
     super.key,
     required this.node,
     required this.controller,
+    required this.editRequest,
   });
 
   final GraphNode node;
   final NodeEditorController controller;
+
+  /// 编辑器发出的编辑请求
+  final SettingGraphCommentEditRequest editRequest;
 
   @override
   State<SettingGraphCommentView> createState() =>
@@ -73,6 +94,7 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   void initState() {
     super.initState();
     _focusNode.addListener(_handleFocusChanged);
+    widget.editRequest.addListener(_handleEditRequest);
   }
 
   @override
@@ -86,6 +108,7 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   @override
   void dispose() {
     if (_focusNode.hasFocus) widget.controller.endCommentEdit();
+    widget.editRequest.removeListener(_handleEditRequest);
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
     _textController.dispose();
@@ -107,6 +130,12 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
       return;
     }
     _lastTapAt = now;
+  }
+
+  /// 快捷键请求编辑当前注释
+  void _handleEditRequest() {
+    if (widget.editRequest.targetId != widget.node.id) return;
+    _startEdit();
   }
 
   void _startEdit() {

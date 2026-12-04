@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,8 @@ import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
+import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/editor_shortcut_panel.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_auto_size.dart';
@@ -95,6 +98,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   final GlobalKey _settingsButtonKey = GlobalKey();
   bool _isSettingsCardVisible = false;
 
+  /// 快捷键侧边栏的宽度
+  static const double _shortcutPanelWidth = 320;
+
+  /// 快捷键侧边栏是否可见
+  bool _isShortcutPanelVisible = false;
+
+  /// 请求注释卡片进入编辑的信号
+  final SettingGraphCommentEditRequest _commentEditRequest =
+      SettingGraphCommentEditRequest();
+
   @override
   void initState() {
     super.initState();
@@ -130,6 +143,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     SettingsService.instance.removeListener(_handleSettingsChanged);
     DragCursor.notifier.removeListener(_handleDragCursorChanged);
     _minimapController.dispose();
+    _commentEditRequest.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -194,16 +208,18 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         widget.filePath,
       );
       if (!mounted) return;
+      final GraphDocument prepared = await _withImageAspectRatios(document);
+      if (!mounted) return;
 
       _suppressDirty = true;
-      _controller.project.open(document);
+      _controller.project.open(prepared);
       _suppressDirty = false;
       _notifyNodeCount();
       unawaited(_refreshSourcePreviews());
 
       setState(() {
         _isLoading = false;
-        _needInitialFit = document.viewport == null;
+        _needInitialFit = prepared.viewport == null;
       });
       _scheduleInitialFit();
     } catch (e) {
@@ -214,6 +230,35 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         _loadError = '图谱读取失败';
       });
     }
+  }
+
+  /// 旧图谱的图片节点没有比例数据，载入时补齐，让卡片能跟随图片比例
+  Future<GraphDocument> _withImageAspectRatios(GraphDocument document) async {
+    final List<GraphNode> updated = [];
+    for (final GraphNode node in document.graph.nodes.values) {
+      if (SettingGraphNodeType.fromValue(node.type) !=
+          SettingGraphNodeType.image) {
+        continue;
+      }
+      if (settingGraphNodeImageAspectRatio(node) != null) continue;
+
+      final String fileName = settingGraphNodeImageFileName(node);
+      if (fileName.isEmpty) continue;
+      final String? path = BookFolderService.settingImageFilePath(
+        widget.filePath,
+        fileName,
+      );
+      if (path == null) continue;
+
+      final double? ratio = await _readImageAspectRatio(path);
+      if (ratio != null) {
+        updated.add(
+          node.withData({'imageAspectRatio': ratio}).withMinHeight(null),
+        );
+      }
+    }
+    if (updated.isEmpty) return document;
+    return document.copyWith(graph: document.graph.putNodes(updated));
   }
 
   /// 图谱有未保存修改时通知工作台
@@ -272,6 +317,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     int sourceParagraphIndex = -1,
     int sourceParagraphCount = 0,
     String imageFileName = '',
+    double? imageAspectRatio,
     Offset? position,
     double? width,
     double? height,
@@ -290,6 +336,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         sourceParagraphIndex: sourceParagraphIndex,
         sourceParagraphCount: sourceParagraphCount,
         imageFileName: imageFileName,
+        imageAspectRatio: imageAspectRatio,
         width: width,
         height: height,
       ),
@@ -979,6 +1026,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         type: SettingGraphNodeType.image,
         title: p.basenameWithoutExtension(sourcePath),
         imageFileName: fileName,
+        imageAspectRatio: await _readImageAspectRatio(sourcePath),
         sourceLabel: '图片',
         position: position,
       );
@@ -987,6 +1035,129 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       if (!mounted) return;
       SnackBarService.show(context, '图片添加失败');
     }
+  }
+
+  /// 读取图片宽高比，失败时为 null
+  Future<double?> _readImageAspectRatio(String path) async {
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    try {
+      buffer = await ui.ImmutableBuffer.fromFilePath(path);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final double ratio = descriptor.width / descriptor.height;
+      return ratio.isFinite && ratio > 0 ? ratio : null;
+    } catch (e) {
+      debugPrint('读取图片宽高比失败: $e');
+      return null;
+    } finally {
+      descriptor?.dispose();
+      buffer?.dispose();
+    }
+  }
+
+  // ================= 快捷键 =================
+
+  /// 画布快捷键：空格编辑注释，H 显隐卡片标题与底部区，Alt+方向键添加锚点
+  KeyEventResult _handleGraphKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // 卡片内输入框聚焦时不拦截单键
+    if (_isEditingText) return KeyEventResult.ignored;
+
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    final LogicalKeyboardKey key = event.logicalKey;
+
+    // Alt+方向键：在对应方向添加锚点
+    if (keyboard.isAltPressed) {
+      if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+        return KeyEventResult.ignored;
+      }
+      final PortSide? side = _portSideForKey(key);
+      if (side == null) return KeyEventResult.ignored;
+      return _addPortsForSelected(side)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+
+    switch (key) {
+      case LogicalKeyboardKey.space:
+        final String? commentId = _selectedCommentId;
+        if (commentId == null) return KeyEventResult.ignored;
+        _commentEditRequest.request(commentId);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.keyH:
+        return _toggleSelectedNodeChrome()
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// 方向键对应的锚点方向
+  PortSide? _portSideForKey(LogicalKeyboardKey key) {
+    return switch (key) {
+      LogicalKeyboardKey.arrowUp => PortSide.top,
+      LogicalKeyboardKey.arrowDown => PortSide.bottom,
+      LogicalKeyboardKey.arrowLeft => PortSide.left,
+      LogicalKeyboardKey.arrowRight => PortSide.right,
+      _ => null,
+    };
+  }
+
+  /// 为选中的卡片在 [side] 方向添加锚点
+  bool _addPortsForSelected(PortSide side) {
+    final List<GraphNode> nodes = _selectedCards;
+    if (nodes.isEmpty) return false;
+    _controller.history.beginTransaction();
+    for (final GraphNode node in nodes) {
+      _addPort(node, side);
+    }
+    _controller.history.commitTransaction();
+    return true;
+  }
+
+  /// 选中的非注释卡片
+  List<GraphNode> get _selectedCards => [
+    for (final id in _controller.selection.nodeIds)
+      if (_controller.graph.nodes[id] case final GraphNode node
+          when !NodeComment.isComment(node))
+        node,
+  ];
+
+  /// 当前焦点是否在卡片内的文本输入框
+  bool get _isEditingText {
+    final BuildContext? focusContext =
+        FocusManager.instance.primaryFocus?.context;
+    return focusContext?.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  /// 唯一选中的注释节点 ID
+  String? get _selectedCommentId {
+    final Set<String> ids = _controller.selection.nodeIds;
+    if (ids.length != 1) return null;
+    final GraphNode? node = _controller.graph.nodes[ids.first];
+    return node != null && NodeComment.isComment(node) ? node.id : null;
+  }
+
+  /// 切换选中卡片的标题栏与底部来源栏，返回是否处理
+  bool _toggleSelectedNodeChrome() {
+    final List<GraphNode> nodes = _selectedCards;
+    if (nodes.isEmpty) return false;
+
+    // 有任一卡片可见时全部隐藏，否则全部显示
+    final bool hide = nodes.any((node) => !settingGraphNodeChromeHidden(node));
+    _controller.history.beginTransaction();
+    for (final GraphNode node in nodes) {
+      _controller.updateNode(
+        node.id,
+        (current) => settingGraphNodeWithChromeHidden(current, hide),
+      );
+    }
+    _controller.history.commitTransaction();
+    return true;
   }
 
   // ================= 界面 =================
@@ -1002,7 +1173,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       child: Column(
         children: [
           _buildTopBar(context),
-          Expanded(child: _buildCanvas(context)),
+          Expanded(
+            child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: _handleGraphKeyEvent,
+              child: _buildCanvas(context),
+            ),
+          ),
         ],
       ),
     );
@@ -1028,6 +1206,33 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
     if (!mounted) return;
     setState(() => _isSettingsCardVisible = false);
+  }
+
+  /// 切换快捷键侧边栏
+  void _toggleShortcutPanel() {
+    setState(() => _isShortcutPanelVisible = !_isShortcutPanelVisible);
+  }
+
+  /// 构建快捷键侧边栏，作为图谱导航下方的浮层
+  Widget _buildShortcutPanel(ColorScheme colorScheme, Color canvasColor) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: EditorShortcutPanel(
+        colorScheme: colorScheme,
+        canvasColor: canvasColor,
+        width: _shortcutPanelWidth,
+        groups: settingGraphShortcutGroups,
+        onClose: _toggleShortcutPanel,
+      ),
+    );
+  }
+
+  Widget _buildTopBarDivider(ColorScheme colorScheme) {
+    return Container(
+      width: 1,
+      height: 20,
+      color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+    );
   }
 
   Widget _buildTopBar(BuildContext context) {
@@ -1058,6 +1263,15 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       ),
       actions: [
         EditorTopBarIconButton(
+          icon: Icons.keyboard_outlined,
+          tooltip: '快捷键',
+          onTap: _toggleShortcutPanel,
+          isSelected: _isShortcutPanelVisible,
+        ),
+        const SizedBox(width: 6),
+        _buildTopBarDivider(colorScheme),
+        const SizedBox(width: 6),
+        EditorTopBarIconButton(
           icon: MaterialIcons.docs_add_on,
           tooltip: '添加文本',
           onTap: _handleAddText,
@@ -1078,6 +1292,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
   Widget _buildCanvas(BuildContext context) {
     final SettingsService settings = SettingsService.instance;
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final Color canvasColor = ColorUtils.getEditorBackgroundColorForTheme(
+      context,
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1106,6 +1324,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                     )
                   : null,
               minimapController: _minimapController,
+              overlay: _isShortcutPanelVisible
+                  ? _buildShortcutPanel(colorScheme, canvasColor)
+                  : null,
               onGroupColorMenu: _showGroupColorMenu,
               onMinimapSettingsMenu: _showMinimapSettingsMenu,
               contextMenus: null,
@@ -1122,7 +1343,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                 _controller.graph.nodes.isNotEmpty &&
                 settings.settingGraphBottomHintEnabled)
               Positioned(left: 14, bottom: 14, child: _buildUsageHint(context)),
-            if (!_isLoading && _loadError == null)
+            // 快捷键侧边栏占据右侧时隐藏缩放控件，避免重叠
+            if (!_isLoading && _loadError == null && !_isShortcutPanelVisible)
               Positioned(
                 right: 16,
                 bottom: 16,
@@ -1167,7 +1389,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   }
 
   Widget _buildComment(BuildContext _, GraphNode node, NodeRenderState _) {
-    return SettingGraphCommentView(node: node, controller: _controller);
+    return SettingGraphCommentView(
+      node: node,
+      controller: _controller,
+      editRequest: _commentEditRequest,
+    );
   }
 
   NodeEditorTheme _buildTheme(BuildContext context) {

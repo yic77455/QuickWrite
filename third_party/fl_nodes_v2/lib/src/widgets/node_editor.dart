@@ -105,6 +105,7 @@ class NodeEditor extends StatefulWidget {
     this.descriptionBuilder,
     this.onConnectionSecondaryTap,
     this.onContextMenu,
+    this.overlay,
     this.contextMenus = const NodeEditorMenus(),
     this.edgeScroll = const EdgeScrollConfig(),
     this.minimap,
@@ -228,6 +229,9 @@ class NodeEditor extends StatefulWidget {
   /// 接管全部右键菜单，并给出完整的菜单目标
   final void Function(NodeMenuTarget target, Offset globalPosition)?
   onContextMenu;
+
+  /// 覆盖在画布之上、导航面板与菜单之下的宿主浮层
+  final Widget? overlay;
 
   /// The right-click menus, or null for none.
   ///
@@ -1559,18 +1563,31 @@ class NodeEditorState extends State<NodeEditor>
     double edge(double origin, double extent) =>
         GridSnap.axis(origin + extent, step) - origin;
 
+    // 固定比例的卡片以拖拽主方向换算宽度：纵向位移按初始宽高比折算
+    final heightForWidth = definition.heightForWidth;
+    double deltaWidth = delta.dx;
+    if (heightForWidth != null) {
+      final double aspect = resize.size.width / resize.size.height;
+      if ((delta.dy * aspect).abs() > deltaWidth.abs()) {
+        deltaWidth = delta.dy * aspect;
+      }
+    }
+
     final width = edge(
       node.position.dx,
-      resize.size.width + delta.dx,
+      resize.size.width + deltaWidth,
     ).clamp(definition.resizeFloor, definition.maxWidth ?? double.infinity);
     final double maxHeight = definition.maxHeight ?? double.infinity;
 
     // 声明了高度的卡片可增可减，内容超出时由卡片内部滚动
     if (node.height != null) {
-      final double height = edge(
-        node.position.dy,
-        resize.size.height + delta.dy,
-      ).clamp(_minResizeHeight, maxHeight);
+      final double? derived = heightForWidth?.call(node, width);
+      final double height = derived != null
+          ? math.min(derived, maxHeight)
+          : edge(
+              node.position.dy,
+              resize.size.height + delta.dy,
+            ).clamp(_minResizeHeight, maxHeight);
       if (width == node.width && height == node.height) return;
       _controller.updateNode(
         resize.id,
@@ -2187,7 +2204,10 @@ class NodeEditorState extends State<NodeEditor>
     }
 
     final nudge = _nudgeFor(key);
-    if (nudge != null && _controller.selection.nodeIds.isNotEmpty) {
+    // Alt+方向键留给宿主处理，不参与微移
+    if (nudge != null &&
+        !keyboard.isAltPressed &&
+        _controller.selection.nodeIds.isNotEmpty) {
       // Shift is the fine nudge, and with snapping on it also means *ignore
       // the grid*: one scene unit rounded to a grid step is a guaranteed
       // no-op, so honouring the preference here would delete the keybinding
@@ -2496,6 +2516,8 @@ class NodeEditorState extends State<NodeEditor>
                       child: IgnorePointer(child: _PortTooltip(text: tip.text)),
                     ),
                   ),
+                if (widget.overlay case final Widget overlay)
+                  Positioned.fill(child: overlay),
                 // Last, so its zero-sized anchor sits above the layers the
                 // menu opens over. The menu itself renders in an overlay.
                 NodeEditorMenuHost(

@@ -9,7 +9,7 @@ import 'package:quick_write/shared/widgets/qw_dropdown.dart';
 import '../widgets/right_sidebar_widgets.dart';
 import '../widgets/auto_replace_dialog.dart';
 import '../widgets/quick_input_symbols_dialog.dart';
-import '../widgets/shortcut_dialog.dart';
+import '../../widgets/shortcut_dialog.dart';
 
 /// 其他设置面板的区块范围
 ///

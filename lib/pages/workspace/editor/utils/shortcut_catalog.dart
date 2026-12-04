@@ -132,7 +132,7 @@ const undoRedoShortcutGroup = ShortcutGroup(title: '撤销重做', entries: [
 ]);
 const findSaveShortcutGroup = ShortcutGroup(title: '查找与保存', entries: [
   ShortcutEntry(description: '查找', keys: 'Ctrl+F'),
-  ShortcutEntry(description: '查找替换', keys: 'Ctrl+H', macOSKeys: '⌘⌥F'),
+  ShortcutEntry(description: '替换', keys: 'Ctrl+H', macOSKeys: '⌘⌥F'),
   ShortcutEntry(description: '保存', keys: 'Ctrl+S'),
 ]);
 const clipboardShortcutGroup = ShortcutGroup(title: '剪贴板', entries: [
@@ -163,6 +163,27 @@ const List<ShortcutGroup> outlineEditorShortcutGroups = [
   undoRedoShortcutGroup,
   findSaveShortcutGroup,
   windowShortcutGroup,
+];
+
+/// 设定图谱快捷键分组列表
+///
+/// 内容与 fl_nodes_v2 画布内置快捷键及图谱编辑器补充的快捷键保持一致。
+const List<ShortcutGroup> settingGraphShortcutGroups = [
+  ShortcutGroup(title: '节点操作', entries: [
+    ShortcutEntry(description: '编组选中节点', keys: 'Ctrl+G'),
+    ShortcutEntry(description: '编辑选中的注释', keys: '空格'),
+    ShortcutEntry(description: '显示/隐藏标题与底部区', keys: 'H'),
+    ShortcutEntry(description: '在对应方向添加锚点', keys: 'Alt+↑/↓/←/→'),
+    ShortcutEntry(description: '删除节点或连线', keys: 'Delete / X'),
+    ShortcutEntry(description: '移动节点', keys: '↑↓←→（Shift 微调）'),
+    ShortcutEntry(description: '创建副本', keys: 'Ctrl+D'),
+  ]),
+  clipboardShortcutGroup,
+  undoRedoShortcutGroup,
+  ShortcutGroup(title: '保存', entries: [
+    ShortcutEntry(description: '保存图谱', keys: 'Ctrl+S'),
+  ]),
+  windowShortcutGroup
 ];
 
 /// 思维导图编辑器快捷键分组列表

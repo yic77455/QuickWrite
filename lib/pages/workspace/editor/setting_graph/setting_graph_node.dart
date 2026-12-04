@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
@@ -43,7 +44,45 @@ const List<NodePort> settingGraphPorts = [
   NodePort.output(id: settingGraphOutputPort),
 ];
 
-/// 节点定义：开启右下角拖拽缩放
+/// 卡片标题栏、分隔线与来源栏的固定高度
+const double settingGraphCardHeaderHeight = 46;
+const double settingGraphCardDividerHeight = 1;
+const double settingGraphCardFooterHeight = 30;
+
+/// 卡片允许的最大高度
+const double settingGraphNodeMaxHeight = 900;
+
+/// 图片卡片高度：固定栏高加上按图片比例换算的图片区高度
+double settingGraphImageCardHeight({
+  required double width,
+  required double aspectRatio,
+  required bool hasSource,
+  bool hasChrome = true,
+}) {
+  final double chrome = hasChrome
+      ? settingGraphCardHeaderHeight +
+          settingGraphCardDividerHeight +
+          (hasSource ? settingGraphCardFooterHeight : 0)
+      : 0;
+  return chrome + width / aspectRatio;
+}
+
+/// 图片节点按图片比例推导的高度，缺少比例时为 null
+double? settingGraphImageDerivedHeight(GraphNode node, double width) {
+  final double? ratio = settingGraphNodeImageAspectRatio(node);
+  if (ratio == null || ratio <= 0) return null;
+  return math.min(
+    settingGraphImageCardHeight(
+      width: width,
+      aspectRatio: ratio,
+      hasSource: settingGraphNodeSourceLabel(node).isNotEmpty,
+      hasChrome: !settingGraphNodeChromeHidden(node),
+    ),
+    settingGraphNodeMaxHeight,
+  );
+}
+
+/// 节点定义：开启右下角拖拽缩放，图片卡片的高度跟随图片比例
 final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
   for (final type in SettingGraphNodeType.values)
     NodeDefinition(
@@ -52,7 +91,15 @@ final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
       resizable: true,
       minWidth: 220,
       maxWidth: 760,
-      maxHeight: 900,
+      maxHeight: settingGraphNodeMaxHeight,
+      resolveHeight: type == SettingGraphNodeType.image
+          ? (context) =>
+                settingGraphImageDerivedHeight(context.node, context.node.width) ??
+                context.node.height
+          : null,
+      heightForWidth: type == SettingGraphNodeType.image
+          ? settingGraphImageDerivedHeight
+          : null,
     ),
 ]);
 
@@ -72,6 +119,7 @@ GraphNode createSettingGraphNode({
   int sourceParagraphIndex = -1,
   int sourceParagraphCount = 0,
   String imageFileName = '',
+  double? imageAspectRatio,
   double? width,
   double? height,
 }) {
@@ -94,6 +142,8 @@ GraphNode createSettingGraphNode({
       if (sourceParagraphCount > 0)
         'sourceParagraphCount': sourceParagraphCount,
       'imageFileName': imageFileName,
+      if (imageAspectRatio != null && imageAspectRatio > 0)
+        'imageAspectRatio': imageAspectRatio,
     },
   );
 }
@@ -127,9 +177,28 @@ int settingGraphNodeSourceParagraphCount(GraphNode node) =>
 String settingGraphNodeImageFileName(GraphNode node) =>
     node.fieldOr('imageFileName', '');
 
+/// 图片宽高比，未知时为 null
+double? settingGraphNodeImageAspectRatio(GraphNode node) =>
+    node.field<double>('imageAspectRatio');
+
 /// 来源说明（如「大纲 · 主角」）
 String settingGraphNodeSourceLabel(GraphNode node) =>
     node.fieldOr('sourceLabel', '');
+
+/// 卡片是否隐藏了标题栏与底部来源栏
+bool settingGraphNodeChromeHidden(GraphNode node) =>
+    node.fieldOr('chromeHidden', false);
+
+/// 设置卡片标题栏与底部来源栏的显隐
+GraphNode settingGraphNodeWithChromeHidden(GraphNode node, bool hidden) {
+  final Map<String, Object?> data = Map<String, Object?>.of(node.data);
+  if (hidden) {
+    data['chromeHidden'] = true;
+  } else {
+    data.remove('chromeHidden');
+  }
+  return node.copyWith(data: data);
+}
 
 /// 文本卡片的标题级别（0=正文）
 int settingGraphNodeContentHeadingLevel(GraphNode node) =>

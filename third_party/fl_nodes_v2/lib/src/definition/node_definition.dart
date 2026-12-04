@@ -114,6 +114,9 @@ class NodeField {
   String toString() => 'NodeField($key)';
 }
 
+/// 声明高度的节点按宽度换算高度；返回 null 表示没有可锁定的比例，恢复自由缩放。
+typedef NodeHeightForWidth = double? Function(GraphNode node, double width);
+
 /// The rule that normalises one kind of node.
 ///
 /// Not a template stamped out once — which is why it is not called a
@@ -141,6 +144,7 @@ class NodeDefinition {
     this.minWidth,
     this.maxWidth,
     this.maxHeight,
+    this.heightForWidth,
     this.fields = const <FieldFamily>[],
     this.ports = const <PortFamily>[],
     this.inheritFields = NodeFields.seedAndPrune,
@@ -236,6 +240,12 @@ class NodeDefinition {
   /// The tallest a resize may make the node, or no limit when unset. The
   /// floor is always what the node already is.
   final double? maxHeight;
+
+  /// 缩放时由宽度推导高度，保持内容比例（如图片卡片）。
+  ///
+  /// 设置后拖拽以主方向推导宽度，高度不再吸附网格；配合 [resolveHeight]
+  /// 让载入、粘贴得到的高度与拖拽结果一致。
+  final NodeHeightForWidth? heightForWidth;
 
   /// [minWidth] as a resize reads it.
   double get resizeFloor => minWidth ?? defaultWidth ?? GraphNode.defaultWidth;

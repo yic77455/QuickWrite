@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/shortcut_entry_tile.dart';
+import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/segmented_control.dart';
-import '../../editor/utils/shortcut_catalog.dart';
-import '../../editor/widgets/shortcut_entry_tile.dart';
-import 'right_sidebar_widgets.dart';
 
 /// 显示快捷键列表对话框
 Future<void> showShortcutDialog({required BuildContext context}) {
@@ -17,7 +17,7 @@ Future<void> showShortcutDialog({required BuildContext context}) {
   );
 }
 
-/// 快捷键列表对话框内容：分段切换正文、大纲与导图的分组快捷键
+/// 快捷键列表对话框内容：分段切换各级编辑器的分组快捷键
 class _ShortcutDialogContent extends StatefulWidget {
   const _ShortcutDialogContent();
 
@@ -27,11 +27,17 @@ class _ShortcutDialogContent extends StatefulWidget {
 
 class _ShortcutDialogContentState extends State<_ShortcutDialogContent> {
   /// 分段选项与快捷键分组一一对应
-  static const List<String> _editorLabels = ['正文编辑器', '大纲编辑器', '思维导图'];
+  static const List<String> _editorLabels = [
+    '正文编辑器',
+    '大纲编辑器',
+    '思维导图',
+    '设定图谱',
+  ];
   static const List<List<ShortcutGroup>> _editorGroups = [
     bodyEditorShortcutGroups,
     outlineEditorShortcutGroups,
     mindMapEditorShortcutGroups,
+    settingGraphShortcutGroups,
   ];
 
   /// 当前选中的编辑器索引

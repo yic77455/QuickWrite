@@ -56,7 +56,7 @@ import 'widgets/outline_node_attachment.dart';
 import 'widgets/outline_node_widgets.dart';
 import 'widgets/outline_editor_widgets.dart';
 import 'widgets/outline_settings_card.dart';
-import 'widgets/outline_shortcut_panel.dart';
+import 'widgets/editor_shortcut_panel.dart';
 import 'widgets/mind_map/outline_mind_map_delegate.dart';
 import 'widgets/mind_map/outline_mind_map_view.dart';
 
@@ -9149,7 +9149,7 @@ class OutlineEditorState extends State<OutlineEditor>
       right: 0,
       top: 0,
       bottom: 0,
-      child: OutlineShortcutPanel(
+      child: EditorShortcutPanel(
         colorScheme: colorScheme,
         canvasColor: canvasColor,
         groups: _viewMode == OutlineViewMode.mindMap

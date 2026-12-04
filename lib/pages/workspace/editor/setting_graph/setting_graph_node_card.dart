@@ -175,6 +175,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final Color accent = _accentOf(type);
     final bool highlighted =
         widget.state.isSelected || widget.state.isConnectionTarget;
+    final bool chromeHidden = settingGraphNodeChromeHidden(widget.node);
+    final String sourceLabel = settingGraphNodeSourceLabel(widget.node);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -225,18 +227,16 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHeader(context, type, accent),
-              Divider(
-                height: 1,
-                color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-              ),
-              Expanded(child: body),
-              if (settingGraphNodeSourceLabel(widget.node).isNotEmpty)
-                _buildSource(
-                  context,
-                  accent,
-                  settingGraphNodeSourceLabel(widget.node),
+              if (!chromeHidden) ...[
+                _buildHeader(context, type, accent),
+                Divider(
+                  height: settingGraphCardDividerHeight,
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.45),
                 ),
+              ],
+              Expanded(child: body),
+              if (!chromeHidden && sourceLabel.isNotEmpty)
+                _buildSource(context, accent, sourceLabel),
             ],
           ),
         );
@@ -253,59 +253,62 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   ) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      child: Row(
-        children: [
-          Container(
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(7),
+    return SizedBox(
+      height: settingGraphCardHeaderHeight,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Icon(type.icon, size: 15, color: accent),
             ),
-            child: Icon(type.icon, size: 15, color: accent),
-          ),
-          const SizedBox(width: 9),
-          Expanded(child: _buildTitle(context)),
-          if (widget.state.isHovered || widget.state.isSelected) ...[
-            const SizedBox(width: 4),
-            CursorTooltipTarget(
-              tooltipContent: const Text('编辑标题'),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(5),
-                child: InkWell(
-                  onTap: _startTitleEdit,
+            const SizedBox(width: 9),
+            Expanded(child: _buildTitle(context)),
+            if (widget.state.isHovered || widget.state.isSelected) ...[
+              const SizedBox(width: 4),
+              CursorTooltipTarget(
+                tooltipContent: const Text('编辑标题'),
+                child: Material(
+                  color: Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
-                  child: Padding(
-                    padding: const EdgeInsets.all(3),
-                    child: Icon(
-                      Icons.edit_outlined,
-                      size: 14,
-                      color: colorScheme.onSurfaceVariant,
+                  child: InkWell(
+                    onTap: _startTitleEdit,
+                    borderRadius: BorderRadius.circular(5),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: Icon(
+                        Icons.edit_outlined,
+                        size: 14,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Text(
-              type.label,
-              style: context.labelSmall?.copyWith(
-                color: accent,
-                fontWeight: FontWeight.w500,
+            ],
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                type.label,
+                style: context.labelSmall?.copyWith(
+                  color: accent,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -493,7 +496,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 7, 12, 8),
+      height: settingGraphCardFooterHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         border: Border(
           top: BorderSide(

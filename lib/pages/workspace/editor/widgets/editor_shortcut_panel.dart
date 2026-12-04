@@ -3,12 +3,12 @@ import 'package:quick_write/core/utils/typography_extension.dart';
 import '../utils/shortcut_catalog.dart';
 import 'shortcut_entry_tile.dart';
 
-/// 大纲编辑器快捷键列表面板
+/// 编辑器快捷键列表面板
 ///
 /// 浮动在编辑器右侧的快捷键查阅面板，按功能分组展示全部快捷键。
 /// 面板以侧边栏样式呈现：贴右、近全高，作为浮层覆盖在编辑器之上，
 /// 不挤压左侧编辑器宽度，也不随内容滚动。
-class OutlineShortcutPanel extends StatelessWidget {
+class EditorShortcutPanel extends StatelessWidget {
   /// 颜色方案
   final ColorScheme colorScheme;
 
@@ -21,12 +21,16 @@ class OutlineShortcutPanel extends StatelessWidget {
   /// 当前视图的快捷键分组
   final List<ShortcutGroup> groups;
 
-  const OutlineShortcutPanel({
+  /// 面板宽度
+  final double width;
+
+  const EditorShortcutPanel({
     super.key,
     required this.colorScheme,
     required this.canvasColor,
     required this.onClose,
     this.groups = outlineEditorShortcutGroups,
+    this.width = 320,
   });
 
   /// 面板相对画布底色的层次叠加强度
@@ -46,7 +50,7 @@ class OutlineShortcutPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 320,
+      width: width,
       // 左侧分隔线勾勒面板边界，与编辑器画布形成区分
       decoration: BoxDecoration(
         color: _panelColor,
