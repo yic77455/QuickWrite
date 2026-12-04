@@ -29,9 +29,9 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           {
-            echo 'body<<EOF'
-            printf '%s' "$BODY"
-            echo 'EOF'
+            echo 'body<<CNB_BODY_EOF'
+            printf '%s\n' "$BODY"
+            echo 'CNB_BODY_EOF'
           } >> "$GITHUB_OUTPUT"
 
       - name: Download GitHub release assets
