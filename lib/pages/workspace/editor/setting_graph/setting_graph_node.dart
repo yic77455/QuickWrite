@@ -4,7 +4,7 @@ import 'package:quick_write/core/constants/material_icons.dart';
 
 /// 设定图谱节点类型
 enum SettingGraphNodeType {
-  setting('setting', '大纲', Icons.menu_book_outlined),
+  setting('setting', '设定', Icons.menu_book_outlined),
   outline('outline', '节点', MaterialIcons.account_tree),
   chapter('chapter', '正文', Icons.article_outlined),
   text('text', '文本', Icons.notes_rounded),

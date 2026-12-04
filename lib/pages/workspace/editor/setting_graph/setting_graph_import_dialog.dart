@@ -34,7 +34,7 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
   final FilePositionPick? pick = await FilePositionPickerDialog.show(
     context: context,
     title: '引入内容',
-    subtitle: '选择要引入的大纲或正文',
+    subtitle: '选择要引入的设定或正文',
     titleIcon: Icons.library_add_outlined,
     chapters: provider.chapters,
     settingItems: outlineItems,
@@ -74,18 +74,18 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
     title: pick.text,
     content: pick.content,
     sourceId: pick.fileUuid,
-    sourceLabel: '大纲 · ${pick.fileTitle}',
+    sourceLabel: '设定 · ${pick.fileTitle}',
   );
 }
 
-/// 大纲所在分组的来源说明
+/// 设定所在分组的来源说明
 String _outlineSourceLabel(WorkspaceProvider provider, String uuid) {
   for (final item in provider.settingItems) {
     if (item.uuid != uuid) continue;
     final String groupName = provider.getSettingGroupName(item.groupUuid);
-    return groupName.isEmpty ? '大纲' : '大纲 · $groupName';
+    return groupName.isEmpty ? '设定' : '设定 · $groupName';
   }
-  return '大纲';
+  return '设定';
 }
 
 String _shortTitle(String text, {int maxLength = 18}) {

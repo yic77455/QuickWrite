@@ -261,7 +261,7 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
             const SizedBox(width: 8),
             _buildModeChip(
               type: FilePickType.outline,
-              label: '大纲',
+              label: '设定',
               icon: Icons.account_tree_outlined,
               colorScheme: colorScheme,
             ),
@@ -546,7 +546,7 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isChapter ? '整章内容' : '整篇大纲',
+                    isChapter ? '整章内容' : '整篇设定',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
