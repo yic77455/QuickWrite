@@ -977,13 +977,14 @@ class _SettingPanelState extends State<SettingPanel>
       workspaceProvider: provider,
       groups: provider.settingGroups,
       initialGroupUuid: initialGroupUuid,
-      onCreated: (settingItem) {
-        // 创建成功后打开设定项，并在内容加载完成后聚焦第一个节点
+      onCreated: (settingItem, type) {
+        // 创建成功后按所选类型打开设定项
         provider.openTab(EditorTab(
           id: settingItem.uuid,
           title: settingItem.title,
           type: EditorTabType.settings,
           autoFocusFirstNode: true,
+          initialViewMode: type.viewMode,
         ));
       },
     );

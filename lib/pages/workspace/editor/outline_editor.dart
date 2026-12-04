@@ -121,6 +121,9 @@ class OutlineEditor extends StatefulWidget {
   /// 新建设定文件时为 true，使光标直接落在首个节点上便于立即输入。
   final bool autoFocusFirstNode;
 
+  /// 新建设定后优先使用的视图模式
+  final OutlineViewMode? initialViewMode;
+
   /// 内容加载完成后是否优先定位到上一次编辑的节点
   ///
   /// 会话恢复的标签页为 true，使其回到关闭前的编辑位置，
@@ -159,6 +162,7 @@ class OutlineEditor extends StatefulWidget {
     this.extraTopPadding = 0.0,
     this.onContentLoaded,
     this.autoFocusFirstNode = false,
+    this.initialViewMode,
     this.restoreLastEditPosition = false,
     this.isActive = true,
     this.keywordService,
@@ -1192,6 +1196,8 @@ class OutlineEditorState extends State<OutlineEditor>
       await _loadLinks();
       // 恢复上次退出时的折叠状态与视图模式
       await _loadViewState();
+      // 新建设定时应用创建时选择的视图模式
+      _applyInitialViewMode();
     } catch (e) {
       debugPrint('加载大纲文件失败: $e');
       _loadErrorMessage = '设定内容读取失败';
@@ -1521,6 +1527,25 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 与大纲文件同目录同名、扩展名替换为 `.view.json`，
   /// 独立存放且只在本机使用，不参与云同步。
   String? get _viewStateFilePath => BookFolderService.viewStateFilePath(widget.filePath);
+
+  /// 应用新建设定时选择的视图模式
+  void _applyInitialViewMode() {
+    final OutlineViewMode? mode = widget.initialViewMode;
+    if (!mounted || mode == null || mode == _viewMode) return;
+    setState(() {
+      _viewMode = mode;
+      _mindMapSelectedIds = {};
+      _mindMapRevealNodeId = null;
+      if (mode == OutlineViewMode.outline) {
+        _deferContentPaint = false;
+        _mindMapEditingNodeId = null;
+      }
+    });
+    if (mode == OutlineViewMode.mindMap) _clearFoldAnimations();
+    _notifyMindMapChanged();
+    _saveViewState();
+    widget.onViewModeChanged?.call(mode);
+  }
 
   /// 从文件读取折叠状态与视图模式
   ///

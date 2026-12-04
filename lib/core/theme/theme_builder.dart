@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../utils/clean_scroll.dart';
 import '../utils/platform_capabilities.dart';
 import 'theme_palette.dart';
 
@@ -307,14 +308,12 @@ class ThemeBuilder {
       ),
 
       // ================= 滚动条 =================
-      // 移动端平台默认以系统高亮色绘制滚动条手柄，与桌面端的半透明灰阶观感差异明显，
-      // 因此移动端显式指定手柄配色（取值与桌面端默认表现一致）使双端统一；
-      // 桌面端返回 null，沿用 Flutter 自带实现。
-      scrollbarTheme: PlatformCapabilities.isMobile
-          ? ScrollbarThemeData(
-              // 拖动中 / 悬停 / 静止三态分别取不同的不透明度；
-              // 暗色主题底色偏深，需要更高的不透明度才能看清手柄
-              thumbColor: WidgetStateProperty.resolveWith((states) {
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll<double>(defaultScrollbarThickness),
+        radius: const Radius.circular(defaultScrollbarThickness / 2),
+        // 移动端默认以系统高亮色绘制手柄，显式指定为半透明灰阶与桌面端统一
+        thumbColor: PlatformCapabilities.isMobile
+            ? WidgetStateProperty.resolveWith((states) {
                 final bool isDark = p.brightness == Brightness.dark;
                 if (states.contains(WidgetState.dragged)) {
                   return p.onSurface.withAlpha(isDark ? 191 : 153);
@@ -323,9 +322,9 @@ class ThemeBuilder {
                   return p.onSurface.withAlpha(isDark ? 166 : 128);
                 }
                 return p.onSurface.withAlpha(isDark ? 77 : 26);
-              }),
-            )
-          : null,
+              })
+            : null,
+      ),
 
       // === Tab 标签页 ===
       tabBarTheme: TabBarThemeData(

@@ -573,6 +573,8 @@ class _EditorContainerState extends State<EditorContainer> {
             extraTopPadding: provider.findReplaceBarPadding,
             // 新建设定文件时，内容加载完成后聚焦第一个节点
             autoFocusFirstNode: tab.autoFocusFirstNode,
+            // 新建设定时按创建类型切换到对应视图模式
+            initialViewMode: tab.initialViewMode,
             // 会话恢复的标签页定位到关闭前编辑的节点
             restoreLastEditPosition: tab.restoreLastEditPosition,
             // 标记是否为当前激活的标签页，非激活标签页恢复定位后不抢占键盘焦点

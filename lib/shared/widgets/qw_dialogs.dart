@@ -54,6 +54,7 @@ const double _subtitleCloseRise = 6;
 /// [titleIcon] 标题栏图标，为空时标题栏只显示主标题
 /// [titleAction] 标题文字右侧的操作组件（如帮助按钮），为空时不显示
 /// [subtitle] 标题栏副标题，为空时不显示副标题
+/// [titleNotifier] 动态标题，传入后标题栏随其值更新
 ///
 /// 移动端会将弹窗宽度收窄至左右两侧各留出 [_mobileDialogHorizontalMargin] 的间距
 Future<T?> showDialogBase<T>({
@@ -63,6 +64,7 @@ Future<T?> showDialogBase<T>({
   IconData? titleIcon,
   Widget? titleAction,
   String? subtitle,
+  ValueListenable<String>? titleNotifier,
   double width = 400,
   double height = 300,
   bool showCloseButton = true,
@@ -97,6 +99,7 @@ Future<T?> showDialogBase<T>({
       titleIcon: titleIcon,
       titleAction: titleAction,
       subtitle: subtitle,
+      titleNotifier: titleNotifier,
       width: effectiveWidth,
       height: height,
       showCloseButton: showCloseButton,
@@ -156,6 +159,7 @@ class _DraggableDialog extends StatefulWidget {
   /// 标题文字右侧的操作组件（如帮助按钮）
   final Widget? titleAction;
   final String? subtitle;
+  final ValueListenable<String>? titleNotifier;
   final double width;
   final double height;
   final bool showCloseButton;
@@ -174,6 +178,7 @@ class _DraggableDialog extends StatefulWidget {
     this.titleIcon,
     this.titleAction,
     this.subtitle,
+    this.titleNotifier,
     required this.showCloseButton,
     this.adaptiveHeight = false,
     this.anchorTop = false,
@@ -346,6 +351,20 @@ class _DraggableDialogState extends State<_DraggableDialog> {
   /// 只有一行纯文字的标题栏保持小号关闭按钮，避免标题栏被撑高
   bool get _hasLargeCloseButton => widget.titleIcon != null || widget.subtitle != null;
 
+  /// 构建标题文字，支持外部动态更新
+  Widget _buildTitleText() {
+    final style = context.titleLarge?.copyWith(
+      fontSize: widget.titleFontSize,
+      fontWeight: FontWeight.w600,
+    );
+    final notifier = widget.titleNotifier;
+    if (notifier == null) return Text(widget.title, style: style);
+    return ValueListenableBuilder<String>(
+      valueListenable: notifier,
+      builder: (context, title, _) => Text(title, style: style),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -414,15 +433,7 @@ class _DraggableDialogState extends State<_DraggableDialog> {
                         // 标题行：主标题占满剩余宽度，操作组件紧跟标题文字之后
                         Row(
                           children: [
-                            Flexible(
-                              child: Text(
-                                widget.title,
-                                style: context.titleLarge?.copyWith(
-                                  fontSize: widget.titleFontSize,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                            Flexible(child: _buildTitleText()),
                             if (widget.titleAction != null) ...[
                               const SizedBox(width: 2),
                               widget.titleAction!,

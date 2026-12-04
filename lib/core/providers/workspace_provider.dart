@@ -16,6 +16,7 @@ import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_link.dart';
 import 'package:quick_write/core/models/outline_note.dart';
+import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/providers/writing_session_tracker.dart';
 import 'package:quick_write/core/services/app_paths.dart';
 import 'package:quick_write/core/services/database_service.dart';
@@ -507,6 +508,9 @@ class EditorTab {
   /// 打开已有文件时保持 false，避免打开时抢占焦点。
   bool autoFocusFirstNode;
 
+  /// 新建设定后优先使用的视图模式
+  OutlineViewMode? initialViewMode;
+
   /// 内容加载完成后是否优先定位到上一次编辑的节点
   ///
   /// 会话恢复的大纲标签页置为 true，使其回到关闭前的编辑位置，
@@ -600,6 +604,7 @@ class EditorTab {
     this.isModified = false,
     this.isPreview = false,
     this.autoFocusFirstNode = false,
+    this.initialViewMode,
     this.restoreLastEditPosition = false,
     this.isHovered = false,
     this.cursorPosition,
