@@ -1,9 +1,15 @@
 name: Sync Release to CNB
 
-# GitHub Release 发布后把同名 Release 和全部安装包同步到 CNB
+# GitHub Release 发布后把同名 Release 和安装包同步到 CNB，并推送 version.json
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要同步的 Release tag，例如 v1.5.1'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -12,10 +18,26 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve release metadata
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag }}"
+          NAME="$(gh release view "$TAG" --repo yic77455/QuickWrite --json name -q .name)"
+          BODY="$(gh release view "$TAG" --repo yic77455/QuickWrite --json body -q .body)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          {
+            echo 'body<<EOF'
+            printf '%s' "$BODY"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Download GitHub release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           mkdir -p release-assets
           gh release download "$TAG" --repo yic77455/QuickWrite --dir release-assets
@@ -23,9 +45,9 @@ jobs:
       - name: Sync to CNB Release
         env:
           CNB_TOKEN: ${{ secrets.GIT_PASSWORD }}
-          TAG: ${{ github.event.release.tag_name }}
-          RELEASE_NAME: ${{ github.event.release.name }}
-          RELEASE_BODY: ${{ github.event.release.body }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_NAME: ${{ steps.meta.outputs.name }}
+          RELEASE_BODY: ${{ steps.meta.outputs.body }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.request, urllib.error
