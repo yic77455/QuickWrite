@@ -52,6 +52,10 @@ class SettingItemModel {
 
   SettingItemModel(); // 默认构造函数，Isar 强制要求有
 
+  /// 是否为设定图谱（以图谱数据文件为主要文件）
+  @ignore
+  bool get isGraph => filePath.toLowerCase().endsWith('.graph.json');
+
   /// 创建副本
   SettingItemModel copyWith({
     String? uuid,

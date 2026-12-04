@@ -17,6 +17,7 @@ import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widget
 import 'package:quick_write/pages/workspace/editor/widgets/word_count_floating_window.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_editor.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'package:re_editor/re_editor.dart';
 
@@ -96,6 +97,11 @@ class _EditorContainerState extends State<EditorContainer> {
 
     // 设定项标签页使用大纲编辑器，无需加载文本内容
     if (currentTab.type == EditorTabType.settings) {
+      return;
+    }
+
+    // 设定图谱由图谱编辑器自行读取数据文件
+    if (currentTab.type == EditorTabType.settingGraph) {
       return;
     }
 
@@ -387,6 +393,8 @@ class _EditorContainerState extends State<EditorContainer> {
         return '';
       case EditorTabType.settings:
         return '';
+      case EditorTabType.settingGraph:
+        return '';
       case EditorTabType.backupPreview:
         return '';
     }
@@ -539,6 +547,29 @@ class _EditorContainerState extends State<EditorContainer> {
         children: provider.openedTabs.asMap().entries.map((entry) {
         final index = entry.key;
         final tab = entry.value;
+
+        // 设定图谱标签页使用独立的图谱编辑器
+        if (tab.type == EditorTabType.settingGraph) {
+          final String? graphFilePath = provider.getTabFilePath(tab);
+          if (graphFilePath == null) return const SizedBox.shrink();
+          return SettingGraphEditor(
+            key: tab.editorKey,
+            filePath: graphFilePath,
+            title: tab.title,
+            onContentChanged: () {
+              // 编辑后退出预览态
+              if (tab.isPreview) {
+                provider.pinTab(tab.id);
+              }
+              if (!tab.isModified) {
+                tab.isModified = true;
+                provider.notifyTabModified(tab.id);
+              }
+              provider.triggerAutoSave();
+            },
+            onSave: () => provider.saveCurrentTab(),
+          );
+        }
 
         // 设定项标签页使用大纲编辑器
         if (tab.type == EditorTabType.settings) {

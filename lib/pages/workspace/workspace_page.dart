@@ -38,13 +38,22 @@ class WorkspacePage extends StatelessWidget {
   // 同窗口模式下的书籍保存回调（保存章节后通知书架刷新）
   final VoidCallback? onBookSaved;
 
-  const WorkspacePage({super.key, required this.bookId, this.mainWindowId, this.onBookSaved});
+  const WorkspacePage({
+    super.key,
+    required this.bookId,
+    this.mainWindowId,
+    this.onBookSaved,
+  });
 
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => WorkspaceProvider(),
-      child: _WorkspaceContent(bookId: bookId, mainWindowId: mainWindowId, onBookSaved: onBookSaved),
+      child: _WorkspaceContent(
+        bookId: bookId,
+        mainWindowId: mainWindowId,
+        onBookSaved: onBookSaved,
+      ),
     );
   }
 }
@@ -60,13 +69,18 @@ class _WorkspaceContent extends StatefulWidget {
   // 同窗口模式下的书籍保存回调（保存章节后通知书架刷新）
   final VoidCallback? onBookSaved;
 
-  const _WorkspaceContent({required this.bookId, this.mainWindowId, this.onBookSaved});
+  const _WorkspaceContent({
+    required this.bookId,
+    this.mainWindowId,
+    this.onBookSaved,
+  });
 
   @override
   State<_WorkspaceContent> createState() => _WorkspaceContentState();
 }
 
-class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindingObserver {
+class _WorkspaceContentState extends State<_WorkspaceContent>
+    with WidgetsBindingObserver {
   // 上一次已知的可用宽度，避免重复更新
   double _lastKnownWidth = 0;
 
@@ -84,7 +98,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   bool _closeConfirmed = false;
 
   // 移动端右抽屉的 Scaffold 控制器，用于将右侧面板状态同步到抽屉开合
-  final GlobalKey<ScaffoldState> _mobileScaffoldKey = GlobalKey<ScaffoldState>();
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey =
+      GlobalKey<ScaffoldState>();
 
   // 移动端右抽屉是否已完成首次状态同步
   // 首次同步只校正面板状态，不自动弹出抽屉
@@ -116,7 +131,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
 
   // 注册到焦点管理器的按键提前拦截回调
   // 保存同一份引用，便于在 dispose 时精确移除
-  late final KeyEventResult Function(KeyEvent) _earlyKeyHandler = _handleEarlyKeyEvent;
+  late final KeyEventResult Function(KeyEvent) _earlyKeyHandler =
+      _handleEarlyKeyEvent;
 
   @override
   void initState() {
@@ -170,16 +186,18 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
       MultiWindowService.instance.onRequestClose = confirmCloseAndCleanup;
 
       // 注册菜单栏入口的离开确认回调
-      TrayService.instance.onLeaveWorkspaceBeforeNavigate = () => _confirmBeforeLeaving(
-        title: '返回书架',
-        descriptionTemplate: '有 {n} 个标签页的修改尚未保存，是否在返回前保存？',
-      );
+      TrayService.instance.onLeaveWorkspaceBeforeNavigate = () =>
+          _confirmBeforeLeaving(
+            title: '返回书架',
+            descriptionTemplate: '有 {n} 个标签页的修改尚未保存，是否在返回前保存？',
+          );
 
       // 设置从最大化恢复时的回调
       // 在窗口恢复前将边栏宽度调整到恢复后窗口的安全范围内，避免溢出
       _windowProvider!.onBeforeUnmaximize = () async {
         final cache = WindowCacheService.instance;
-        final restoredWidth = _windowProvider!.windowType == WindowType.workspace
+        final restoredWidth =
+            _windowProvider!.windowType == WindowType.workspace
             ? cache.workspaceWindowSize.width
             : cache.mainWindowSize.width;
         workspaceProvider.clampSidebarsToWidth(restoredWidth);
@@ -229,7 +247,9 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
       // 延迟到当前 build 帧结束后再更新，避免在 build 阶段调用 notifyListeners 导致报错
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          context.read<WorkspaceProvider>().updateAvailableWidth(availableWidth);
+          context.read<WorkspaceProvider>().updateAvailableWidth(
+            availableWidth,
+          );
         }
       });
     }
@@ -278,20 +298,29 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
       return _buildMobileLayout(context);
     }
 
-    final bool isEditorFullscreen =
-        context.select<WorkspaceProvider, bool>((provider) => provider.isEditorFullscreen);
+    final bool isEditorFullscreen = context.select<WorkspaceProvider, bool>(
+      (provider) => provider.isEditorFullscreen,
+    );
 
     // 桌面端在工作台外层统一响应全屏快捷键，焦点位于正文或大纲编辑器时均可触发
     // ESC 退出全屏由提前拦截回调处理，编辑器会消费该按键，此处不再重复绑定
     return CallbackShortcuts(
       bindings: {
         // F11 切换编辑区全屏
-        const SingleActivator(LogicalKeyboardKey.f11, includeRepeats: false): _toggleEditorFullscreen,
-        // macOS 键盘没有可用的 F11，改用 Command+Shift+F 切换编辑区全屏
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true, shift: true, includeRepeats: false):
+        const SingleActivator(LogicalKeyboardKey.f11, includeRepeats: false):
             _toggleEditorFullscreen,
+        // macOS 键盘没有可用的 F11，改用 Command+Shift+F 切换编辑区全屏
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): _toggleEditorFullscreen,
       },
-      child: _buildDesktopLayout(context, isEditorFullscreen: isEditorFullscreen),
+      child: _buildDesktopLayout(
+        context,
+        isEditorFullscreen: isEditorFullscreen,
+      ),
     );
   }
 
@@ -301,8 +330,12 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   KeyEventResult _handleEarlyKeyEvent(KeyEvent event) {
     if (!mounted) return KeyEventResult.ignored;
     // 只响应按下与长按重复，抬起事件不影响退出逻辑
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
-    if (event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
 
     final WorkspaceProvider provider = context.read<WorkspaceProvider>();
     if (!provider.isEditorFullscreen) return KeyEventResult.ignored;
@@ -326,7 +359,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
 
     // 进入全屏后界面元素全部隐藏，通过浮动提示告知退出方式
     if (fullscreen) {
-      SnackBarService.show(context, '已进入全屏，按 Esc 或 $editorFullscreenShortcutKeys 退出');
+      SnackBarService.show(
+        context,
+        '已进入全屏，按 Esc 或 $editorFullscreenShortcutKeys 退出',
+      );
     }
   }
 
@@ -334,17 +370,26 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   ///
   /// 编辑区全屏模式下其余界面元素通过 Offstage 隐藏，
   /// 保持控件树结构不变，避免编辑区在切换全屏时被重建而丢失编辑状态
-  Widget _buildDesktopLayout(BuildContext context, {required bool isEditorFullscreen}) {
+  Widget _buildDesktopLayout(
+    BuildContext context, {
+    required bool isEditorFullscreen,
+  }) {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
       // 全屏时使用零高度占位替代标题栏，保证 Scaffold 子级结构稳定
       appBar: isEditorFullscreen
-          ? const PreferredSize(preferredSize: Size.zero, child: SizedBox.shrink())
+          ? const PreferredSize(
+              preferredSize: Size.zero,
+              child: SizedBox.shrink(),
+            )
           : _workspaceTitleBar(context),
       body: Column(
         children: [
           // 顶部工具栏（与标题栏视觉一体）
-          Offstage(offstage: isEditorFullscreen, child: const WorkspaceToolbar()),
+          Offstage(
+            offstage: isEditorFullscreen,
+            child: const WorkspaceToolbar(),
+          ),
 
           // 主要内容区域
           Expanded(
@@ -354,7 +399,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                 Row(
                   children: [
                     // 左侧边栏（章节目录 + 设定）
-                    Offstage(offstage: isEditorFullscreen, child: const LeftSidebar()),
+                    Offstage(
+                      offstage: isEditorFullscreen,
+                      child: const LeftSidebar(),
+                    ),
 
                     // 中间编辑区（多标签页），全屏模式下收起标签页栏并铺满整窗
                     Expanded(
@@ -366,52 +414,67 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                     ),
 
                     // 右侧边栏（属性面板）
-                    Offstage(offstage: isEditorFullscreen, child: const RightSidebar()),
+                    Offstage(
+                      offstage: isEditorFullscreen,
+                      child: const RightSidebar(),
+                    ),
                   ],
                 ),
 
                 // 左侧边栏拖拽分隔条（浮层，不占用布局空间）
                 // 仅在左侧边栏展开时显示
                 // 定位：控制器中心对齐侧边栏边缘
-                if (!isEditorFullscreen && context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
+                if (!isEditorFullscreen &&
+                    context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
                   Positioned(
                     left: context.watch<WorkspaceProvider>().leftSidebarWidth,
                     top: 0,
                     bottom: 0,
                     child: ResizableDivider(
                       direction: ResizeDirection.left,
-                      getCurrentWidth: () => context.read<WorkspaceProvider>().leftSidebarWidth,
+                      getCurrentWidth: () =>
+                          context.read<WorkspaceProvider>().leftSidebarWidth,
                       onWidthChanged: (width) {
-                        context.read<WorkspaceProvider>().setLeftSidebarWidth(width);
+                        context.read<WorkspaceProvider>().setLeftSidebarWidth(
+                          width,
+                        );
                       },
                     ),
                   ),
 
                 // 右侧边栏拖拽分隔条（浮层，不占用布局空间）
                 // 定位：控制器中心对齐侧边栏边缘
-                if (!isEditorFullscreen && context.watch<WorkspaceProvider>().isRightSidebarExpanded)
+                if (!isEditorFullscreen &&
+                    context.watch<WorkspaceProvider>().isRightSidebarExpanded)
                   Positioned(
                     right: context.watch<WorkspaceProvider>().rightSidebarWidth,
                     top: 0,
                     bottom: 0,
                     child: ResizableDivider(
                       direction: ResizeDirection.right,
-                      getCurrentWidth: () => context.read<WorkspaceProvider>().rightSidebarWidth,
+                      getCurrentWidth: () =>
+                          context.read<WorkspaceProvider>().rightSidebarWidth,
                       onWidthChanged: (width) {
-                        context.read<WorkspaceProvider>().setRightSidebarWidth(width);
+                        context.read<WorkspaceProvider>().setRightSidebarWidth(
+                          width,
+                        );
                       },
                     ),
                   ),
 
                 // 左侧边栏收起时的展开按钮（贴边长按钮）
-                if (!isEditorFullscreen && !context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
+                if (!isEditorFullscreen &&
+                    !context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
                   _buildLeftSidebarExpandButton(context),
               ],
             ),
           ),
 
           // 底部状态栏（紧凑卡片样式）
-          Offstage(offstage: isEditorFullscreen, child: _buildBottomStatusBar(context)),
+          Offstage(
+            offstage: isEditorFullscreen,
+            child: _buildBottomStatusBar(context),
+          ),
         ],
       ),
     );
@@ -427,11 +490,14 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
     // 横屏且输入法弹出时进入沉浸编辑：顶部操作栏与标签页栏一并收起，
     // 避免两层固定栏与键盘上方的工具栏互相挤压，同时让正文可见区域最大化；
     // 键盘收起后两层固定栏自动恢复
-    final bool immersiveEditing = MediaQuery.orientationOf(context) == Orientation.landscape && _keyboardVisible;
+    final bool immersiveEditing =
+        MediaQuery.orientationOf(context) == Orientation.landscape &&
+        _keyboardVisible;
 
     // 顶部系统状态栏高度：取窗口视图的原始内边距，
     // 避免依赖会随键盘升降变化的应用内边距而触发重建
-    final double topInset = View.of(context).padding.top / View.of(context).devicePixelRatio;
+    final double topInset =
+        View.of(context).padding.top / View.of(context).devicePixelRatio;
 
     return PopScope(
       // 拦截系统返回键，交由 _handleMobileBack 处理，避免直接退出应用
@@ -449,14 +515,19 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
           width: MediaQuery.sizeOf(context).width * _mobileDrawerWidthFactor,
           backgroundColor: colorScheme.surface,
           // 抽屉内容加绘制隔离：滑出与收回只改变图层位置，可直接复用已缓存的图层
-          child: const SafeArea(child: RepaintBoundary(child: LeftSidebar(forceExpanded: true))),
+          child: const SafeArea(
+            child: RepaintBoundary(child: LeftSidebar(forceExpanded: true)),
+          ),
         ),
         // 右侧抽屉：属性与工具面板，宽度占屏幕的 75%
         endDrawer: Drawer(
-          width: MediaQuery.sizeOf(context).width * _mobileRightDrawerWidthFactor,
+          width:
+              MediaQuery.sizeOf(context).width * _mobileRightDrawerWidthFactor,
           backgroundColor: colorScheme.surface,
           // 与左侧抽屉同理，隔离绘制避免抽屉滑动时逐帧重绘下方正文
-          child: const SafeArea(child: RepaintBoundary(child: RightSidebar(forceExpanded: true))),
+          child: const SafeArea(
+            child: RepaintBoundary(child: RightSidebar(forceExpanded: true)),
+          ),
         ),
         // 左抽屉开合时同步顶部目录入口的选中高亮
         onDrawerChanged: (isOpen) {
@@ -500,9 +571,13 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                     // 键盘上方工具栏可占用的最大高度：扣除顶部操作栏（含其状态栏安全区）后的剩余高度。
                     // 沉浸编辑时顶部操作栏已收起，无需扣减；横屏等纵向空间紧张的场景下
                     // 工具栏会被压缩到该上限内，保证整列布局不溢出
-                    final double chromeHeight =
-                        immersiveEditing ? 0.0 : MobileWorkspaceAppBar.contentHeight + topInset;
-                    final double barsMaxHeight = math.max(0.0, constraints.maxHeight - chromeHeight);
+                    final double chromeHeight = immersiveEditing
+                        ? 0.0
+                        : MobileWorkspaceAppBar.contentHeight + topInset;
+                    final double barsMaxHeight = math.max(
+                      0.0,
+                      constraints.maxHeight - chromeHeight,
+                    );
 
                     return Column(
                       children: [
@@ -519,22 +594,32 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                                 ? const SizedBox.shrink()
                                 // 监听专用的历史状态通知器，仅刷新撤销/恢复按钮的禁用态
                                 : ListenableBuilder(
-                                    listenable: workspaceProvider.editHistoryNotifier,
-                                    builder: (context, _) => MobileWorkspaceAppBar(
-                                      onBack: _handleBackToShelf,
-                                      onUndo: workspaceProvider.undo,
-                                      onRedo: workspaceProvider.redo,
-                                      canUndo: workspaceProvider.canUndo,
-                                      canRedo: workspaceProvider.canRedo,
-                                      onContents: () => _mobileScaffoldKey.currentState?.openDrawer(),
-                                      isContentsSelected: _isMobileContentsDrawerOpen,
-                                    ),
+                                    listenable:
+                                        workspaceProvider.editHistoryNotifier,
+                                    builder: (context, _) =>
+                                        MobileWorkspaceAppBar(
+                                          onBack: _handleBackToShelf,
+                                          onUndo: workspaceProvider.undo,
+                                          onRedo: workspaceProvider.redo,
+                                          canUndo: workspaceProvider.canUndo,
+                                          canRedo: workspaceProvider.canRedo,
+                                          onContents: () => _mobileScaffoldKey
+                                              .currentState
+                                              ?.openDrawer(),
+                                          isContentsSelected:
+                                              _isMobileContentsDrawerOpen,
+                                        ),
                                   ),
                           ),
                         ),
 
                         // 编辑区占满剩余空间（沉浸编辑时一并收起编辑区内的标签页栏）
-                        Expanded(child: _buildEditorCard(context, hideTabBar: immersiveEditing)),
+                        Expanded(
+                          child: _buildEditorCard(
+                            context,
+                            hideTabBar: immersiveEditing,
+                          ),
+                        ),
 
                         // 键盘上方的快捷输入栏（键盘弹出时显示）
                         ConstrainedBox(
@@ -601,7 +686,11 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   ///
   /// [hideTabBar] 为 true 时收起编辑区内部的标签页栏（移动端横屏沉浸编辑）
   /// [isFullscreen] 为 true 时为编辑区全屏模式，卡片铺满整窗且不保留外边距与圆角
-  Widget _buildEditorCard(BuildContext context, {bool hideTabBar = false, bool isFullscreen = false}) {
+  Widget _buildEditorCard(
+    BuildContext context, {
+    bool hideTabBar = false,
+    bool isFullscreen = false,
+  }) {
     final Color surface = Theme.of(context).colorScheme.surface;
 
     // 构建依据未变时复用上一次的实例，使父级因约束变化重建时不连带重建编辑器子树
@@ -616,7 +705,9 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
     _cachedEditorCardSurface = surface;
 
     return _cachedEditorCard = Container(
-      margin: isFullscreen ? EdgeInsets.zero : const EdgeInsets.only(left: 2, right: 4, top: 2, bottom: 2),
+      margin: isFullscreen
+          ? EdgeInsets.zero
+          : const EdgeInsets.only(left: 2, right: 4, top: 2, bottom: 2),
       decoration: BoxDecoration(
         color: surface,
         // 全屏模式下面板占据整个窗口，不需要圆角
@@ -631,7 +722,12 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   /// 构建左侧边栏展开按钮（贴边按钮）
   /// 当左侧边栏收起时显示在左侧边缘，点击后展开左侧边栏并隐藏此按钮
   Widget _buildLeftSidebarExpandButton(BuildContext context) {
-    return const Positioned(left: 0, top: 0, bottom: 0, child: Center(child: LeftSidebarExpandButton()));
+    return const Positioned(
+      left: 0,
+      top: 0,
+      bottom: 0,
+      child: Center(child: LeftSidebarExpandButton()),
+    );
   }
 
   /// 构建底部状态栏（桌面端）
@@ -644,7 +740,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
       height: 28,
       margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(color: colorScheme.surface, borderRadius: BorderRadius.circular(6)),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(6),
+      ),
       child: Row(
         children: [
           // 左侧：当前文件信息（实时同步开启时图标反映云同步状态，整块信息悬停显示状态说明）
@@ -653,9 +752,17 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                CloudSyncStatusIcon(size: 14, hasPendingLocalEdits: currentTab?.isModified ?? false),
+                CloudSyncStatusIcon(
+                  size: 14,
+                  hasPendingLocalEdits: currentTab?.isModified ?? false,
+                ),
                 const SizedBox(width: 6),
-                Text(currentTab?.title ?? '未打开文件', style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+                Text(
+                  currentTab?.title ?? '未打开文件',
+                  style: context.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
             ),
           ),
@@ -675,7 +782,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                     children: [
                       const Icon(Icons.account_tree_outlined, size: 14),
                       const SizedBox(width: 4),
-                      Text('主题：${currentTab?.topicCount ?? 0}', style: context.bodySmall),
+                      Text(
+                        '主题：${currentTab?.topicCount ?? 0}',
+                        style: context.bodySmall,
+                      ),
                     ],
                   ),
                 );
@@ -714,7 +824,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
       height: 28,
       margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(color: colorScheme.surface, borderRadius: BorderRadius.circular(6)),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(6),
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // 左侧文件信息最多占用状态栏一半宽度，剩余空间留给右侧统计
@@ -735,13 +848,16 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                         children: [
                           CloudSyncStatusIcon(
                             size: 14,
-                            hasPendingLocalEdits: currentTab?.isModified ?? false,
+                            hasPendingLocalEdits:
+                                currentTab?.isModified ?? false,
                           ),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
                               currentTab?.title ?? '未打开文件',
-                              style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                              style: context.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -765,7 +881,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
                     children: [
                       const Icon(Icons.account_tree_outlined, size: 14),
                       const SizedBox(width: 4),
-                      Text('主题：${currentTab?.topicCount ?? 0}', style: context.bodySmall),
+                      Text(
+                        '主题：${currentTab?.topicCount ?? 0}',
+                        style: context.bodySmall,
+                      ),
                     ],
                   ),
                 ),
@@ -788,7 +907,9 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   ///
   /// 图标随编辑区全屏状态切换，点击切换编辑区全屏模式
   Widget _buildFullScreenButton(BuildContext context) {
-    final bool isEditorFullscreen = context.select<WorkspaceProvider, bool>((provider) => provider.isEditorFullscreen);
+    final bool isEditorFullscreen = context.select<WorkspaceProvider, bool>(
+      (provider) => provider.isEditorFullscreen,
+    );
     final colorScheme = Theme.of(context).colorScheme;
 
     return Tooltip(
@@ -815,7 +936,11 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   }
 
   /// 构建保存状态指示（图标 + 文案，存在未保存修改时用错误色提示）
-  Widget _buildSaveStatusIndicator(BuildContext context, ColorScheme colorScheme, EditorTab? currentTab) {
+  Widget _buildSaveStatusIndicator(
+    BuildContext context,
+    ColorScheme colorScheme,
+    EditorTab? currentTab,
+  ) {
     final isModified = currentTab?.isModified == true;
     final color = isModified ? colorScheme.error : colorScheme.onSurfaceVariant;
 
@@ -824,7 +949,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
       children: [
         Icon(Icons.save_outlined, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(isModified ? '未保存' : '已保存', style: context.bodySmall?.copyWith(color: color)),
+        Text(
+          isModified ? '未保存' : '已保存',
+          style: context.bodySmall?.copyWith(color: color),
+        ),
       ],
     );
   }
@@ -838,7 +966,9 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
     WorkspaceProvider provider,
     EditorTab? currentTab,
   ) {
-    if (currentTab == null || currentTab.usesOutlineEditor || currentTab.isReadOnly) {
+    if (currentTab == null ||
+        currentTab.usesOutlineEditor ||
+        currentTab.isReadOnly) {
       return const SizedBox.shrink();
     }
 
@@ -851,7 +981,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
         }
         return ValueListenableBuilder<bool>(
           valueListenable: state.keywordHighlightNotifier,
-          builder: (context, enabled, _) => _buildMobileKeywordToggleButton(context, state, enabled),
+          builder: (context, enabled, _) =>
+              _buildMobileKeywordToggleButton(context, state, enabled),
         );
       },
     );
@@ -889,7 +1020,11 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
   ///
   /// 通过 ListenableBuilder 监听专用的字数通知器，编辑器内容变化时仅重建此区域；
   /// 内部再以 ValueListenableBuilder 监听选中字数变化，避免整个状态栏与编辑器重建
-  Widget _buildWordCountIndicator(BuildContext context, WorkspaceProvider provider, EditorTab? currentTab) {
+  Widget _buildWordCountIndicator(
+    BuildContext context,
+    WorkspaceProvider provider,
+    EditorTab? currentTab,
+  ) {
     return ListenableBuilder(
       listenable: provider.wordCountNotifier,
       builder: (context, _) {
@@ -937,9 +1072,15 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
     }
 
     // 获取详细字数统计
-    final result = WordCountUtils.countWordsDetail(currentTab.textController!.text);
+    final result = WordCountUtils.countWordsDetail(
+      currentTab.textController!.text,
+    );
 
-    showWordCountDialog(context: context, result: result, chapterTitle: currentTab.title);
+    showWordCountDialog(
+      context: context,
+      result: result,
+      chapterTitle: currentTab.title,
+    );
   }
 
   /// 离开前确认未保存内容并保存光标与会话；返回 false 表示取消
@@ -1011,7 +1152,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent> with WidgetsBindin
 
     return AppTitleBar(
       // centerTitle: true,
-      title: Text('《$bookTitle》 - 正在创作', style: Theme.of(context).textTheme.bodyMedium),
+      title: Text(
+        '《$bookTitle》 - 正在创作',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
       // 新窗口打开时显示静态 LOGO；否则显示可返回书架的 LOGO 按钮
       // 统一用 Center 包裹：Center 提供松约束，避免 LOGO 被标题栏的紧约束拉伸放大
       leading: isOpenInNewWindow
@@ -1043,7 +1187,8 @@ class _KeyboardStableMediaQuery extends StatefulWidget {
   const _KeyboardStableMediaQuery({required this.child});
 
   @override
-  State<_KeyboardStableMediaQuery> createState() => _KeyboardStableMediaQueryState();
+  State<_KeyboardStableMediaQuery> createState() =>
+      _KeyboardStableMediaQueryState();
 }
 
 class _KeyboardStableMediaQueryState extends State<_KeyboardStableMediaQuery> {
@@ -1122,7 +1267,9 @@ class _LogoBackButtonState extends State<_LogoBackButton> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          hoverColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
+          hoverColor: Theme.of(
+            context,
+          ).colorScheme.primary.withValues(alpha: 0.1),
           onTap: widget.onPressed,
           // 高亮框尺寸，略小于标题栏高度，使上下边缘留出间距
           child: SizedBox(
@@ -1130,7 +1277,9 @@ class _LogoBackButtonState extends State<_LogoBackButton> {
             height: 32,
             child: Center(
               // 悬停显示返回箭头，默认显示应用 LOGO
-              child: _isHovered ? const Icon(Icons.arrow_back, size: 18) : const _AppLogo(),
+              child: _isHovered
+                  ? const Icon(Icons.arrow_back, size: 18)
+                  : const _AppLogo(),
             ),
           ),
         ),

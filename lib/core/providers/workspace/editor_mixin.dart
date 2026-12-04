@@ -1484,6 +1484,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final editorState = tab.editorKey.currentState;
     if (editorState is OutlineEditorState) return editorState.canUndo;
     if (editorState is NovelEditorState) return editorState.canUndo;
+    if (editorState is SettingGraphEditorState) return editorState.canUndo;
     return false;
   }
 
@@ -1496,6 +1497,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final editorState = tab.editorKey.currentState;
     if (editorState is OutlineEditorState) return editorState.canRedo;
     if (editorState is NovelEditorState) return editorState.canRedo;
+    if (editorState is SettingGraphEditorState) return editorState.canRedo;
     return false;
   }
 
@@ -1509,6 +1511,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final editorState = tab.editorKey.currentState;
     if (tab.usesOutlineEditor) {
       if (editorState is OutlineEditorState) editorState.undo();
+    } else if (tab.type == EditorTabType.settingGraph) {
+      if (editorState is SettingGraphEditorState) editorState.undo();
     } else if (editorState is NovelEditorState) {
       editorState.undo();
     }
@@ -1524,6 +1528,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final editorState = tab.editorKey.currentState;
     if (tab.usesOutlineEditor) {
       if (editorState is OutlineEditorState) editorState.redo();
+    } else if (tab.type == EditorTabType.settingGraph) {
+      if (editorState is SettingGraphEditorState) editorState.redo();
     } else if (editorState is NovelEditorState) {
       editorState.redo();
     }
@@ -1623,7 +1629,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         final shouldPinCurrent = currentTab != null &&
             currentTab.isPreview &&
             (currentTab.type == EditorTabType.chapter ||
-                currentTab.type == EditorTabType.settings);
+                currentTab.type == EditorTabType.settings ||
+                currentTab.type == EditorTabType.settingGraph);
 
         if (shouldPinCurrent) {
           currentTab.isPreview = false;
@@ -2067,13 +2074,21 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         ));
       } else if (type == EditorTabType.settings) {
         final item = _settingItems.where((i) => i.uuid == entry.id).firstOrNull;
-        if (item == null) continue;
+        if (item == null || item.isGraph) continue;
         _openedTabs.add(EditorTab(
           id: item.uuid,
           title: item.title,
           type: EditorTabType.settings,
           // 恢复出的设定标签页回到关闭前的编辑节点
           restoreLastEditPosition: true,
+        ));
+      } else if (type == EditorTabType.settingGraph) {
+        final item = _settingItems.where((i) => i.uuid == entry.id).firstOrNull;
+        if (item == null || !item.isGraph) continue;
+        _openedTabs.add(EditorTab(
+          id: item.uuid,
+          title: item.title,
+          type: EditorTabType.settingGraph,
         ));
       }
     }
@@ -2150,6 +2165,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       return success;
     }
 
+    // 保存设定图谱
+    if (tab.type == EditorTabType.settingGraph) {
+      final editorState = tab.editorKey.currentState;
+      if (editorState is! SettingGraphEditorState) return false;
+      final success = await editorState.saveNow();
+      if (success) {
+        await markSettingGraphSaved(tab.id);
+        tab.isModified = false;
+        notifyListeners();
+      }
+      return success;
+    }
+
     // 设定项类型保存到文件
     if (tab.type == EditorTabType.settings) {
       final item = _settingItems.firstWhere(
@@ -2218,6 +2246,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           }
         } catch (e) {
           debugPrint('保存标签页失败: ${tab.title}, 错误: $e');
+        }
+      }
+
+      // 设定图谱保存
+      if (tab.type == EditorTabType.settingGraph) {
+        final editorState = tab.editorKey.currentState;
+        if (editorState is SettingGraphEditorState) {
+          final success = await editorState.saveNow();
+          if (success) {
+            await markSettingGraphSaved(tab.id);
+            tab.isModified = false;
+            savedCount++;
+          }
         }
       }
 
@@ -2309,6 +2350,18 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           }
         } catch (e) {
           debugPrint('自动保存失败: ${tab.title}, 错误: $e');
+        }
+      }
+
+      // 设定图谱自动保存
+      if (tab.type == EditorTabType.settingGraph) {
+        final editorState = tab.editorKey.currentState;
+        if (editorState is SettingGraphEditorState) {
+          final success = await editorState.saveNow();
+          if (success) {
+            await markSettingGraphSaved(tab.id);
+            tab.isModified = false;
+          }
         }
       }
 

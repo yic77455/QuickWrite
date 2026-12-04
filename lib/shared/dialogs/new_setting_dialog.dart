@@ -138,7 +138,6 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
 
   /// 处理创建设定
   Future<void> _handleCreateSetting() async {
-    if (_settingType == NewSettingType.settingGraph) return;
     final title = _settingTitleController.text.trim();
 
     // 标题必填校验
@@ -158,6 +157,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     final settingItem = await workspaceProvider.addSettingItem(
       title: title,
       groupUuid: _selectedGroupUuid,
+      isGraph: _settingType == NewSettingType.settingGraph,
     );
 
     if (!mounted) return;
@@ -288,17 +288,8 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
   Widget _buildTypeButton(NewSettingType type) {
     final colorScheme = Theme.of(context).colorScheme;
     final isSelected = _settingType == type;
-    final isDisabled = type == NewSettingType.settingGraph;
-    final iconColor = isDisabled
-        ? colorScheme.onSurface.withValues(alpha: 0.3)
-        : isSelected
-        ? colorScheme.primary
-        : colorScheme.onSurface.withValues(alpha: 0.7);
-    final textColor = isDisabled
-        ? colorScheme.onSurface.withValues(alpha: 0.3)
-        : isSelected
-        ? colorScheme.primary
-        : colorScheme.onSurface;
+    final iconColor = isSelected ? colorScheme.primary : colorScheme.onSurface.withValues(alpha: 0.7);
+    final textColor = isSelected ? colorScheme.primary : colorScheme.onSurface;
     return Material(
       color: isSelected
           ? colorScheme.primaryContainer.withValues(alpha: 0.5)
@@ -306,7 +297,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: isDisabled ? null : () => setState(() => _settingType = type),
+        onTap: () => setState(() => _settingType = type),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
@@ -361,15 +352,6 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
               ),
             ],
           ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            '设定图谱暂未开放',
-            style: context.bodySmall?.copyWith(
-              color: colorScheme.onSurface.withValues(alpha: 0.5),
-            ),
-          ),
         ),
         const SizedBox(height: 16),
         // 设定名称输入框
@@ -489,9 +471,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
           width: 80,
           height: 36,
           child: FilledButton(
-            onPressed: _isLoading || _settingType == NewSettingType.settingGraph
-                ? null
-                : _handleCreate,
+            onPressed: _isLoading ? null : _handleCreate,
             child: _isLoading
                 ? const SizedBox(
                     width: 16,

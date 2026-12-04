@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/constants/constants.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/setting_group.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
@@ -833,7 +834,7 @@ class _SettingPanelState extends State<SettingPanel>
           child: ListItem(
             leftIndent: 30,
             leading: Icon(
-              Icons.summarize_outlined,
+              item.isGraph ? MaterialIcons.flowchart : Icons.summarize_outlined,
               size: 18,
               color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
             ),
@@ -853,7 +854,7 @@ class _SettingPanelState extends State<SettingPanel>
     return ListItem(
       leftIndent: 30,
       leading: Icon(
-        Icons.summarize_outlined,
+        item.isGraph ? MaterialIcons.flowchart : Icons.summarize_outlined,
         size: 18,
         color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
       ),
@@ -978,13 +979,14 @@ class _SettingPanelState extends State<SettingPanel>
       groups: provider.settingGroups,
       initialGroupUuid: initialGroupUuid,
       onCreated: (settingItem, type) {
-        // 创建成功后按所选类型打开设定项
+        // 创建成功后按所选类型打开设定项或设定图谱
+        final bool isGraph = type == NewSettingType.settingGraph;
         provider.openTab(EditorTab(
           id: settingItem.uuid,
           title: settingItem.title,
-          type: EditorTabType.settings,
-          autoFocusFirstNode: true,
-          initialViewMode: type.viewMode,
+          type: isGraph ? EditorTabType.settingGraph : EditorTabType.settings,
+          autoFocusFirstNode: !isGraph,
+          initialViewMode: isGraph ? null : type.viewMode,
         ));
       },
     );
@@ -1233,7 +1235,11 @@ class _SettingPanelState extends State<SettingPanel>
     return [
       ContextMenuItem(
         labelText: '打开',
-        onTap: () => provider.openTab(EditorTab(id: item.uuid, title: item.title, type: EditorTabType.settings)),
+        onTap: () => provider.openTab(EditorTab(
+          id: item.uuid,
+          title: item.title,
+          type: item.isGraph ? EditorTabType.settingGraph : EditorTabType.settings,
+        )),
       ),
       ContextMenuItem(
         labelText: '重命名',
@@ -1334,13 +1340,15 @@ class _SettingPanelState extends State<SettingPanel>
 
     final workspaceProvider = context.read<WorkspaceProvider>();
 
+    final EditorTabType tabType = item.isGraph ? EditorTabType.settingGraph : EditorTabType.settings;
+
     if (isDoubleTap) {
       // 双击：将已打开的预览标签页转为固定状态
       workspaceProvider.pinTab(item.uuid);
     } else {
       // 单击：以预览模式打开
       workspaceProvider.openTab(
-        EditorTab(id: item.uuid, title: item.title, type: EditorTabType.settings, isPreview: true),
+        EditorTab(id: item.uuid, title: item.title, type: tabType, isPreview: true),
         isPreview: true,
       );
     }
@@ -1358,7 +1366,7 @@ class _SettingPanelState extends State<SettingPanel>
     if (tab == null) return;
 
     // 仅处理设定类标签页
-    if (tab.type != EditorTabType.settings) {
+    if (tab.type != EditorTabType.settings && tab.type != EditorTabType.settingGraph) {
       return;
     }
 

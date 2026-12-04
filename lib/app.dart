@@ -14,6 +14,7 @@ import 'package:quick_write/core/services/cloud_sync/cloud_sync_service.dart';
 import 'package:quick_write/core/services/multi_window_service.dart';
 import 'package:quick_write/core/services/tray_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_localizations.dart';
 import 'package:quick_write/pages/workspace/workspace_page.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -130,6 +131,7 @@ class MyWriterApp extends StatelessWidget {
               GlobalMaterialLocalizations.delegate,
               GlobalWidgetsLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
+              ChineseNodeEditorLocalizationsDelegate(),
             ],
             // 支持的语言
             supportedLocales: [
@@ -268,6 +270,14 @@ class _WorkspaceAppState extends State<WorkspaceApp> {
         builder: (context, themeProvider, child) {
           return MaterialApp(
             title: '${GlobalConstants.appTitle} - 工作台',
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+              ChineseNodeEditorLocalizationsDelegate(),
+            ],
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
             theme: themeProvider.lightTheme,
             darkTheme: themeProvider.darkTheme,
             themeMode: themeProvider.themeMode,

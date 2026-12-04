@@ -35,6 +35,7 @@ import 'package:quick_write/core/services/workspace/custom_highlight_service.dar
 import 'package:quick_write/core/services/workspace/outline_companion_store.dart';
 import 'package:quick_write/core/services/workspace/outline_keyword_service.dart';
 import 'package:quick_write/core/services/workspace/outline_note_service.dart';
+import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/services/workspace/sensitive_word_service.dart';
 import 'package:quick_write/core/services/workspace/volume_migration_service.dart';
 import 'package:quick_write/core/utils/code_line_selection_utils.dart';
@@ -47,6 +48,7 @@ import 'package:quick_write/core/utils/text_similarity.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_editor.dart';
 
 part 'workspace/workspace_state_base.dart';
 part 'workspace/book_data_mixin.dart';
@@ -460,6 +462,7 @@ class WorkspaceProvider extends WorkspaceStateBase
 enum EditorTabType {
   chapter,       // 章节正文
   settings,       // 设定（大纲、角色、其他设定等）
+  settingGraph,   // 设定图谱（独立图谱数据文件）
   backupPreview, // 备份预览（只读）
 }
 
@@ -671,6 +674,8 @@ class EditorTab {
         return Icons.description_outlined;
       case EditorTabType.settings:
         return Icons.format_list_bulleted;
+      case EditorTabType.settingGraph:
+        return Icons.account_tree_outlined;
       case EditorTabType.backupPreview:
         return Icons.history_outlined;
     }
