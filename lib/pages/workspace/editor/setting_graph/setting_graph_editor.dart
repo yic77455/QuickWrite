@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
@@ -12,6 +13,7 @@ import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_import_dialog.dart';
 import 'setting_graph_localizations.dart';
@@ -65,6 +67,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   /// 图谱导航面板的尺寸、显示项等状态
   late final MinimapController _minimapController;
 
+  /// 拖拽/平移时使用的抓取光标
+  MouseCursor _dragCursor = DragCursor.current;
+
   @override
   void initState() {
     super.initState();
@@ -72,6 +77,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     _minimapController = MinimapController();
     _controller.layout.onMeasured = _handleLayoutMeasured;
     _controller.addListener(_handleGraphChanged);
+    DragCursor.notifier.addListener(_handleDragCursorChanged);
+    unawaited(DragCursor.load());
     _configureProject();
     _loadGraph();
   }
@@ -93,9 +100,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   void dispose() {
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.removeListener(_handleGraphChanged);
+    DragCursor.notifier.removeListener(_handleDragCursorChanged);
     _minimapController.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  /// 抓取光标加载完成后刷新拖拽样式
+  void _handleDragCursorChanged() {
+    if (!mounted) return;
+    setState(() => _dragCursor = DragCursor.current);
   }
 
   // ================= 对外入口 =================
@@ -836,7 +850,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                   children: [
                     SmallToolbarButton(
                       icon: Icons.library_add_outlined,
-                      tooltip: '导入设定 / 大纲节点 / 正文',
+                      tooltip: '引入大纲 / 节点 / 正文',
                       onPressed: _handleImport,
                     ),
                     SmallToolbarButton(
@@ -934,6 +948,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
               controller: _controller,
               theme: _buildTheme(context),
               nodeBuilder: _buildNode,
+              // 左键拖动画布，Shift+左键框选；中键、右键也能拖动画布
+              canvasDragBehavior: CanvasDragBehavior.pan,
+              dragCursor: _dragCursor,
               minimap: const MinimapConfig(title: '图谱导航'),
               minimapController: _minimapController,
               onGroupColorMenu: _showGroupColorMenu,
@@ -1086,7 +1103,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
             ),
             const SizedBox(height: 8),
             Text(
-              '导入设定文件、大纲节点或正文，也可以添加文本和图片，\n拖动节点端口即可建立关联。',
+              '引入大纲、节点或正文，也可以添加文本和图片，\n拖动节点端口即可建立关联。',
               textAlign: TextAlign.center,
               style: context.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
@@ -1100,7 +1117,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                 FilledButton.icon(
                   onPressed: _handleImport,
                   icon: const Icon(Icons.library_add_outlined, size: 18),
-                  label: const Text('导入内容'),
+                  label: const Text('引入内容'),
                 ),
                 const SizedBox(width: 10),
                 OutlinedButton.icon(

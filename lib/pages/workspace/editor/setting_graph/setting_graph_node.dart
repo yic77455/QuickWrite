@@ -4,8 +4,8 @@ import 'package:quick_write/core/constants/material_icons.dart';
 
 /// 设定图谱节点类型
 enum SettingGraphNodeType {
-  setting('setting', '设定', Icons.menu_book_outlined),
-  outline('outline', '大纲节点', MaterialIcons.account_tree),
+  setting('setting', '大纲', Icons.menu_book_outlined),
+  outline('outline', '节点', MaterialIcons.account_tree),
   chapter('chapter', '正文', Icons.article_outlined),
   text('text', '文本', Icons.notes_rounded),
   image('image', '图片', Icons.image_outlined);
@@ -94,6 +94,6 @@ String settingGraphNodeContent(GraphNode node) => node.fieldOr('content', '');
 String settingGraphNodeImageFileName(GraphNode node) =>
     node.fieldOr('imageFileName', '');
 
-/// 来源说明（如「设定 · 主角」）
+/// 来源说明（如「大纲 · 主角」）
 String settingGraphNodeSourceLabel(GraphNode node) =>
     node.fieldOr('sourceLabel', '');

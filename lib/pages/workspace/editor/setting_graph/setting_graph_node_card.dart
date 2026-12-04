@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/utils/clean_scroll.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -525,17 +526,29 @@ class _HoverScrollbarState extends State<_HoverScrollbar> {
         _scheduleCheck();
       },
       onExit: (_) => setState(() => _hovered = false),
-      child: Scrollbar(
-        controller: widget.controller,
-        thumbVisibility: _hovered && _canScroll,
-        thickness: 5,
-        radius: const Radius.circular(3),
-        child: NotificationListener<ScrollMetricsNotification>(
-          onNotification: (_) {
-            _scheduleCheck();
-            return false;
-          },
-          child: widget.child,
+      child: Listener(
+        // 内容滚到边界后仍吞掉滚轮，避免继续滚动触发画布缩放
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+          }
+        },
+        child: Scrollbar(
+          controller: widget.controller,
+          thumbVisibility: _hovered && _canScroll,
+          thickness: 5,
+          radius: const Radius.circular(3),
+          // 屏蔽桌面端自动附带的滚动条，只保留这里的悬停滚动条
+          child: ScrollConfiguration(
+            behavior: CleanEditorScrollBehavior(),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: (_) {
+                _scheduleCheck();
+                return false;
+              },
+              child: widget.child,
+            ),
+          ),
         ),
       ),
     );

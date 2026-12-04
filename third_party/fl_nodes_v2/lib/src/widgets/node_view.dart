@@ -112,6 +112,7 @@ class NodeView extends StatefulWidget {
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
+    this.draggingCursor = SystemMouseCursors.grabbing,
     this.resizable = false,
     this.onResizeStart,
     this.onResizeUpdate,
@@ -148,6 +149,9 @@ class NodeView extends StatefulWidget {
   final void Function(Offset globalPosition, bool additive) onDragStart;
   final void Function(Offset globalPosition) onDragUpdate;
   final VoidCallback onDragEnd;
+
+  /// Cursor shown while the node is being dragged.
+  final MouseCursor draggingCursor;
 
   /// Whether the bottom-right corner is a resize grip; see [resizeGripSize].
   final bool resizable;
@@ -312,7 +316,9 @@ class _NodeViewState extends State<NodeView> {
     }
 
     return MouseRegion(
-      cursor: node.draggable
+      cursor: widget.isDragging
+          ? widget.draggingCursor
+          : node.draggable
           ? SystemMouseCursors.grab
           : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),

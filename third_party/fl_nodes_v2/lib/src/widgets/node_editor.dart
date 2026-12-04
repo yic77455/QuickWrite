@@ -84,6 +84,7 @@ class NodeEditor extends StatefulWidget {
     required this.controller,
     required this.nodeBuilder,
     this.theme,
+    this.dragCursor = SystemMouseCursors.grabbing,
     this.canvasDragBehavior = CanvasDragBehavior.marquee,
     this.enableKeyboardShortcuts = true,
     this.autofocus = true,
@@ -120,6 +121,10 @@ class NodeEditor extends StatefulWidget {
   /// Defaults to [NodeEditorTheme.dark] or [NodeEditorTheme.light] based on
   /// the ambient [Theme] brightness.
   final NodeEditorTheme? theme;
+
+  /// Cursor shown while panning the canvas or dragging a node. Hosts with a
+  /// grab asset of their own pass it here; the system grabbing cursor otherwise.
+  final MouseCursor dragCursor;
 
   final CanvasDragBehavior canvasDragBehavior;
 
@@ -371,6 +376,15 @@ class NodeEditorState extends State<NodeEditor>
   /// Where the pointer last hovered, local to the canvas. A keyboard paste
   /// lands there when there is one.
   Offset? _hoverPosition;
+
+  // Middle- or right-button panning: the pointer doing it, where it started
+  // and last was, and whether it has passed the threshold that makes it a
+  // drag rather than a click.
+  int? _panPointer;
+  Offset? _panStartPosition;
+  Offset _panLastPosition = Offset.zero;
+  bool _panning = false;
+  bool _suppressSecondaryMenu = false;
 
   // Two-finger touch state: every touch on the canvas by pointer, local.
   final Map<int, Offset> _touches = <int, Offset>{};
@@ -698,12 +712,13 @@ class NodeEditorState extends State<NodeEditor>
         keyboard.isMetaPressed;
   }
 
-  /// The secondary button opens menus; it never drives a drag.
+  /// The secondary button never drives a node, wire, port or handle drag; a
+  /// right drag on the canvas pans the view instead.
   ///
   /// Neither recogniser filters by button on its own, so without this a
-  /// right-press over a handle starts a real wire, a right-drag on the canvas
-  /// sweeps a selection, and a right-drag on a node moves it and pushes an
-  /// undo entry — all while the menu the user asked for is trying to open.
+  /// right-press over a handle starts a real wire, a right-drag on a node
+  /// moves it and pushes an undo entry — all while the user is trying to pan
+  /// or open a menu.
   bool get _secondaryPressed => _pointerButtons & kSecondaryButton != 0;
 
   void _handleScaleStart(ScaleStartDetails details) {
@@ -720,7 +735,9 @@ class NodeEditorState extends State<NodeEditor>
       _canvasGesture = _CanvasGesture.blocked;
       return;
     }
-    if (_secondaryPressed) {
+    // Middle and right drags pan the canvas themselves — see the root
+    // `Listener` — so the scale recogniser must not pan it a second time.
+    if (_pointerButtons & (kMiddleMouseButton | kSecondaryButton) != 0) {
       _canvasGesture = _CanvasGesture.blocked;
       return;
     }
@@ -752,11 +769,10 @@ class NodeEditorState extends State<NodeEditor>
     final marqueeIsDefault =
         widget.canvasDragBehavior == CanvasDragBehavior.marquee;
 
-    // Navigation gestures always win: a touch drag, the middle button, held
-    // space, or a second finger means the user wants to move the view.
+    // Navigation gestures always win: a touch drag, held space, or a second
+    // finger means the user wants to move the view.
     final navigating =
         _pointerKind == PointerDeviceKind.touch ||
-        _pointerButtons & kMiddleMouseButton != 0 ||
         keyboard.isLogicalKeyPressed(LogicalKeyboardKey.space) ||
         details.pointerCount > 1;
 
@@ -1558,6 +1574,47 @@ class NodeEditorState extends State<NodeEditor>
     _resize = null;
   }
 
+  // ------------------------------------------------ middle/right panning
+
+  /// Middle or right drag pans the view, wherever it starts — cards included.
+  /// Owned by the root `Listener` rather than a recogniser so a card under the
+  /// pointer cannot win the press.
+  static bool _isPanButton(int buttons) =>
+      buttons & (kMiddleMouseButton | kSecondaryButton) != 0;
+
+  void _handlePanButtonDown(PointerDownEvent event) {
+    if (!_isPanButton(event.buttons) || _panPointer != null) return;
+    _panPointer = event.pointer;
+    _panStartPosition = event.localPosition;
+    _panLastPosition = event.localPosition;
+    _panning = false;
+    _suppressSecondaryMenu = false;
+  }
+
+  void _handlePanButtonMove(PointerMoveEvent event) {
+    if (event.pointer != _panPointer) return;
+    final start = _panStartPosition;
+    if (start == null) return;
+    if (!_panning) {
+      if ((event.localPosition - start).distance < 2) return;
+      _panning = true;
+      // A release after this must close on nothing, not open a menu.
+      _suppressSecondaryMenu = true;
+      setState(() {});
+    }
+    _controller.camera.panBy(event.localPosition - _panLastPosition);
+    _panLastPosition = event.localPosition;
+  }
+
+  void _handlePanButtonUp(PointerEvent event) {
+    if (event.pointer != _panPointer) return;
+    _panPointer = null;
+    _panStartPosition = null;
+    if (!_panning) return;
+    _panning = false;
+    setState(() {});
+  }
+
   // ------------------------------------------------------ two-finger touch
 
   // A two-finger touch is the camera's, wherever the fingers land. The canvas
@@ -1837,6 +1894,8 @@ class NodeEditorState extends State<NodeEditor>
   /// handle hangs outside its node, so the two halves of one dot arrive here
   /// from two different recognisers.
   void _handleSecondaryTap(Offset globalPosition, {GraphNode? onNode}) {
+    // A right-drag that panned the view is not a right-click.
+    if (_suppressSecondaryMenu) return;
     final scene = _toScene(globalPosition);
 
     final port = _portAt(scene);
@@ -2262,11 +2321,21 @@ class NodeEditorState extends State<NodeEditor>
           _pointerButtons = event.buttons;
           _pointerKind = event.kind;
           _pointerDownPosition = event.localPosition;
+          _handlePanButtonDown(event);
           _handleTouchDown(event);
         },
-        onPointerMove: _handleTouchMove,
-        onPointerUp: _handleTouchUp,
-        onPointerCancel: _handleTouchUp,
+        onPointerMove: (event) {
+          _handlePanButtonMove(event);
+          _handleTouchMove(event);
+        },
+        onPointerUp: (event) {
+          _handlePanButtonUp(event);
+          _handleTouchUp(event);
+        },
+        onPointerCancel: (event) {
+          _handlePanButtonUp(event);
+          _handleTouchUp(event);
+        },
         onPointerSignal: _handlePointerSignal,
         onPointerPanZoomStart: _handlePanZoomStart,
         onPointerPanZoomUpdate: _handlePanZoomUpdate,
@@ -2277,13 +2346,15 @@ class NodeEditorState extends State<NodeEditor>
             _hoveredPort = null;
             _hoveredWaypoint = null;
           }),
-          cursor: switch (_canvasGesture) {
-            _CanvasGesture.pan => SystemMouseCursors.grabbing,
-            _CanvasGesture.waypoint => SystemMouseCursors.grabbing,
-            _ when _hoveredPort != null => SystemMouseCursors.precise,
-            _ when _hoveredWaypoint != null => SystemMouseCursors.grab,
-            _ => MouseCursor.defer,
-          },
+          cursor: _panning
+              ? widget.dragCursor
+              : switch (_canvasGesture) {
+                  _CanvasGesture.pan => widget.dragCursor,
+                  _CanvasGesture.waypoint => widget.dragCursor,
+                  _ when _hoveredPort != null => SystemMouseCursors.precise,
+                  _ when _hoveredWaypoint != null => SystemMouseCursors.grab,
+                  _ => MouseCursor.defer,
+                },
           child: ClipRect(
             child: Stack(
               key: _canvasKey,
@@ -2410,6 +2481,11 @@ class NodeEditorState extends State<NodeEditor>
                 // the route overlay, above every layer regardless of order.
                 if (widget.minimap case final MinimapConfig minimap)
                   _minimapSlot.build(this, minimap, size),
+                // 拖动时整个画布都显示抓取光标，包括指针还停在被拖过的节点上。
+                if (_panning)
+                  Positioned.fill(
+                    child: MouseRegion(cursor: widget.dragCursor),
+                  ),
               ],
             ),
           ),
@@ -2501,6 +2577,7 @@ class NodeEditorState extends State<NodeEditor>
         onRename: () => _renameGroup(group),
         onColorPicked: (color) => _controller.setGroupColor(group.id, color),
         onColorMenu: widget.onGroupColorMenu,
+        draggingCursor: widget.dragCursor,
         onDragStart: (at, additive) =>
             _handleGroupDragStart(group, at, additive),
         onDragUpdate: _handleNodeDragUpdate,
@@ -2895,6 +2972,7 @@ class _NodeSlot {
   NodeWidgetBuilder? _builder;
   bool _hasDoubleTap = false;
   bool _hasSecondaryTap = false;
+  MouseCursor? _draggingCursor;
   Widget? _view;
 
   /// Looked up when a gesture fires rather than captured, so a stale node
@@ -2955,6 +3033,7 @@ class _NodeSlot {
         editor.widget.onNodeSecondaryTap != null ||
         editor.widget.onContextMenu != null ||
         editor.widget.contextMenus != null;
+    final draggingCursor = editor.widget.dragCursor;
 
     final cached = _view;
     if (cached != null &&
@@ -2963,6 +3042,7 @@ class _NodeSlot {
         identical(_builder, builder) &&
         _selected == selected &&
         _dragging == dragging &&
+        _draggingCursor == draggingCursor &&
         _connectionTarget == isTarget &&
         // By identity, which is exactly what `_connectedPorts` goes to the
         // trouble of preserving: contents-equality here would be a set walk
@@ -2983,6 +3063,7 @@ class _NodeSlot {
     _builder = builder;
     _hasDoubleTap = hasDoubleTap;
     _hasSecondaryTap = hasSecondaryTap;
+    _draggingCursor = draggingCursor;
 
     return _view = RepaintBoundary(
       child: NodeView(
@@ -2991,6 +3072,7 @@ class _NodeSlot {
         builder: builder,
         isSelected: selected,
         isDragging: dragging,
+        draggingCursor: draggingCursor,
         isConnectionTarget: isTarget,
         connectedPorts: connected,
         onContentSized: _onContentSized,

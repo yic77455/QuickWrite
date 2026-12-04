@@ -31,6 +31,7 @@ class GroupView extends StatelessWidget {
     required this.onRename,
     required this.onColorPicked,
     this.onColorMenu,
+    this.draggingCursor = SystemMouseCursors.grabbing,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -51,6 +52,7 @@ class GroupView extends StatelessWidget {
   final VoidCallback onRename;
   final ValueChanged<Color?> onColorPicked;
   final void Function(NodeGroup group, Rect anchorRect)? onColorMenu;
+  final MouseCursor draggingCursor;
   final void Function(Offset globalPosition, bool additive) onDragStart;
   final void Function(Offset globalPosition) onDragUpdate;
   final VoidCallback onDragEnd;
@@ -97,6 +99,7 @@ class GroupView extends StatelessWidget {
             onRename: onRename,
             onColorPicked: onColorPicked,
             onColorMenu: onColorMenu,
+            draggingCursor: draggingCursor,
             onDragStart: onDragStart,
             onDragUpdate: onDragUpdate,
             onDragEnd: onDragEnd,
@@ -122,6 +125,7 @@ class _Handle extends StatefulWidget {
     required this.onRename,
     required this.onColorPicked,
     required this.onColorMenu,
+    required this.draggingCursor,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -134,6 +138,7 @@ class _Handle extends StatefulWidget {
   final VoidCallback onRename;
   final ValueChanged<Color?> onColorPicked;
   final void Function(NodeGroup group, Rect anchorRect)? onColorMenu;
+  final MouseCursor draggingCursor;
   final void Function(Offset globalPosition, bool additive) onDragStart;
   final void Function(Offset globalPosition) onDragUpdate;
   final VoidCallback onDragEnd;
@@ -146,6 +151,7 @@ class _HandleState extends State<_Handle> {
   DateTime? _lastTapAt;
   bool _hovered = false;
   bool _pressed = false;
+  bool _dragging = false;
 
   /// Selects on the first tap and synthesises the double tap itself, exactly
   /// as `NodeView` does and for the same reason: handing `onDoubleTap` to the
@@ -179,7 +185,7 @@ class _HandleState extends State<_Handle> {
         ? Color.alphaBlend(_ink.withValues(alpha: 0.12), color)
         : color;
     return MouseRegion(
-      cursor: SystemMouseCursors.grab,
+      cursor: _dragging ? widget.draggingCursor : SystemMouseCursors.grab,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
@@ -194,13 +200,22 @@ class _HandleState extends State<_Handle> {
         onTapCancel: () => setState(() => _pressed = false),
         onSecondaryTapUp: (details) =>
             widget.onSecondaryTap(details.globalPosition),
-        onPanStart: (details) => widget.onDragStart(
-          details.globalPosition,
-          GroupView._additivePressed,
-        ),
+        onPanStart: (details) {
+          setState(() => _dragging = true);
+          widget.onDragStart(
+            details.globalPosition,
+            GroupView._additivePressed,
+          );
+        },
         onPanUpdate: (details) => widget.onDragUpdate(details.globalPosition),
-        onPanEnd: (_) => widget.onDragEnd(),
-        onPanCancel: widget.onDragEnd,
+        onPanEnd: (_) {
+          setState(() => _dragging = false);
+          widget.onDragEnd();
+        },
+        onPanCancel: () {
+          setState(() => _dragging = false);
+          widget.onDragEnd();
+        },
         // The handle is drawn in canvas space and zooms with the group it
         // grips, so its name is laid out at the size the handle was
         // designed for, whatever the reader's text scale: a scaled name in
