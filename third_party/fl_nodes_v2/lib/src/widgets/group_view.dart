@@ -30,6 +30,7 @@ class GroupView extends StatelessWidget {
     required this.onSecondaryTap,
     required this.onRename,
     required this.onColorPicked,
+    this.onColorMenu,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -49,6 +50,7 @@ class GroupView extends StatelessWidget {
   final void Function(Offset globalPosition) onSecondaryTap;
   final VoidCallback onRename;
   final ValueChanged<Color?> onColorPicked;
+  final void Function(NodeGroup group, Rect anchorRect)? onColorMenu;
   final void Function(Offset globalPosition, bool additive) onDragStart;
   final void Function(Offset globalPosition) onDragUpdate;
   final VoidCallback onDragEnd;
@@ -94,6 +96,7 @@ class GroupView extends StatelessWidget {
             onSecondaryTap: onSecondaryTap,
             onRename: onRename,
             onColorPicked: onColorPicked,
+            onColorMenu: onColorMenu,
             onDragStart: onDragStart,
             onDragUpdate: onDragUpdate,
             onDragEnd: onDragEnd,
@@ -118,6 +121,7 @@ class _Handle extends StatefulWidget {
     required this.onSecondaryTap,
     required this.onRename,
     required this.onColorPicked,
+    required this.onColorMenu,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -129,6 +133,7 @@ class _Handle extends StatefulWidget {
   final void Function(Offset globalPosition) onSecondaryTap;
   final VoidCallback onRename;
   final ValueChanged<Color?> onColorPicked;
+  final void Function(NodeGroup group, Rect anchorRect)? onColorMenu;
   final void Function(Offset globalPosition, bool additive) onDragStart;
   final void Function(Offset globalPosition) onDragUpdate;
   final VoidCallback onDragEnd;
@@ -139,6 +144,8 @@ class _Handle extends StatefulWidget {
 
 class _HandleState extends State<_Handle> {
   DateTime? _lastTapAt;
+  bool _hovered = false;
+  bool _pressed = false;
 
   /// Selects on the first tap and synthesises the double tap itself, exactly
   /// as `NodeView` does and for the same reason: handing `onDoubleTap` to the
@@ -161,8 +168,20 @@ class _HandleState extends State<_Handle> {
   @override
   Widget build(BuildContext context) {
     final color = widget.color;
+    // 旧图谱里存的英文默认名也显示为当前默认名
+    final name = widget.group.name == 'Untitled'
+        ? NodeGroup.defaultName
+        : widget.group.name;
+    // 与项目工具按钮一致的悬停、按压反馈
+    final fill = _pressed
+        ? Color.alphaBlend(_ink.withValues(alpha: 0.22), color)
+        : _hovered
+        ? Color.alphaBlend(_ink.withValues(alpha: 0.12), color)
+        : color;
     return MouseRegion(
       cursor: SystemMouseCursors.grab,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         // From where the pointer went down, so the grip stays under the
@@ -170,6 +189,9 @@ class _HandleState extends State<_Handle> {
         dragStartBehavior: DragStartBehavior.down,
         supportedDevices: canvasDragDevices,
         onTap: _handleTap,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
         onSecondaryTapUp: (details) =>
             widget.onSecondaryTap(details.globalPosition),
         onPanStart: (details) => widget.onDragStart(
@@ -179,45 +201,48 @@ class _HandleState extends State<_Handle> {
         onPanUpdate: (details) => widget.onDragUpdate(details.globalPosition),
         onPanEnd: (_) => widget.onDragEnd(),
         onPanCancel: widget.onDragEnd,
-        child: Material(
-          color: color,
-          borderRadius: BorderRadius.circular(6),
-          // The handle is drawn in canvas space and zooms with the group it
-          // grips, so its name is laid out at the size the handle was
-          // designed for, whatever the reader's text scale: a scaled name in
-          // a fixed handle is clipped, and zoom already makes it bigger. The
-          // colour menu opens in a route and follows the reader as usual.
+        // The handle is drawn in canvas space and zooms with the group it
+        // grips, so its name is laid out at the size the handle was
+        // designed for, whatever the reader's text scale: a scaled name in
+        // a fixed handle is clipped, and zoom already makes it bigger. The
+        // colour menu opens in a route and follows the reader as usual.
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: GroupView.handleHeight,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(6),
+          ),
           child: MediaQuery.withNoTextScaling(
-            child: SizedBox(
-              height: GroupView.handleHeight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const SizedBox(width: 6),
-                  const Icon(Icons.drag_indicator, size: 15, color: _ink),
-                  const SizedBox(width: 2),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: GroupView.maxNameWidth,
-                    ),
-                    child: Text(
-                      widget.group.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: _ink,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const SizedBox(width: 6),
+                const Icon(Icons.drag_indicator, size: 15, color: _ink),
+                const SizedBox(width: 2),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: GroupView.maxNameWidth,
+                  ),
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  _ColorMenu(
-                    selected: widget.group.color,
-                    onPicked: widget.onColorPicked,
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 2),
+                _ColorMenu(
+                  group: widget.group,
+                  selected: widget.group.color,
+                  onPicked: widget.onColorPicked,
+                  onMenu: widget.onColorMenu,
+                ),
+              ],
             ),
           ),
         ),
@@ -226,19 +251,45 @@ class _HandleState extends State<_Handle> {
   }
 }
 
-/// The fixed palette, as a menu of swatches.
-///
-/// A closed set rather than a colour wheel: the point of a group's colour is
-/// telling two of them apart at a glance, and an arbitrary picker mostly
-/// produces colours that are nearly the same as another one.
+/// 颜色菜单：宿主提供菜单时交给宿主渲染，否则使用库内置调色板。
 class _ColorMenu extends StatelessWidget {
-  const _ColorMenu({required this.selected, required this.onPicked});
+  const _ColorMenu({
+    required this.group,
+    required this.selected,
+    required this.onPicked,
+    required this.onMenu,
+  });
 
+  final NodeGroup group;
   final Color? selected;
   final ValueChanged<Color?> onPicked;
+  final void Function(NodeGroup group, Rect anchorRect)? onMenu;
+
+  /// 库内置菜单的颜色名，与 [NodeGroup.palette] 同序。
+  static const List<String> _paletteNames = <String>[
+    'Blue',
+    'Teal',
+    'Green',
+    'Amber',
+    'Rust',
+    'Violet',
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final external = onMenu;
+    if (external != null) {
+      return Builder(
+        builder: (buttonContext) => _MenuArrowButton(
+          onPressed: () {
+            final RenderBox? box =
+                buttonContext.findRenderObject() as RenderBox?;
+            if (box == null) return;
+            external(group, box.localToGlobal(Offset.zero) & box.size);
+          },
+        ),
+      );
+    }
     return MenuAnchor(
       menuChildren: <Widget>[
         MenuItemButton(
@@ -246,23 +297,43 @@ class _ColorMenu extends StatelessWidget {
           onPressed: () => onPicked(null),
           child: Text(NodeEditorLocalizations.of(context).neutralColour),
         ),
-        for (final swatch in NodeGroup.palette)
+        for (var i = 0; i < NodeGroup.palette.length; i++)
           MenuItemButton(
-            leadingIcon: _Swatch(color: swatch),
-            onPressed: () => onPicked(swatch),
-            child: Text('#${swatch.toARGB32().toRadixString(16).substring(2)}'),
+            leadingIcon: _Swatch(color: NodeGroup.palette[i]),
+            onPressed: () => onPicked(NodeGroup.palette[i]),
+            child: Text(_paletteNames[i]),
           ),
       ],
-      builder: (context, menu, _) => InkWell(
-        borderRadius: BorderRadius.circular(4),
-        onTap: () => menu.isOpen ? menu.close() : menu.open(),
-        child: const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 2),
-          child: Icon(Icons.arrow_drop_down, size: 18, color: _ink),
-        ),
+      builder: (context, menu, _) => _MenuArrowButton(
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
     );
   }
+}
+
+/// 编组手柄的下拉箭头：与项目工具栏按钮一致的悬停/按压反馈。
+class _MenuArrowButton extends StatelessWidget {
+  const _MenuArrowButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.transparent,
+    borderRadius: BorderRadius.circular(4),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(4),
+      canRequestFocus: false,
+      hoverColor: _ink.withValues(alpha: 0.14),
+      highlightColor: _ink.withValues(alpha: 0.22),
+      splashColor: Colors.transparent,
+      onTap: onPressed,
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2),
+        child: Icon(Icons.arrow_drop_down, size: 18, color: _ink),
+      ),
+    ),
+  );
 }
 
 class _Swatch extends StatelessWidget {

@@ -102,10 +102,13 @@ class NodeEditor extends StatefulWidget {
     this.connectionAppearance,
     this.descriptionBuilder,
     this.onConnectionSecondaryTap,
+    this.onContextMenu,
     this.contextMenus = const NodeEditorMenus(),
     this.edgeScroll = const EdgeScrollConfig(),
     this.minimap,
     this.minimapController,
+    this.onGroupColorMenu,
+    this.onMinimapSettingsMenu,
     this.sketches,
   });
 
@@ -210,6 +213,10 @@ class NodeEditor extends StatefulWidget {
   final void Function(NodeConnection connection, Offset globalPosition)?
   onConnectionSecondaryTap;
 
+  /// 接管全部右键菜单，并给出完整的菜单目标
+  final void Function(NodeMenuTarget target, Offset globalPosition)?
+  onContextMenu;
+
   /// The right-click menus, or null for none.
   ///
   /// Supplying one of the `onSecondaryTap` callbacks above takes that target
@@ -239,6 +246,15 @@ class NodeEditor extends StatefulWidget {
   /// placement across sessions, or to drive the panel from elsewhere; a
   /// supplied controller is the host's to dispose.
   final MinimapController? minimapController;
+
+  /// Opens the group's colour menu at the handle's screen rect. The host's own
+  /// menu when given, the built-in palette otherwise.
+  final void Function(NodeGroup group, Rect anchorRect)? onGroupColorMenu;
+
+  /// Opens the minimap settings menu at the gear's screen rect. The host's own
+  /// menu when given; it must call the supplied callback once the menu closes.
+  final void Function(Rect anchorRect, VoidCallback onClosed)?
+  onMinimapSettingsMenu;
 
   /// Level of detail, or null to build every node as a widget at every zoom.
   ///
@@ -352,6 +368,10 @@ class NodeEditorState extends State<NodeEditor>
   /// point the user clicked.
   Offset? _pointerDownPosition;
 
+  /// Where the pointer last hovered, local to the canvas. A keyboard paste
+  /// lands there when there is one.
+  Offset? _hoverPosition;
+
   // Two-finger touch state: every touch on the canvas by pointer, local.
   final Map<int, Offset> _touches = <int, Offset>{};
   // True from the second finger landing until the last one lifts.
@@ -397,6 +417,9 @@ class NodeEditorState extends State<NodeEditor>
   PortRef? _pendingSource;
   PortRef? _pendingTarget;
   PendingConnection? _pending;
+
+  /// 正在沿节点边缘移动的端口
+  PortRef? _movingPort;
 
   String? _hoveredConnectionId;
   PortRef? _hoveredPort;
@@ -1095,6 +1118,7 @@ class NodeEditorState extends State<NodeEditor>
   }
 
   void _handleHover(PointerHoverEvent event) {
+    _hoverPosition = event.localPosition;
     if (_pendingSource != null || _canvasGesture != _CanvasGesture.none) return;
     // Otherwise moving across the panel highlights ports and wires beneath it,
     // and changes the cursor over a panel that is not showing them.
@@ -1237,10 +1261,12 @@ class NodeEditorState extends State<NodeEditor>
     if (!_controller.selection.containsGroup(group.id)) {
       _controller.selection.selectGroup(group.id);
     }
-    _openMenu(
-      NodeMenuGroupTarget(group, _toScene(globalPosition)),
-      globalPosition,
-    );
+    final target = NodeMenuGroupTarget(group, _toScene(globalPosition));
+    if (widget.onContextMenu != null) {
+      widget.onContextMenu!(target, globalPosition);
+      return;
+    }
+    _openMenu(target, globalPosition);
   }
 
   Future<void> _renameGroup(NodeGroup group) async {
@@ -1263,7 +1289,7 @@ class NodeEditorState extends State<NodeEditor>
   /// drifting on its own.
   void _dragTo(Offset localPosition) {
     final scene = _viewport.toScene(localPosition);
-    if (_pendingSource != null) {
+    if (_pendingSource != null || _movingPort != null) {
       _handlePortDragUpdate(scene);
     } else if (_draggingWaypoint != null) {
       _handleWaypointDragUpdate(scene);
@@ -1284,18 +1310,47 @@ class NodeEditorState extends State<NodeEditor>
   }
 
   void _handleNodeDragEnd() {
-    if (_pendingSource != null) {
+    if (_pendingSource != null || _movingPort != null) {
       _handlePortDragEnd();
       return;
     }
     _stopEdgeScroll();
     if (_nodeDragOrigin == null) return;
+    _adoptDraggedNodesIntoGroups();
     _controller.history.commitTransaction();
     setState(() {
       _draggingNodeIds = const <String>{};
       _nodeDragOrigin = null;
       _nodeDragStartPositions = const <String, Offset>{};
     });
+  }
+
+  /// Adopts dragged, ungrouped nodes whose centre lands inside a group frame,
+  /// picking the smallest such frame — so a node can be put into a group by
+  /// dropping it there.
+  void _adoptDraggedNodesIntoGroups() {
+    final ids = _draggingNodeIds;
+    if (ids.isEmpty) return;
+    final groups = _controller.graph.groups.values;
+    if (groups.isEmpty) return;
+
+    for (final id in ids) {
+      final node = _controller.graph.nodes[id];
+      if (node == null || _controller.graph.groupOf(id) != null) continue;
+      final rect = node.rect(_controller.layout.sizeOf(node));
+
+      NodeGroup? target;
+      var smallest = double.infinity;
+      for (final group in groups) {
+        final frame = _controller.layout.boundsOfGroup(group);
+        if (frame == null || !frame.contains(rect.center)) continue;
+        final area = frame.width * frame.height;
+        if (area >= smallest) continue;
+        smallest = area;
+        target = group;
+      }
+      if (target != null) _controller.addNodeToGroup(id, target.id);
+    }
   }
 
   // ------------------------------------------------------------ waypoints
@@ -1445,11 +1500,10 @@ class NodeEditorState extends State<NodeEditor>
   ///
   /// The width is the node's own. The height is a floor —
   /// [GraphNode.minHeight] — under what the definition or the content already
-  /// says: the corner adds room below the rows and never takes it away, so
-  /// the handles stay on the rows they were wired to. Dragged back to the
-  /// natural height or under it, the floor is cleared rather than left as a
-  /// number that happens to equal it, so a card that later loses a row is
-  /// free to shrink.
+  /// says: the corner adds room below the rows and never takes it away.
+  /// Dragged back to the natural height or under it, the floor is cleared
+  /// rather than left as a number that happens to equal it, so a card that
+  /// later loses a row is free to shrink.
   void _handleNodeResizeStart(GraphNode node, Offset globalPosition) {
     if (_secondaryPressed || _touchNavigating) return;
     _focusNode.requestFocus();
@@ -1484,7 +1538,7 @@ class NodeEditorState extends State<NodeEditor>
       node.position.dx,
       resize.size.width + delta.dx,
     ).clamp(definition.resizeFloor, definition.maxWidth ?? double.infinity);
-    final natural = _controller.layout.anchorSizeOf(node).height;
+    final natural = _controller.layout.naturalSizeOf(node).height;
     final wanted = edge(
       node.position.dy,
       resize.size.height + delta.dy,
@@ -1598,6 +1652,19 @@ class NodeEditorState extends State<NodeEditor>
     final origin = _controller.layout.portPosition(ref);
     final port = _controller.graph.nodes[ref.nodeId]?.portById(ref.portId);
     if (origin == null || port == null) return;
+
+    // Alt+拖拽移动端口位置，而不是拉线
+    if (HardwareKeyboard.instance.isAltPressed) {
+      _movingPort = ref;
+      _controller.history.beginTransaction();
+      setState(() {
+        _pendingSource = null;
+        _pendingTarget = null;
+        _pending = null;
+      });
+      return;
+    }
+
     setState(() {
       _pendingSource = ref;
       _pendingTarget = null;
@@ -1610,6 +1677,12 @@ class NodeEditorState extends State<NodeEditor>
   }
 
   void _handlePortDragUpdate(Offset scene) {
+    final moving = _movingPort;
+    if (moving != null) {
+      _movePortTo(moving, scene);
+      return;
+    }
+
     final source = _pendingSource;
     final pending = _pending;
     if (source == null || pending == null) return;
@@ -1635,6 +1708,13 @@ class NodeEditorState extends State<NodeEditor>
   void _handlePortDragEnd() {
     // Whatever the wire does next, nobody is holding it.
     _stopEdgeScroll();
+
+    if (_movingPort != null) {
+      _movingPort = null;
+      _controller.history.commitTransaction();
+      return;
+    }
+
     final source = _pendingSource;
     final target = _pendingTarget;
     final pending = _pending;
@@ -1660,6 +1740,36 @@ class NodeEditorState extends State<NodeEditor>
       }
     }
     _clearPendingConnection();
+  }
+
+  /// 沿节点边缘移动端口
+  void _movePortTo(PortRef ref, Offset scene) {
+    final node = _controller.graph.nodes[ref.nodeId];
+    final port = node?.portById(ref.portId);
+    if (node == null || port == null) return;
+
+    final size = _controller.layout.sizeOf(node);
+    if (size.isEmpty) return;
+
+    final local = scene - node.position;
+    final Offset anchor = switch (port.side) {
+      PortSide.left => Offset(0, (local.dy / size.height).clamp(0.05, 0.95)),
+      PortSide.right => Offset(1, (local.dy / size.height).clamp(0.05, 0.95)),
+      PortSide.top => Offset((local.dx / size.width).clamp(0.05, 0.95), 0),
+      PortSide.bottom => Offset((local.dx / size.width).clamp(0.05, 0.95), 1),
+    };
+
+    _controller.updateNode(
+      node.id,
+      (current) => current.copyWith(
+        ports: <NodePort>[
+          for (final candidate in current.ports)
+            candidate.id == port.id
+                ? candidate.copyWith(anchor: anchor)
+                : candidate,
+        ],
+      ),
+    );
   }
 
   /// A wire let go with nothing under it.
@@ -1731,6 +1841,10 @@ class NodeEditorState extends State<NodeEditor>
 
     final port = _portAt(scene);
     if (port != null) {
+      if (widget.onContextMenu != null) {
+        widget.onContextMenu!(NodeMenuPortTarget(port, scene), globalPosition);
+        return;
+      }
       if (widget.onPortSecondaryTap != null) {
         widget.onPortSecondaryTap!(port, globalPosition);
         return;
@@ -1740,6 +1854,16 @@ class NodeEditorState extends State<NodeEditor>
     }
 
     if (onNode != null) {
+      if (widget.onContextMenu != null) {
+        if (!_controller.selection.containsNode(onNode.id)) {
+          _controller.selection.selectNode(onNode.id);
+        }
+        widget.onContextMenu!(
+          NodeMenuNodeTarget(onNode, scene),
+          globalPosition,
+        );
+        return;
+      }
       if (widget.onNodeSecondaryTap != null) {
         widget.onNodeSecondaryTap!(onNode, globalPosition);
         return;
@@ -1764,25 +1888,35 @@ class NodeEditorState extends State<NodeEditor>
         ? null
         : _controller.graph.connections[connectionId];
     if (connection != null) {
+      final target = NodeMenuConnectionTarget(
+        connection,
+        scene,
+        waypoint: waypoint?.index,
+        insertion: waypoint == null
+            ? _routePointOn(connection.id, scene)
+            : null,
+      );
+      if (widget.onContextMenu != null) {
+        _controller.selection.selectConnection(connection.id);
+        widget.onContextMenu!(target, globalPosition);
+        return;
+      }
       if (widget.onConnectionSecondaryTap != null) {
         widget.onConnectionSecondaryTap!(connection, globalPosition);
         return;
       }
       _controller.selection.selectConnection(connection.id);
-      _openMenu(
-        NodeMenuConnectionTarget(
-          connection,
-          scene,
-          waypoint: waypoint?.index,
-          insertion: waypoint == null
-              ? _routePointOn(connection.id, scene)
-              : null,
-        ),
+      _openMenu(target, globalPosition);
+      return;
+    }
+
+    if (widget.onContextMenu != null) {
+      widget.onContextMenu!(
+        NodeMenuCanvasTarget(scene),
         globalPosition,
       );
       return;
     }
-
     if (widget.onCanvasSecondaryTap != null) {
       widget.onCanvasSecondaryTap!(scene, globalPosition);
       return;
@@ -1915,7 +2049,8 @@ class NodeEditorState extends State<NodeEditor>
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.delete ||
-        key == LogicalKeyboardKey.backspace) {
+        key == LogicalKeyboardKey.backspace ||
+        (key == LogicalKeyboardKey.keyX && !command)) {
       _controller.selection.deleteSelected();
       return KeyEventResult.handled;
     }
@@ -1997,8 +2132,13 @@ class NodeEditorState extends State<NodeEditor>
   /// error handler the app installed. A host that wants to *show* the failure
   /// calls [NodeEditorClipboard.pasteFromSystem] itself and catches it.
   Future<void> _pasteFromClipboard() async {
+    final scene = _viewport.toScene(
+      _hoverPosition ??
+          _pointerDownPosition ??
+          Offset(_viewportSize.width / 2, _viewportSize.height / 2),
+    );
     try {
-      await _controller.clipboard.pasteFromSystem();
+      await _controller.clipboard.pasteFromSystem(scenePosition: scene);
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -2208,8 +2348,7 @@ class NodeEditorState extends State<NodeEditor>
                     child: CustomPaint(
                       painter: PortsPainter(
                         nodes: drawn,
-                        // Anchors, not boxes: a stretched card keeps its
-                        // handles on its rows.
+                        // Handles sit on the node's actual border.
                         sizeOf: _controller.layout.anchorSizeOf,
                         connectedPorts: connected,
                         viewport: viewport,
@@ -2361,6 +2500,7 @@ class NodeEditorState extends State<NodeEditor>
         onSecondaryTap: (at) => _handleGroupSecondaryTap(group, at),
         onRename: () => _renameGroup(group),
         onColorPicked: (color) => _controller.setGroupColor(group.id, color),
+        onColorMenu: widget.onGroupColorMenu,
         onDragStart: (at, additive) =>
             _handleGroupDragStart(group, at, additive),
         onDragUpdate: _handleNodeDragUpdate,
@@ -2813,6 +2953,7 @@ class _NodeSlot {
     // canvas see it.
     final hasSecondaryTap =
         editor.widget.onNodeSecondaryTap != null ||
+        editor.widget.onContextMenu != null ||
         editor.widget.contextMenus != null;
 
     final cached = _view;
@@ -2885,6 +3026,7 @@ class _MinimapSlot {
   MinimapController? _minimap;
   NodeEditorTheme? _theme;
   Size? _viewportSize;
+  void Function(Rect anchorRect, VoidCallback onClosed)? _settingsMenu;
   Widget? _view;
 
   Widget? get view => _view;
@@ -2892,13 +3034,15 @@ class _MinimapSlot {
   Widget build(NodeEditorState editor, MinimapConfig config, Size viewport) {
     final minimap = editor._minimap;
     final theme = editor._theme;
+    final settingsMenu = editor.widget.onMinimapSettingsMenu;
 
     final cached = _view;
     if (cached != null &&
         _config == config &&
         identical(_minimap, minimap) &&
         identical(_theme, theme) &&
-        _viewportSize == viewport) {
+        _viewportSize == viewport &&
+        _settingsMenu == settingsMenu) {
       return cached;
     }
 
@@ -2906,6 +3050,7 @@ class _MinimapSlot {
     _minimap = minimap;
     _theme = theme;
     _viewportSize = viewport;
+    _settingsMenu = settingsMenu;
 
     return _view = MinimapPanel(
       key: const ValueKey<String>('minimap'),
@@ -2918,6 +3063,7 @@ class _MinimapSlot {
       // The held tear-off, never a closure read per build.
       onMenuClosed: editor._requestCanvasFocus,
       onRectChanged: editor._setMinimapRect,
+      onSettingsMenu: editor.widget.onMinimapSettingsMenu,
     );
   }
 }

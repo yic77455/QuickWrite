@@ -12,19 +12,24 @@ class SettingGraphStore {
 
   static const NodeGraphCodec _codec = NodeGraphCodec();
 
-  /// 读取图谱文件
-  ///
-  /// 文件不存在或内容为空时返回空图谱；JSON 损坏时抛出异常由调用方处理。
+  /// 读取图谱文件，空文件返回空图谱
   Future<GraphDocument> read(String filePath) async {
+    final Map<String, Object?>? json = await readJson(filePath);
+    if (json == null) return GraphDocument(graph: NodeGraph.empty);
+    return _codec.decode(json);
+  }
+
+  /// 读取图谱 JSON，文件不存在或为空时返回 null
+  Future<Map<String, Object?>?> readJson(String filePath) async {
     final File file = File(filePath);
-    if (!await file.exists()) return GraphDocument(graph: NodeGraph.empty);
+    if (!await file.exists()) return null;
 
     final String content = await file.readAsString();
-    if (content.trim().isEmpty) return GraphDocument(graph: NodeGraph.empty);
+    if (content.trim().isEmpty) return null;
 
     final Object? decoded = jsonDecode(content);
     if (decoded is! Map) throw const FormatException('图谱文件格式不正确');
-    return _codec.decode(Map<String, Object?>.from(decoded));
+    return Map<String, Object?>.from(decoded);
   }
 
   /// 读出图谱文件中引用的图片文件名
@@ -49,13 +54,16 @@ class SettingGraphStore {
   }
 
   /// 写入图谱文件，返回是否成功
-  Future<bool> write(String filePath, GraphDocument document) async {
+  Future<bool> write(String filePath, GraphDocument document) =>
+      writeJson(filePath, _codec.encode(document));
+
+  /// 写入图谱 JSON，返回是否成功
+  Future<bool> writeJson(String filePath, Map<String, Object?> json) async {
     try {
       final File file = File(filePath);
       if (!await file.parent.exists()) {
         await file.parent.create(recursive: true);
       }
-      final Map<String, Object?> json = _codec.encode(document);
       await file.writeAsString(
         const JsonEncoder.withIndent('  ').convert(json),
       );

@@ -23,30 +23,29 @@ class NodeEditorLayout {
   /// from its built content, or a fallback on the very first frame — and no
   /// less than [GraphNode.minHeight] when somebody has dragged the corner.
   ///
-  /// This is the **box**: what is hit, selected, framed and drawn on the map.
-  /// Ports are placed against [anchorSizeOf] instead, which is the same thing
-  /// until a node is stretched.
+  /// This is the **box**: what is hit, selected, framed and drawn on the map,
+  /// and also what port anchors are placed against, so a stretched card keeps
+  /// its handles on the border it actually has.
   Size sizeOf(GraphNode node) {
-    final natural = anchorSizeOf(node);
+    final natural = naturalSizeOf(node);
     final floor = node.minHeight;
     if (floor == null || floor <= natural.height) return natural;
     return Size(natural.width, floor);
   }
 
-  /// The size a port's anchor is a fraction of: the declared height, else the
-  /// measured one.
-  ///
-  /// Deliberately not [sizeOf]. Every explicit anchor is a fraction of the
-  /// height its definition laid the rows out at, so a card made taller than
-  /// that must keep its handles on the rows rather than sliding them down
-  /// the empty room below. A measured node's content is already laid out to
-  /// its floor — see `NodeView` — so for it the two agree.
-  Size anchorSizeOf(GraphNode node) {
+  /// The size [node] asks for before a corner drag adds room: the declared
+  /// height, else the measured one. Used where the *natural* extent matters,
+  /// such as the lower bound of a resize.
+  Size naturalSizeOf(GraphNode node) {
     final declared = node.height;
     if (declared != null) return Size(node.width, declared);
     final measured = _measuredSizes[node.id];
     return Size(node.width, measured?.height ?? GraphNode.fallbackHeight);
   }
+
+  /// The size a port's anchor is a fraction of: the box, so handles follow the
+  /// border after a resize.
+  Size anchorSizeOf(GraphNode node) => sizeOf(node);
 
   /// True while an auto-height node has yet to report a measured size.
   ///

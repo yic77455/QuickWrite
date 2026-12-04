@@ -35,6 +35,7 @@ class MinimapPanel extends StatefulWidget {
     required this.viewportSize,
     required this.onMenuClosed,
     required this.onRectChanged,
+    this.onSettingsMenu,
   });
 
   final NodeEditorController controller;
@@ -53,6 +54,9 @@ class MinimapPanel extends StatefulWidget {
   /// write on the editor's state — never a `setState`, or the panel would
   /// rebuild the canvas it is sitting on.
   final ValueChanged<Rect> onRectChanged;
+
+  /// 宿主提供时用项目菜单，否则用库内置菜单。
+  final void Function(Rect anchorRect, VoidCallback onClosed)? onSettingsMenu;
 
   @override
   State<MinimapPanel> createState() => MinimapPanelState();
@@ -304,6 +308,7 @@ class MinimapPanelState extends State<MinimapPanel> {
                       onDragStart: _onDragStart,
                       onDragUpdate: _onDragUpdate,
                       onDragEnd: _onDragEnd,
+                      onSettingsMenu: widget.onSettingsMenu,
                       onMenuOpened: () => setState(() => _menuOpen = true),
                       onMenuClosed: () {
                         setState(() => _menuOpen = false);
@@ -351,6 +356,7 @@ class _MinimapBar extends StatelessWidget {
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
+    required this.onSettingsMenu,
     required this.onMenuOpened,
     required this.onMenuClosed,
   });
@@ -361,6 +367,7 @@ class _MinimapBar extends StatelessWidget {
   final GestureDragStartCallback onDragStart;
   final GestureDragUpdateCallback onDragUpdate;
   final VoidCallback onDragEnd;
+  final void Function(Rect anchorRect, VoidCallback onClosed)? onSettingsMenu;
   final VoidCallback onMenuOpened;
   final VoidCallback onMenuClosed;
 
@@ -410,6 +417,7 @@ class _MinimapBar extends StatelessWidget {
                 config: config,
                 minimap: minimap,
                 palette: palette,
+                onSettingsMenu: onSettingsMenu,
                 onOpened: onMenuOpened,
                 onClosed: onMenuClosed,
               ),
@@ -476,6 +484,7 @@ class _MinimapSettingsMenu extends StatelessWidget {
     required this.config,
     required this.minimap,
     required this.palette,
+    required this.onSettingsMenu,
     required this.onOpened,
     required this.onClosed,
   });
@@ -483,11 +492,28 @@ class _MinimapSettingsMenu extends StatelessWidget {
   final MinimapConfig config;
   final MinimapController minimap;
   final MinimapPalette palette;
+  final void Function(Rect anchorRect, VoidCallback onClosed)? onSettingsMenu;
   final VoidCallback onOpened;
   final VoidCallback onClosed;
 
   @override
   Widget build(BuildContext context) {
+    final external = onSettingsMenu;
+    if (external != null) {
+      return Builder(
+        builder: (buttonContext) => _GearButton(
+          color: palette.ink,
+          onPressed: () {
+            final RenderBox? box =
+                buttonContext.findRenderObject() as RenderBox?;
+            if (box == null) return;
+            onOpened();
+            external(box.localToGlobal(Offset.zero) & box.size, onClosed);
+          },
+        ),
+      );
+    }
+
     final words = NodeEditorLocalizations.of(context);
     return MenuAnchor(
       onOpen: onOpened,
@@ -549,17 +575,38 @@ class _MinimapSettingsMenu extends StatelessWidget {
           child: Text(words.minimapWhenIdle),
         ),
       ],
-      builder: (context, menu, _) => InkWell(
-        borderRadius: BorderRadius.circular(4),
-        canRequestFocus: false,
-        onTap: () => menu.isOpen ? menu.close() : menu.open(),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-          child: Icon(Icons.settings, size: 15, color: palette.ink),
-        ),
+      builder: (context, menu, _) => _GearButton(
+        color: palette.ink,
+        onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
     );
   }
+}
+
+/// 导航面板的齿轮按钮：与项目工具栏按钮一致的悬停/按压反馈。
+class _GearButton extends StatelessWidget {
+  const _GearButton({required this.color, required this.onPressed});
+
+  final Color color;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.transparent,
+    borderRadius: BorderRadius.circular(4),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(4),
+      canRequestFocus: false,
+      hoverColor: color.withValues(alpha: 0.12),
+      highlightColor: color.withValues(alpha: 0.2),
+      splashColor: Colors.transparent,
+      onTap: onPressed,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+        child: Icon(Icons.settings, size: 15, color: color),
+      ),
+    ),
+  );
 }
 
 class _Choice extends StatelessWidget {

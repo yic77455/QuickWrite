@@ -24,7 +24,7 @@ class NodeGroup {
 
   /// What an unnamed group is called. Groups are made in one keystroke, so
   /// most of them never get a name and this is what shows.
-  static const String defaultName = 'Untitled';
+  static const String defaultName = '未命名';
 
   /// Scene-space margin between the members' bounding box and the frame.
   ///

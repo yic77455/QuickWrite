@@ -218,7 +218,7 @@ class ConnectionLayout {
 
     final router = ConnectionRouter(
       graph: graph,
-      // Anchors, not boxes — see `NodeEditorLayout.anchorSizeOf`.
+      // Port anchors are a fraction of the box — see `NodeEditorLayout.anchorSizeOf`.
       sizeOf: controller.layout.anchorSizeOf,
       style: style,
       curvature: curvature,

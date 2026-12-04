@@ -14,6 +14,7 @@ import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_import_dialog.dart';
+import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
 
@@ -61,19 +62,38 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   /// 是否处于节点内联编辑事务中
   bool _nodeEditActive = false;
 
+  /// 图谱导航面板的尺寸、显示项等状态
+  late final MinimapController _minimapController;
+
   @override
   void initState() {
     super.initState();
     _controller = NodeEditorController(definitions: settingGraphDefinitions);
+    _minimapController = MinimapController();
     _controller.layout.onMeasured = _handleLayoutMeasured;
     _controller.addListener(_handleGraphChanged);
+    _configureProject();
     _loadGraph();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingGraphEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filePath != widget.filePath) _configureProject();
+  }
+
+  void _configureProject() {
+    _controller.project.source = () =>
+        SettingGraphStore.instance.readJson(widget.filePath);
+    _controller.project.sink = (json) =>
+        SettingGraphStore.instance.writeJson(widget.filePath, json);
   }
 
   @override
   void dispose() {
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.removeListener(_handleGraphChanged);
+    _minimapController.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -189,12 +209,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     String sourceId = '',
     String sourceLabel = '',
     String imageFileName = '',
+    Offset? position,
   }) {
     _controller.addNode(
       createSettingGraphNode(
         id: _controller.nextId('node'),
         type: type,
-        position: _nextPlacement(),
+        position: position ?? _nextPlacement(),
         title: title,
         content: content,
         sourceId: sourceId,
@@ -204,7 +225,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
   }
 
-  Future<void> _handleImport() async {
+  Future<void> _handleImport([Offset? position]) async {
     final WorkspaceProvider provider = context.read<WorkspaceProvider>();
     final SettingGraphImportResult? result = await showSettingGraphImportDialog(
       context: context,
@@ -218,15 +239,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       content: result.content,
       sourceId: result.sourceId,
       sourceLabel: result.sourceLabel,
+      position: position,
     );
   }
 
-  void _handleAddText() {
+  void _handleAddText([Offset? position]) {
     _addNode(
       type: SettingGraphNodeType.text,
       title: '未命名文本',
       content: '',
       sourceLabel: '文本',
+      position: position,
     );
   }
 
@@ -258,7 +281,456 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     _controller.history.commitTransaction();
   }
 
-  Future<void> _handleAddImage() async {
+  /// 使用项目右键菜单展示图谱的全部菜单项
+  void _showContextMenu(NodeMenuTarget target, Offset position) {
+    // 在编组框内部右键时使用编组菜单，画布右键取消选择
+    NodeMenuTarget effectiveTarget = target;
+    if (target is NodeMenuCanvasTarget) {
+      final NodeGroup? group = _groupAt(target.scenePosition);
+      if (group != null) {
+        _controller.selection.selectGroup(group.id);
+        effectiveTarget = NodeMenuGroupTarget(group, target.scenePosition);
+      } else {
+        _controller.selection.clear();
+      }
+    }
+
+    final NodeMenuRequest request = NodeMenuRequest(
+      controller: _controller,
+      target: effectiveTarget,
+      viewportSize: _viewportSize,
+      describeNode: _showNodeDescription,
+      renameGroup: _renameGroup,
+      newProject: _newProject,
+      openProject: _openGraph,
+      saveProject: _saveGraph,
+      localizations: const ChineseNodeEditorLocalizations(),
+    );
+    final List<NodeMenuEntry> defaults = const NodeEditorMenus().defaultsFor(
+      request,
+    );
+    final Color error = Theme.of(context).colorScheme.error;
+    final List<ContextMenuItem> items = switch (effectiveTarget) {
+      NodeMenuNodeTarget(:final node) => _toContextItems(
+        _nodeMenuEntries(defaults, node),
+      ),
+      NodeMenuGroupTarget(:final group) => _groupMenuEntries(defaults, group),
+      NodeMenuCanvasTarget(:final scenePosition) => _toContextItems(
+        _canvasMenuEntries(defaults, scenePosition),
+      ),
+      NodeMenuPortTarget(:final port) => [
+        ..._toContextItems(defaults),
+        const ContextMenuItem.divider(),
+        ContextMenuItem(
+          labelText: '删除锚点',
+          labelColor: error,
+          onTap: () => _removePort(port),
+        ),
+      ],
+      _ => _toContextItems(defaults),
+    };
+
+    ContextMenu.showMenuAt(
+      context: context,
+      position: position,
+      showIcons: true,
+      fontSize: 13,
+      // 菜单外右键可穿透到画布，直接唤出新的菜单
+      consumeOutsideClicks: false,
+      menuItems: items,
+    );
+  }
+
+  /// 编组颜色名，与 NodeGroup.palette 同序
+  static const List<String> _groupColorNames = [
+    '蓝色',
+    '青色',
+    '绿色',
+    '琥珀色',
+    '砖红色',
+    '紫色',
+  ];
+
+  /// 编组手柄的颜色下拉菜单
+  void _showGroupColorMenu(NodeGroup group, Rect anchorRect) {
+    ContextMenu.showMenuAt(
+      context: context,
+      position: anchorRect.topLeft,
+      anchorSize: anchorRect.size,
+      type: ContextMenuType.dropdown,
+      showIcons: true,
+      fontSize: 13,
+      menuItems: _groupColorMenuItems(group),
+    );
+  }
+
+  List<ContextMenuItem> _groupColorMenuItems(NodeGroup group) => [
+    _groupColorItem(group, '灰色', NodeGroup.neutralColor, null),
+    for (int i = 0; i < NodeGroup.palette.length; i++)
+      _groupColorItem(
+        group,
+        _groupColorNames[i],
+        NodeGroup.palette[i],
+        NodeGroup.palette[i],
+      ),
+  ];
+
+  ContextMenuItem _groupColorItem(
+    NodeGroup group,
+    String label,
+    Color swatch,
+    Color? value,
+  ) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final bool selected = group.color == value;
+    return ContextMenuItem(
+      labelText: label,
+      labelColor: selected ? colors.primary : null,
+      labelBold: selected,
+      iconBuilder: (_) => Container(
+        width: 14,
+        height: 14,
+        decoration: BoxDecoration(
+          color: swatch,
+          borderRadius: BorderRadius.circular(3),
+          border: Border.all(color: colors.outlineVariant),
+        ),
+      ),
+      onTap: () => _controller.setGroupColor(group.id, value),
+    );
+  }
+
+  /// 图谱导航设置菜单
+  void _showMinimapSettingsMenu(Rect anchorRect, VoidCallback onClosed) {
+    // 已有菜单占用时不会再弹出，及时收起面板的菜单态
+    if (ContextMenu.isMenuShowing()) {
+      onClosed();
+      return;
+    }
+    const ChineseNodeEditorLocalizations words = ChineseNodeEditorLocalizations();
+    final MinimapController minimap = _minimapController;
+    ContextMenu.showMenuAt(
+      context: context,
+      position: anchorRect.topLeft,
+      anchorSize: anchorRect.size,
+      type: ContextMenuType.dropdown,
+      showIcons: true,
+      fontSize: 13,
+      onDismissed: onClosed,
+      menuItems: [
+        ContextMenuItem(
+          labelText: words.minimapZoomCap,
+          children: [
+            for (final (_, scale) in MinimapConfig.zoomCapPresets)
+              _checkMenuItem(
+                words.minimapZoomCapLabel(scale),
+                minimap.maxScale == scale,
+                () => minimap.maxScale = scale,
+              ),
+          ],
+        ),
+        ContextMenuItem(
+          labelText: words.minimapSize,
+          children: [
+            for (final (_, size) in MinimapConfig.defaultSizePresets)
+              _checkMenuItem(
+                words.minimapSizePresetLabel(size),
+                minimap.size == size,
+                () => minimap.size = size,
+              ),
+          ],
+        ),
+        ContextMenuItem(
+          labelText: words.minimapShow,
+          children: [
+            _checkMenuItem(
+              words.minimapConnections,
+              minimap.showConnections,
+              () => minimap.showConnections = !minimap.showConnections,
+            ),
+            _checkMenuItem(
+              words.minimapGroupFrames,
+              minimap.showGroups,
+              () => minimap.showGroups = !minimap.showGroups,
+            ),
+            _checkMenuItem(
+              words.minimapComments,
+              minimap.showComments,
+              () => minimap.showComments = !minimap.showComments,
+            ),
+          ],
+        ),
+        ContextMenuItem(
+          labelText: words.minimapWhenIdle,
+          children: [
+            for (final (_, opacity) in MinimapConfig.opacityPresets)
+              _checkMenuItem(
+                words.minimapIdleOpacityLabel(opacity),
+                minimap.idleOpacity == opacity,
+                () => minimap.idleOpacity = opacity,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 带勾选标记的菜单项
+  ContextMenuItem _checkMenuItem(
+    String label,
+    bool selected,
+    VoidCallback onTap,
+  ) {
+    return ContextMenuItem(
+      labelText: label,
+      iconBuilder: (Color color) => Icon(
+        Icons.check,
+        size: 16,
+        color: selected ? color : Colors.transparent,
+      ),
+      onTap: onTap,
+    );
+  }
+
+  Map<NodeMenuEntryId, NodeMenuEntry> _entriesById(
+    List<NodeMenuEntry> entries,
+  ) {
+    return {
+      for (final entry in entries)
+        if (entry.id != null) entry.id!: entry,
+    };
+  }
+
+  List<NodeMenuEntry> _nodeMenuEntries(
+    List<NodeMenuEntry> defaults,
+    GraphNode node,
+  ) {
+    final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
+    return [
+      if (byId[NodeMenuEntryId.group] != null) byId[NodeMenuEntryId.group]!,
+      NodeMenuEntry(
+        label: '添加锚点',
+        icon: Icons.add_link_rounded,
+        children: [
+          for (final option in _portSideOptions)
+            NodeMenuEntry(
+              label: option.label,
+              onSelected: () => _addPort(node, option.side),
+            ),
+        ],
+      ),
+      const NodeMenuEntry.separator(),
+      if (byId[NodeMenuEntryId.cut] != null) byId[NodeMenuEntryId.cut]!,
+      if (byId[NodeMenuEntryId.copy] != null) byId[NodeMenuEntryId.copy]!,
+      if (byId[NodeMenuEntryId.delete] != null) byId[NodeMenuEntryId.delete]!,
+    ];
+  }
+
+  List<ContextMenuItem> _groupMenuEntries(
+    List<NodeMenuEntry> defaults,
+    NodeGroup group,
+  ) {
+    final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
+    return [
+      ContextMenuItem(
+        labelText: '颜色',
+        icon: Icons.palette_outlined,
+        children: _groupColorMenuItems(group),
+      ),
+      ..._toContextItems([
+        if (byId[NodeMenuEntryId.disband] != null)
+          byId[NodeMenuEntryId.disband]!.copyWith(label: '解散'),
+        const NodeMenuEntry.separator(),
+        if (byId[NodeMenuEntryId.cut] != null) byId[NodeMenuEntryId.cut]!,
+        if (byId[NodeMenuEntryId.copy] != null) byId[NodeMenuEntryId.copy]!,
+        if (byId[NodeMenuEntryId.deleteWithContents] != null)
+          byId[NodeMenuEntryId.deleteWithContents]!.copyWith(label: '删除'),
+      ]),
+    ];
+  }
+
+  List<NodeMenuEntry> _canvasMenuEntries(
+    List<NodeMenuEntry> defaults,
+    Offset scenePosition,
+  ) {
+    final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
+    final NodeMenuEntry? project = byId[NodeMenuEntryId.project];
+    NodeMenuEntry? undo;
+    NodeMenuEntry? redo;
+    for (final entry in project?.children ?? const <NodeMenuEntry>[]) {
+      if (entry.id == NodeMenuEntryId.undo) undo = entry;
+      if (entry.id == NodeMenuEntryId.redo) {
+        redo = entry.copyWith(label: '恢复');
+      }
+    }
+
+    return [
+      NodeMenuEntry(
+        label: '添加文本',
+        icon: Icons.notes_rounded,
+        onSelected: () => _handleAddText(scenePosition),
+      ),
+      NodeMenuEntry(
+        label: '添加图片',
+        icon: Icons.image_outlined,
+        onSelected: () => _handleAddImage(scenePosition),
+      ),
+      NodeMenuEntry(
+        label: '引入内容',
+        icon: Icons.library_add_outlined,
+        onSelected: () => _handleImport(scenePosition),
+      ),
+      if (byId[NodeMenuEntryId.addComment] != null)
+        byId[NodeMenuEntryId.addComment]!,
+      const NodeMenuEntry.separator(),
+      if (byId[NodeMenuEntryId.paste] != null) byId[NodeMenuEntryId.paste]!,
+      const NodeMenuEntry.separator(),
+      ?undo,
+      ?redo,
+    ];
+  }
+
+  NodeGroup? _groupAt(Offset scenePosition) {
+    NodeGroup? result;
+    double smallestArea = double.infinity;
+    for (final NodeGroup group in _controller.graph.groups.values) {
+      final Rect? frame = _controller.layout.boundsOfGroup(group);
+      if (frame == null || !frame.contains(scenePosition)) continue;
+      final double area = frame.width * frame.height;
+      if (area >= smallestArea) continue;
+      smallestArea = area;
+      result = group;
+    }
+    return result;
+  }
+
+  /// 将库菜单项转换为项目右键菜单项
+  List<ContextMenuItem> _toContextItems(List<NodeMenuEntry> entries) {
+    final Color error = Theme.of(context).colorScheme.error;
+    return [
+      for (final entry in entries)
+        if (entry.isSeparator)
+          const ContextMenuItem.divider()
+        else
+          ContextMenuItem(
+            labelText: entry.label,
+            icon: entry.icon,
+            labelColor: _isDangerEntry(entry.id) ? error : null,
+            enabled: entry.isEnabled,
+            children: entry.isSubmenu ? _toContextItems(entry.children) : null,
+            onTap: entry.isSubmenu ? null : entry.onSelected,
+          ),
+    ];
+  }
+
+  bool _isDangerEntry(NodeMenuEntryId? id) {
+    return id == NodeMenuEntryId.delete ||
+        id == NodeMenuEntryId.deleteLink ||
+        id == NodeMenuEntryId.deleteWithContents ||
+        id == NodeMenuEntryId.cutLinks;
+  }
+
+  void _showNodeDescription(GraphNode node, String description) {
+    showDialogBase(
+      context: context,
+      title: settingGraphNodeTitle(node),
+      width: 420,
+      height: 300,
+      adaptiveHeight: true,
+      content: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        child: SingleChildScrollView(child: SelectableText(description)),
+      ),
+    );
+  }
+
+  void _renameGroup(NodeGroup group) {
+    showInputDialog(
+      context: context,
+      title: '重命名编组',
+      hintText: '请输入编组名称',
+      initialValue: group.name,
+      confirmText: '确定',
+      cancelText: '取消',
+      onConfirm: (name) async {
+        final String trimmed = name.trim();
+        if (trimmed.isEmpty) return '请输入编组名称';
+        _controller.renameGroup(group.id, trimmed);
+        return null;
+      },
+    );
+  }
+
+  Future<void> _newProject() async {
+    final bool confirmed = await showConfirmDialog(
+      context: context,
+      title: '新建图谱',
+      description: '当前图谱内容将被清空，此操作无法撤销。',
+      type: ConfirmType.warning,
+      confirmText: '新建',
+      cancelText: '取消',
+    );
+    if (!confirmed || !mounted) return;
+
+    _controller.project.reset();
+    setState(() => _needInitialFit = true);
+    await _handleSave();
+  }
+
+  void _openGraph() {
+    _loadGraph();
+  }
+
+  void _saveGraph() {
+    _handleSave();
+  }
+
+  static const List<({String label, PortSide side})> _portSideOptions = [
+    (label: '上方', side: PortSide.top),
+    (label: '下方', side: PortSide.bottom),
+    (label: '左侧', side: PortSide.left),
+    (label: '右侧', side: PortSide.right),
+  ];
+
+  void _addPort(GraphNode node, PortSide side) {
+    _controller.updateNode(
+      node.id,
+      (current) => current.copyWith(
+        ports: [
+          ...current.ports,
+          NodePort.input(id: _controller.nextId('port'), side: side),
+        ],
+      ),
+    );
+  }
+
+  void _disconnectPort(PortRef port) {
+    final List<String> connectionIds = [
+      for (final connection in _controller.graph.connections.values)
+        if (connection.from == port || connection.to == port) connection.id,
+    ];
+    if (connectionIds.isNotEmpty) {
+      _controller.removeConnections(connectionIds);
+    }
+  }
+
+  void _removePort(PortRef port) {
+    final GraphNode? node = _controller.graph.nodes[port.nodeId];
+    if (node == null) return;
+
+    _disconnectPort(port);
+    _controller.updateNode(
+      node.id,
+      (current) => current.copyWith(
+        ports: [
+          for (final candidate in current.ports)
+            if (candidate.id != port.portId) candidate,
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleAddImage([Offset? position]) async {
     final FilePickerResult? picked = await FilePicker.platform.pickFiles(
       type: FileType.image,
       dialogTitle: '选择图片',
@@ -283,6 +755,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         title: p.basenameWithoutExtension(sourcePath),
         imageFileName: fileName,
         sourceLabel: '图片',
+        position: position,
       );
     } catch (e) {
       debugPrint('添加图片失败: $e');
@@ -462,13 +935,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
               theme: _buildTheme(context),
               nodeBuilder: _buildNode,
               minimap: const MinimapConfig(title: '图谱导航'),
-              contextMenus: NodeEditorMenus(
-                showProjectMenu: false,
-                build: (request, defaults) => [
-                  for (final entry in defaults)
-                    if (entry.id != NodeMenuEntryId.create) entry,
-                ],
-              ),
+              minimapController: _minimapController,
+              onGroupColorMenu: _showGroupColorMenu,
+              onMinimapSettingsMenu: _showMinimapSettingsMenu,
+              contextMenus: null,
+              onContextMenu: _showContextMenu,
             ),
             if (_isLoading) AbsorbPointer(child: _buildLoadingOverlay(context)),
             if (!_isLoading && _loadError != null)
@@ -659,7 +1130,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
           ),
         ),
         child: Text(
-          '双击标题编辑 · 拖右下角调整大小 · 文本卡片可直接输入',
+          '右键管理连接点 · Alt+拖拽端口移动 · 双击标题编辑',
           style: context.labelSmall?.copyWith(
             color: colorScheme.onSurfaceVariant,
           ),

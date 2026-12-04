@@ -641,6 +641,23 @@ class NodeEditorController extends ChangeNotifier {
     return target.id;
   }
 
+  /// Puts [nodeId] into [groupId] when both exist and the node is not already
+  /// in a group — the drag-into-frame path, as one undo step.
+  void addNodeToGroup(String nodeId, String groupId) {
+    final group = _graph.groups[groupId];
+    if (group == null || !_graph.nodes.containsKey(nodeId)) return;
+    if (group.contains(nodeId) || _graph.groupOf(nodeId) != null) return;
+    _mutate(
+      _graph.putGroup(group.withNodes(<String>{...group.nodeIds, nodeId})),
+      GraphEdit(
+        kind: GraphEditKind.group,
+        nodeIds: <String>{nodeId},
+        groupIds: <String>{groupId},
+      ),
+      touchedNodes: const <String>[],
+    );
+  }
+
   /// Takes the frames away and leaves their nodes where they are.
   ///
   /// The only operation on a group that is not also an operation on its
@@ -913,17 +930,24 @@ class NodeEditorController extends ChangeNotifier {
     final portA = subject.nodes[a.nodeId]?.portById(a.portId);
     final portB = subject.nodes[b.nodeId]?.portById(b.portId);
     if (portA == null || portB == null) return null;
-    if (portA.direction == portB.direction) return null;
 
-    final (from, to) = portA.isOutput ? (a, b) : (b, a);
+    // 同向端口也可以进行连接
+    final bool sameDirection = portA.direction == portB.direction;
+    final (from, to) = sameDirection
+        ? (a, b)
+        : (portA.isOutput ? (a, b) : (b, a));
     if (!allowSelfConnections && from.nodeId == to.nodeId) return null;
 
     final check = ConnectionCheck._(
       subject,
       from,
       to,
-      portA.isOutput ? portA : portB,
-      portA.isOutput ? portB : portA,
+      sameDirection
+          ? portA
+          : (portA.isOutput ? portA : portB),
+      sameDirection
+          ? portB
+          : (portA.isOutput ? portB : portA),
     );
     final validator = connectionValidator;
     final allowed = validator == null
