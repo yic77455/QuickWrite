@@ -581,7 +581,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     return [
       NodeMenuEntry(
         label: '添加文本',
-        icon: Icons.notes_rounded,
+        icon: MaterialIcons.docs_add_on,
         onSelected: () => _handleAddText(scenePosition),
       ),
       NodeMenuEntry(
@@ -591,7 +591,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       ),
       NodeMenuEntry(
         label: '引入内容',
-        icon: Icons.library_add_outlined,
+        icon: MaterialIcons.note_stack_add,
         onSelected: () => _handleImport(scenePosition),
       ),
       if (byId[NodeMenuEntryId.addComment] != null)
@@ -849,12 +849,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                 builder: (context, _) => Row(
                   children: [
                     SmallToolbarButton(
-                      icon: Icons.library_add_outlined,
-                      tooltip: '引入大纲 / 节点 / 正文',
-                      onPressed: _handleImport,
-                    ),
-                    SmallToolbarButton(
-                      icon: Icons.notes_rounded,
+                      icon: MaterialIcons.docs_add_on,
                       tooltip: '添加文本',
                       onPressed: _handleAddText,
                     ),
@@ -862,6 +857,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                       icon: Icons.image_outlined,
                       tooltip: '添加图片',
                       onPressed: _handleAddImage,
+                    ),
+                    SmallToolbarButton(
+                      icon: MaterialIcons.note_stack_add,
+                      tooltip: '引入内容',
+                      onPressed: _handleImport,
                     ),
                     SmallToolbarButton(
                       icon: Icons.save_outlined,

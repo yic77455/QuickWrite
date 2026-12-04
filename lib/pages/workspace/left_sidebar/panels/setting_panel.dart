@@ -854,7 +854,7 @@ class _SettingPanelState extends State<SettingPanel>
     return ListItem(
       leftIndent: 30,
       leading: Icon(
-        item.isGraph ? MaterialIcons.flowchart : Icons.summarize_outlined,
+        item.isGraph ? MaterialIcons.scatter_plot : Icons.summarize_outlined,
         size: 18,
         color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
       ),

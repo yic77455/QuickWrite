@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:isar/isar.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/services/settings_service.dart';
@@ -675,7 +676,7 @@ class EditorTab {
       case EditorTabType.settings:
         return Icons.format_list_bulleted;
       case EditorTabType.settingGraph:
-        return Icons.account_tree_outlined;
+        return MaterialIcons.graph_3;
       case EditorTabType.backupPreview:
         return Icons.history_outlined;
     }

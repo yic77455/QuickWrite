@@ -28,4 +28,9 @@ class MaterialIcons {
   static const IconData book_4 = IconData(0xf53c, fontFamily: 'MaterialIconsRounded');
   static const IconData account_tree = IconData(0xe97a, fontFamily: 'MaterialIconsRounded');
   static const IconData flowchart = IconData(0xf38d, fontFamily: 'MaterialIconsRounded');
+  static const IconData docs_add_on = IconData(0xf0c2, fontFamily: 'MaterialIconsRounded');
+  static const IconData note_stack_add = IconData(0xf563, fontFamily: 'MaterialIconsRounded');
+  static const IconData polyline = IconData(0xebbb, fontFamily: 'MaterialIconsRounded');
+  static const IconData graph_3 = IconData(0xf39e, fontFamily: 'MaterialIconsRounded');
+  static const IconData scatter_plot = IconData(0xe268, fontFamily: 'MaterialIconsRounded');
 }
