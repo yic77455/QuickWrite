@@ -719,7 +719,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
         onChanged: widget.onChanged,
         fieldKey: _textFieldKey,
         onLinkTap: widget.onLinkTap,
-        persistSelectionOnFocusLoss: widget.shouldPersistSelectionOnFocusLoss(widget.node.id),
+        persistSelectionOnFocusLoss: () => widget.shouldPersistSelectionOnFocusLoss(widget.node.id),
       ),
     );
 

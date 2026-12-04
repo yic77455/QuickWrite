@@ -1322,7 +1322,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           fieldKey: _fieldKeyFor(item.id),
           onLinkTap: widget.delegate.onLinkTap,
           // 右键菜单显示期间保留文字选区，供剪切、复制与关联使用
-          persistSelectionOnFocusLoss:
+          persistSelectionOnFocusLoss: () =>
               widget.delegate.shouldPersistSelectionOnFocusLoss?.call(item.id) ?? false,
           textStyle: style,
           strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),

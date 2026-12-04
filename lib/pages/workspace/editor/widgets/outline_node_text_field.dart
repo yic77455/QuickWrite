@@ -24,7 +24,9 @@ class OutlineNodeTextField extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onLinkTap;
   final GlobalKey fieldKey;
-  final bool persistSelectionOnFocusLoss;
+
+  /// 失焦时查询是否保留选区（右键菜单显示期间保留，供剪切、复制与关联使用）
+  final bool Function()? persistSelectionOnFocusLoss;
 
   /// 导图模式传入与预览一致的样式与行数
   final TextStyle? textStyle;
@@ -49,7 +51,7 @@ class OutlineNodeTextField extends StatefulWidget {
     required this.onChanged,
     required this.fieldKey,
     this.onLinkTap,
-    this.persistSelectionOnFocusLoss = false,
+    this.persistSelectionOnFocusLoss,
     this.textStyle,
     this.strutStyle,
     this.maxLines,
@@ -82,7 +84,7 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
   }
 
   void _onFocusChanged() {
-    if (widget.focusNode.hasFocus || widget.persistSelectionOnFocusLoss) return;
+    if (widget.focusNode.hasFocus || (widget.persistSelectionOnFocusLoss?.call() ?? false)) return;
     final offset = widget.controller.selection.baseOffset.clamp(0, widget.controller.text.length);
     widget.controller.selection = TextSelection.collapsed(offset: offset);
   }
