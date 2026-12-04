@@ -565,6 +565,9 @@ class EditorTab {
   /// 大纲主题数（仅大纲类型标签页使用，所有节点总数）
   int topicCount;
 
+  /// 设定图谱节点数（仅设定图谱标签页使用）
+  int nodeCount;
+
   /// 选中字数变化通知器
   ///
   /// 独立于 WorkspaceProvider 的全局 notifyListeners，
@@ -617,6 +620,7 @@ class EditorTab {
     this.spanBuilder,
     this.wordCount = 0,
     this.topicCount = 0,
+    this.nodeCount = 0,
     this.backupFilePath,
     this.originalChapterTitle,
     this.originalBookUuid,

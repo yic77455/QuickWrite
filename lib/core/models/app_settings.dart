@@ -185,6 +185,24 @@ class AppSettings {
   /// 思维导图配色方案：default、rainbow、vivid、morandi、ocean、warm
   final String mindMapColorScheme;
 
+  /// 是否显示设定图谱的导航小地图
+  final bool settingGraphMinimapEnabled;
+
+  /// 是否显示设定图谱画布网格
+  final bool settingGraphShowGrid;
+
+  /// 是否将设定图谱节点吸附到网格
+  final bool settingGraphSnapToGrid;
+
+  /// 设定图谱连接线样式：curved（曲线）、orthogonal（折线）
+  final String settingGraphConnectionStyle;
+
+  /// 是否在设定图谱连接线上显示方向箭头
+  final bool settingGraphShowArrows;
+
+  /// 是否显示设定图谱左下角的操作提示
+  final bool settingGraphBottomHintEnabled;
+
   // ================= 排版设置（右侧边栏 - 排版设置面板）=================
   
   /// 字间距（单位：像素，负值表示紧凑）
@@ -354,6 +372,12 @@ class AppSettings {
   /// 思维导图配色方案：暖色
   static const String mindMapColorSchemeWarm = 'warm';
 
+  /// 设定图谱连接线样式：曲线
+  static const String settingGraphConnectionCurved = 'curved';
+
+  /// 设定图谱连接线样式：折线
+  static const String settingGraphConnectionOrthogonal = 'orthogonal';
+
   /// 应用默认设置常量
   static const AppSettings defaults = AppSettings();
 
@@ -412,6 +436,13 @@ class AppSettings {
     this.mindMapBottomHintEnabled = true, // 是否显示思维导图底部的快捷键提示
     this.mindMapRootColorHex, // 思维导图根主题卡片颜色，null 表示跟随主题
     this.mindMapColorScheme = mindMapColorSchemeDefault, // 思维导图配色方案
+    // 设定图谱设置
+    this.settingGraphMinimapEnabled = true, // 是否显示导航小地图
+    this.settingGraphShowGrid = true, // 是否显示画布网格
+    this.settingGraphSnapToGrid = false, // 是否吸附到网格
+    this.settingGraphConnectionStyle = settingGraphConnectionCurved, // 连接线样式
+    this.settingGraphShowArrows = true, // 连接线是否显示箭头
+    this.settingGraphBottomHintEnabled = true, // 是否显示左下角操作提示
     // 工作台排版设置
     this.letterSpacing = 0.7, // 字间距（单位：像素，负值表示紧凑）
     this.lineHeight = 1.8, // 行间距倍数（1.0 = 单倍行距）
@@ -483,6 +514,8 @@ class AppSettings {
     final backgroundColorJson = backgroundJson['color'] as Map<String, dynamic>? ?? {};
     final outlineLayoutJson = layoutJson['outline'] as Map<String, dynamic>? ?? {};
     final mindMapLayoutJson = layoutJson['mindMap'] as Map<String, dynamic>? ?? {};
+    final settingGraphLayoutJson =
+        layoutJson['settingGraph'] as Map<String, dynamic>? ?? {};
     final typographyJson = editorJson['typography'] as Map<String, dynamic>? ?? {};
     final autoSaveJson = editorJson['autoSave'] as Map<String, dynamic>? ?? {};
     final autoBackupJson = editorJson['autoBackup'] as Map<String, dynamic>? ?? {};
@@ -548,6 +581,20 @@ class AppSettings {
           mindMapLayoutJson['rootColor'] as String? ?? defaults.mindMapRootColorHex,
       mindMapColorScheme:
           mindMapLayoutJson['colorScheme'] as String? ?? defaults.mindMapColorScheme,
+
+      // 设定图谱设置（编辑器）
+      settingGraphMinimapEnabled: settingGraphLayoutJson['minimapEnabled'] as bool? ??
+          defaults.settingGraphMinimapEnabled,
+      settingGraphShowGrid:
+          settingGraphLayoutJson['showGrid'] as bool? ?? defaults.settingGraphShowGrid,
+      settingGraphSnapToGrid: settingGraphLayoutJson['snapToGrid'] as bool? ??
+          defaults.settingGraphSnapToGrid,
+      settingGraphConnectionStyle: settingGraphLayoutJson['connectionStyle'] as String? ??
+          defaults.settingGraphConnectionStyle,
+      settingGraphShowArrows:
+          settingGraphLayoutJson['showArrows'] as bool? ?? defaults.settingGraphShowArrows,
+      settingGraphBottomHintEnabled: settingGraphLayoutJson['bottomHintEnabled'] as bool? ??
+          defaults.settingGraphBottomHintEnabled,
 
       // 排版设置（编辑器）
       letterSpacing: (typographyJson['letterSpacing'] as num?)?.toDouble() ?? defaults.letterSpacing,
@@ -714,6 +761,14 @@ class AppSettings {
             'rootColor': mindMapRootColorHex,
             'colorScheme': mindMapColorScheme,
           },
+          'settingGraph': {
+            'minimapEnabled': settingGraphMinimapEnabled,
+            'showGrid': settingGraphShowGrid,
+            'snapToGrid': settingGraphSnapToGrid,
+            'connectionStyle': settingGraphConnectionStyle,
+            'showArrows': settingGraphShowArrows,
+            'bottomHintEnabled': settingGraphBottomHintEnabled,
+          },
         },
         // 排版设置
         'typography': {
@@ -824,6 +879,13 @@ class AppSettings {
     bool? mindMapBottomHintEnabled,
     Object? mindMapRootColorHex = _unset,
     String? mindMapColorScheme,
+    // 设定图谱设置
+    bool? settingGraphMinimapEnabled,
+    bool? settingGraphShowGrid,
+    bool? settingGraphSnapToGrid,
+    String? settingGraphConnectionStyle,
+    bool? settingGraphShowArrows,
+    bool? settingGraphBottomHintEnabled,
     // 排版设置（右侧边栏 - 排版设置面板）
     double? letterSpacing,
     double? lineHeight,
@@ -925,6 +987,17 @@ class AppSettings {
           ? this.mindMapRootColorHex
           : mindMapRootColorHex as String?,
       mindMapColorScheme: mindMapColorScheme ?? this.mindMapColorScheme,
+      // 设定图谱设置
+      settingGraphMinimapEnabled:
+          settingGraphMinimapEnabled ?? this.settingGraphMinimapEnabled,
+      settingGraphShowGrid: settingGraphShowGrid ?? this.settingGraphShowGrid,
+      settingGraphSnapToGrid: settingGraphSnapToGrid ?? this.settingGraphSnapToGrid,
+      settingGraphConnectionStyle:
+          settingGraphConnectionStyle ?? this.settingGraphConnectionStyle,
+      settingGraphShowArrows:
+          settingGraphShowArrows ?? this.settingGraphShowArrows,
+      settingGraphBottomHintEnabled:
+          settingGraphBottomHintEnabled ?? this.settingGraphBottomHintEnabled,
       // 排版设置（右侧边栏 - 排版设置面板）
       letterSpacing: letterSpacing ?? this.letterSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
@@ -1059,6 +1132,13 @@ class AppSettings {
            other.mindMapBottomHintEnabled == mindMapBottomHintEnabled &&
            other.mindMapRootColorHex == mindMapRootColorHex &&
            other.mindMapColorScheme == mindMapColorScheme &&
+           // 设定图谱设置
+           other.settingGraphMinimapEnabled == settingGraphMinimapEnabled &&
+           other.settingGraphShowGrid == settingGraphShowGrid &&
+           other.settingGraphSnapToGrid == settingGraphSnapToGrid &&
+           other.settingGraphConnectionStyle == settingGraphConnectionStyle &&
+           other.settingGraphShowArrows == settingGraphShowArrows &&
+           other.settingGraphBottomHintEnabled == settingGraphBottomHintEnabled &&
            // 排版设置（右侧边栏 - 排版设置面板）
            other.letterSpacing == letterSpacing &&
            other.lineHeight == lineHeight &&
@@ -1166,6 +1246,12 @@ class AppSettings {
         mindMapBottomHintEnabled,
         mindMapRootColorHex,
         mindMapColorScheme,
+        settingGraphMinimapEnabled,
+        settingGraphShowGrid,
+        settingGraphSnapToGrid,
+        settingGraphConnectionStyle,
+        settingGraphShowArrows,
+        settingGraphBottomHintEnabled,
       ),
       // 排版设置（右侧边栏 - 排版设置面板）
       Object.hash(

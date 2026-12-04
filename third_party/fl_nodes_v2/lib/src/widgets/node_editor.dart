@@ -586,6 +586,7 @@ class NodeEditorState extends State<NodeEditor>
       ..curvature = resolved.connectionCurvature
       ..stub = resolved.connectionStub
       ..cornerRadius = resolved.connectionCornerRadius
+      ..showArrows = resolved.showConnectionArrows
       ..arrowSpacing = resolved.connectionArrowSpacing
       ..maxArrows = resolved.connectionArrowMaxCount;
     _controller.camera.setScaleLimits(resolved.minScale, resolved.maxScale);

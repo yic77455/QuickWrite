@@ -469,6 +469,24 @@ class SettingsService extends ChangeNotifier {
   /// 获取思维导图配色方案
   String get mindMapColorScheme => _settings.mindMapColorScheme;
 
+  /// 获取是否显示设定图谱的导航小地图
+  bool get settingGraphMinimapEnabled => _settings.settingGraphMinimapEnabled;
+
+  /// 获取是否显示设定图谱画布网格
+  bool get settingGraphShowGrid => _settings.settingGraphShowGrid;
+
+  /// 获取设定图谱节点是否吸附到网格
+  bool get settingGraphSnapToGrid => _settings.settingGraphSnapToGrid;
+
+  /// 获取设定图谱连接线样式（curved / orthogonal）
+  String get settingGraphConnectionStyle => _settings.settingGraphConnectionStyle;
+
+  /// 获取是否在设定图谱连接线上显示方向箭头
+  bool get settingGraphShowArrows => _settings.settingGraphShowArrows;
+
+  /// 获取是否显示设定图谱左下角的操作提示
+  bool get settingGraphBottomHintEnabled => _settings.settingGraphBottomHintEnabled;
+
   /// 更新是否显示章节标题
   Future<bool> updateShowChapterTitle(bool value) async {
     final newSettings = _settings.copyWith(showChapterTitle: value);
@@ -644,6 +662,42 @@ class SettingsService extends ChangeNotifier {
   /// 更新思维导图配色方案
   Future<bool> updateMindMapColorScheme(String value) {
     final newSettings = _settings.copyWith(mindMapColorScheme: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否显示设定图谱的导航小地图
+  Future<bool> updateSettingGraphMinimapEnabled(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphMinimapEnabled: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否显示设定图谱画布网格
+  Future<bool> updateSettingGraphShowGrid(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphShowGrid: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新设定图谱节点是否吸附到网格
+  Future<bool> updateSettingGraphSnapToGrid(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphSnapToGrid: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新设定图谱连接线样式（curved / orthogonal）
+  Future<bool> updateSettingGraphConnectionStyle(String value) async {
+    final newSettings = _settings.copyWith(settingGraphConnectionStyle: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否在设定图谱连接线上显示方向箭头
+  Future<bool> updateSettingGraphShowArrows(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphShowArrows: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否显示设定图谱左下角的操作提示
+  Future<bool> updateSettingGraphBottomHintEnabled(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphBottomHintEnabled: value);
     return updateSettings(newSettings);
   }
 
@@ -1120,6 +1174,12 @@ class SettingsService extends ChangeNotifier {
       mindMapBottomHintEnabled: AppSettings.defaults.mindMapBottomHintEnabled,
       mindMapRootColorHex: null,
       mindMapColorScheme: AppSettings.defaults.mindMapColorScheme,
+      settingGraphMinimapEnabled: AppSettings.defaults.settingGraphMinimapEnabled,
+      settingGraphShowGrid: AppSettings.defaults.settingGraphShowGrid,
+      settingGraphSnapToGrid: AppSettings.defaults.settingGraphSnapToGrid,
+      settingGraphConnectionStyle: AppSettings.defaults.settingGraphConnectionStyle,
+      settingGraphShowArrows: AppSettings.defaults.settingGraphShowArrows,
+      settingGraphBottomHintEnabled: AppSettings.defaults.settingGraphBottomHintEnabled,
     );
     return updateSettings(newSettings);
   }

@@ -126,6 +126,7 @@ class ConnectionLayout {
     this.curvature = ConnectionPath.defaultCurvature,
     this.stub = ConnectionPath.defaultStub,
     this.cornerRadius = ConnectionPath.defaultCornerRadius,
+    this.showArrows = true,
     this.arrowSpacing = 140,
     this.maxArrows = 4,
     double spatialCellSize = 512,
@@ -139,6 +140,7 @@ class ConnectionLayout {
 
   /// Scene distance aimed for between a connection's direction arrows, and the
   /// ceiling on how many one connection gets. Fed from the theme.
+  bool showArrows;
   double arrowSpacing;
   int maxArrows;
 
@@ -153,6 +155,7 @@ class ConnectionLayout {
   double _builtCurvature = double.nan;
   double _builtStub = double.nan;
   double _builtCornerRadius = double.nan;
+  bool _builtShowArrows = true;
   double _builtArrowSpacing = double.nan;
   int _builtMaxArrows = -1;
   NodeDefinitionRegistry? _builtRegistry;
@@ -165,6 +168,7 @@ class ConnectionLayout {
       _builtCurvature == curvature &&
       _builtStub == stub &&
       _builtCornerRadius == cornerRadius &&
+      _builtShowArrows == showArrows &&
       _builtArrowSpacing == arrowSpacing &&
       _builtMaxArrows == maxArrows;
 
@@ -212,6 +216,7 @@ class ConnectionLayout {
     _builtCurvature = curvature;
     _builtStub = stub;
     _builtCornerRadius = cornerRadius;
+    _builtShowArrows = showArrows;
     _builtArrowSpacing = arrowSpacing;
     _builtMaxArrows = maxArrows;
     _builtRegistry = registry;
@@ -288,7 +293,9 @@ class ConnectionLayout {
               cornerRadius: cornerRadius,
             );
       if (!samePath) _pathBuildCount++;
-      final arrows = samePath
+      final arrows = !showArrows
+          ? const <PathArrow>[]
+          : samePath
           ? cached.arrows
           : ConnectionPath.arrowsAlong(
               path,

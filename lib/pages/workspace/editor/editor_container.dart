@@ -567,6 +567,10 @@ class _EditorContainerState extends State<EditorContainer> {
               }
               provider.triggerAutoSave();
             },
+            onNodeCountChanged: (count) {
+              tab.nodeCount = count;
+              provider.notifyWordCountUpdated();
+            },
             onSave: () => provider.saveCurrentTab(),
           );
         }

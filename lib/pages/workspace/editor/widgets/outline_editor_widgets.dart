@@ -12,6 +12,7 @@ import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/shared/widgets/toolbar_button.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
@@ -25,7 +26,7 @@ class OutlineEditorTopBar extends StatelessWidget {
   /// 工具栏高度（垂直 padding 8*2 + 图标按钮 32）
   ///
   /// 供外部组件（如查找替换浮窗）计算避让偏移量使用
-  static const double height = 48.0;
+  static const double height = EditorTopBar.height;
 
   /// 颜色方案
   final ColorScheme colorScheme;
@@ -123,111 +124,96 @@ class OutlineEditorTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      // 移动端取消右侧留白，让操作图标贴近屏幕右边缘
-      padding: PlatformCapabilities.isMobile
-          ? const EdgeInsets.fromLTRB(12, 8, 2, 8)
-          : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        // border: Border(bottom: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.5))),
-      ),
-      child: Row(
+    return EditorTopBar(
+      backgroundColor: backgroundColor,
+      // 标题图标：随视图模式切换
+      icon: viewMode == OutlineViewMode.outline ? Icons.format_list_bulleted_rounded : MaterialIcons.account_tree,
+      iconColor: colorScheme.primary,
+      // 标题区域：未进入主题时显示编辑器名称，进入主题后显示层级面包屑
+      title: Row(
         children: [
-          // 标题图标：随视图模式切换
-          Icon(
-            viewMode == OutlineViewMode.outline ? Icons.format_list_bulleted_rounded : MaterialIcons.account_tree,
-            size: 18,
-            color: colorScheme.primary,
+          Flexible(
+            child: topicPath.isEmpty
+                ? Text(
+                    viewMode == OutlineViewMode.outline ? '大纲编辑器' : '思维导图',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  )
+                : _buildBreadcrumb(context),
           ),
-          const SizedBox(width: 8),
-          // 标题区域：未进入主题时显示编辑器名称，进入主题后显示层级面包屑
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: topicPath.isEmpty
-                      ? Text(
-                          viewMode == OutlineViewMode.outline ? '大纲编辑器' : '思维导图',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                        )
-                      : _buildBreadcrumb(context),
-                ),
-                const SizedBox(width: 2),
-                // 设置入口：在标题后提供齿轮图标，弹出大纲编辑器设置卡片
-                _buildIconButton(
-                  key: settingsButtonKey,
-                  icon: Icons.settings_outlined,
-                  tooltip: '设置',
-                  onTap: onOpenSettings,
-                  isSelected: isSettingsCardVisible,
-                  showSelectedBackground: false,
-                ),
-              ],
-            ),
+          const SizedBox(width: 2),
+          // 设置入口：在标题后提供齿轮图标，弹出大纲编辑器设置卡片
+          EditorTopBarIconButton(
+            key: settingsButtonKey,
+            icon: Icons.settings_outlined,
+            tooltip: '设置',
+            onTap: onOpenSettings,
+            isSelected: isSettingsCardVisible,
+            showSelectedBackground: false,
           ),
-          // 批量选择时隐藏视图切换，避免切换后选区失效
-          if (!isBatchMode) ...[
-            _buildIconButton(
-              icon: viewMode == OutlineViewMode.outline
-                  ? MaterialIcons.account_tree
-                  : Icons.format_list_bulleted_rounded,
-              tooltip: viewMode == OutlineViewMode.outline ? '切换为思维导图' : '切换为节点树',
-              onTap: onToggleViewMode,
-            ),
-            const SizedBox(width: 6),
-          ],
-          if (isBatchMode) ...[
-            // 批量选择模式：全选/取消全选
-            // 图标随选中情况变化：全选为实心勾选框，部分选中为中间态，未选中为空心框
-            _buildIconButton(
-              icon: isAllNodesSelected
-                  ? Icons.check_box_rounded
-                  : isPartialNodesSelected
-                  ? Icons.indeterminate_check_box_rounded
-                  : Icons.check_box_outline_blank_rounded,
-              tooltip: isAllNodesSelected ? '取消全选' : '全选',
-              onTap: onToggleSelectAll,
-              isSelected: isAllNodesSelected || isPartialNodesSelected,
-              showSelectedBackground: false,
-            ),
-            const SizedBox(width: 4),
-            // 批量选择模式：退出
-            _buildIconButton(icon: Icons.close_rounded, tooltip: '退出批量选择', onTap: onExitBatchMode),
-          ] else ...[
-            // 桌面端提供快捷键查阅入口，移动端没有物理键盘
-            if (!PlatformCapabilities.isMobile)
-              _buildIconButton(
-                icon: Icons.keyboard_outlined,
-                tooltip: '快捷键',
-                onTap: onToggleShortcutPanel,
-                isSelected: isShortcutPanelVisible,
-              ),
-            const SizedBox(width: 6),
-            _buildVerticalDivider(),
-            const SizedBox(width: 6),
-            // 批量选择入口：移动端与新建节点同组，节点树与导图均可用
-            if (PlatformCapabilities.isMobile)
-              _buildIconButton(icon: Icons.checklist_rounded, tooltip: '批量选择', onTap: onEnterBatchMode),
-            // 展开/折叠全部：按当前展开状态切换图标
-            _buildIconButton(
-              icon: isAllExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
-              tooltip: isAllExpanded ? '折叠全部' : '展开全部',
-              onTap: onToggleExpandAll,
-            ),
-            const SizedBox(width: 4),
-            // 新建节点：导图模式下按选中情况新建主题
-            _buildIconButton(
-              icon: Icons.add_rounded,
-              tooltip: viewMode == OutlineViewMode.mindMap ? '新建主题' : '添加节点',
-              onTap: onAddRoot,
-              enabled: !readOnly,
-            ),
-          ],
         ],
       ),
+      actions: [
+        // 批量选择时隐藏视图切换，避免切换后选区失效
+        if (!isBatchMode) ...[
+          EditorTopBarIconButton(
+            icon: viewMode == OutlineViewMode.outline
+                ? MaterialIcons.account_tree
+                : Icons.format_list_bulleted_rounded,
+            tooltip: viewMode == OutlineViewMode.outline ? '切换为思维导图' : '切换为节点树',
+            onTap: onToggleViewMode,
+          ),
+          const SizedBox(width: 6),
+        ],
+        if (isBatchMode) ...[
+          // 批量选择模式：全选/取消全选
+          // 图标随选中情况变化：全选为实心勾选框，部分选中为中间态，未选中为空心框
+          EditorTopBarIconButton(
+            icon: isAllNodesSelected
+                ? Icons.check_box_rounded
+                : isPartialNodesSelected
+                ? Icons.indeterminate_check_box_rounded
+                : Icons.check_box_outline_blank_rounded,
+            tooltip: isAllNodesSelected ? '取消全选' : '全选',
+            onTap: onToggleSelectAll,
+            isSelected: isAllNodesSelected || isPartialNodesSelected,
+            showSelectedBackground: false,
+          ),
+          const SizedBox(width: 4),
+          // 批量选择模式：退出
+          EditorTopBarIconButton(icon: Icons.close_rounded, tooltip: '退出批量选择', onTap: onExitBatchMode),
+        ] else ...[
+          // 桌面端提供快捷键查阅入口，移动端没有物理键盘
+          if (!PlatformCapabilities.isMobile)
+            EditorTopBarIconButton(
+              icon: Icons.keyboard_outlined,
+              tooltip: '快捷键',
+              onTap: onToggleShortcutPanel,
+              isSelected: isShortcutPanelVisible,
+            ),
+          const SizedBox(width: 6),
+          _buildVerticalDivider(),
+          const SizedBox(width: 6),
+          // 批量选择入口：移动端与新建节点同组，节点树与导图均可用
+          if (PlatformCapabilities.isMobile)
+            EditorTopBarIconButton(icon: Icons.checklist_rounded, tooltip: '批量选择', onTap: onEnterBatchMode),
+          // 展开/折叠全部：按当前展开状态切换图标
+          EditorTopBarIconButton(
+            icon: isAllExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
+            tooltip: isAllExpanded ? '折叠全部' : '展开全部',
+            onTap: onToggleExpandAll,
+          ),
+          const SizedBox(width: 4),
+          // 新建节点：导图模式下按选中情况新建主题
+          EditorTopBarIconButton(
+            icon: Icons.add_rounded,
+            tooltip: viewMode == OutlineViewMode.mindMap ? '新建主题' : '添加节点',
+            onTap: onAddRoot,
+            enabled: !readOnly,
+          ),
+        ],
+      ],
     );
   }
 
@@ -420,47 +406,6 @@ class OutlineEditorTopBar extends StatelessWidget {
   /// 构建工具栏中的垂直分隔线
   Widget _buildVerticalDivider() {
     return Container(width: 1, height: 20, color: colorScheme.outlineVariant.withValues(alpha: 0.5));
-  }
-
-  /// 构建工具栏图标按钮
-  ///
-  /// [isSelected] 为 true 时以选中态样式呈现（图标着色为主题色），
-  /// 适用于开关式按钮；
-  /// [showSelectedBackground] 控制选中态是否额外绘制主题色底衬，
-  /// 关闭时仅保留图标着色高亮。
-  Widget _buildIconButton({
-    Key? key,
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onTap,
-    bool enabled = true,
-    bool isSelected = false,
-    bool showSelectedBackground = true,
-  }) {
-    final Color iconColor = !enabled
-        ? colorScheme.onSurfaceVariant.withValues(alpha: 0.3)
-        : isSelected
-        ? colorScheme.primary
-        : colorScheme.onSurfaceVariant;
-
-    return SizedBox(
-      key: key,
-      width: 32,
-      height: 32,
-      child: Material(
-        color: isSelected && showSelectedBackground ? colorScheme.primary.withValues(alpha: 0.12) : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        child: InkWell(
-          onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(6),
-          hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
-          child: Tooltip(
-            message: tooltip,
-            child: Icon(icon, size: 18, color: iconColor),
-          ),
-        ),
-      ),
-    );
   }
 }
 

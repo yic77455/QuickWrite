@@ -49,6 +49,7 @@ class NodeEditorTheme {
     this.minScale = 0.15,
     this.maxScale = 3.0,
     this.connectionHitTolerance = 9,
+    this.showConnectionArrows = true,
     this.connectionArrowSpacing = 140,
     this.connectionArrowMaxCount = 4,
     this.scrimOpacity = 0.62,
@@ -161,6 +162,9 @@ class NodeEditorTheme {
   /// Screen-space slop when picking a connection.
   final double connectionHitTolerance;
 
+  /// Whether direction arrows are drawn along connections.
+  final bool showConnectionArrows;
+
   /// Scene distance aimed for between the direction arrows on a connection.
   ///
   /// The count is rounded to fit the curve's length and clamped to
@@ -265,6 +269,7 @@ class NodeEditorTheme {
     double? connectionCornerRadius,
     double? waypointAlignSnap,
     double? connectionHitTolerance,
+    bool? showConnectionArrows,
     double? connectionArrowSpacing,
     int? connectionArrowMaxCount,
     Color? portColor,
@@ -316,6 +321,8 @@ class NodeEditorTheme {
       waypointAlignSnap: waypointAlignSnap ?? this.waypointAlignSnap,
       connectionHitTolerance:
           connectionHitTolerance ?? this.connectionHitTolerance,
+      showConnectionArrows:
+          showConnectionArrows ?? this.showConnectionArrows,
       connectionArrowSpacing:
           connectionArrowSpacing ?? this.connectionArrowSpacing,
       connectionArrowMaxCount:
@@ -366,6 +373,7 @@ class NodeEditorTheme {
     connectionCornerRadius,
     waypointAlignSnap,
     connectionHitTolerance,
+    showConnectionArrows,
     connectionArrowSpacing,
     connectionArrowMaxCount,
     portColor,

@@ -366,7 +366,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
 
   /// 段落整理 / 平衡布局
   ///
-  /// 正文编辑器显示可用的段落整理，大纲编辑器置灰，
+  /// 正文编辑器显示可用的段落整理，大纲与设定图谱编辑器置灰，
   /// 大纲切到思维导图后同一位置改为平衡左右布局。
   Widget _buildParagraphOrBalanceButton(BuildContext context, {required bool isOutlineTab}) {
     final workspaceProvider = context.read<WorkspaceProvider>();
@@ -376,6 +376,8 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
         final tab = workspaceProvider.currentTab;
         final state = tab?.editorKey.currentState;
         final OutlineEditorState? outlineState = state is OutlineEditorState ? state : null;
+        // 大纲与设定图谱均不支持段落整理
+        final bool unsupported = isOutlineTab || tab?.type == EditorTabType.settingGraph;
         if (isOutlineTab && outlineState != null && outlineState.viewMode == OutlineViewMode.mindMap) {
           return LargeToolbarButton(
             icon: Icons.balance,
@@ -387,9 +389,13 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
         return LargeToolbarButton(
           icon: Icons.format_align_left_rounded,
           label: '段落整理',
-          tooltip: isOutlineTab ? '大纲编辑器不支持段落整理' : '根据排版设置一键整理段落',
-          onPressed: isOutlineTab ? null : () => _handleFormatParagraph(context),
-          enabled: !isOutlineTab,
+          tooltip: tab?.type == EditorTabType.settingGraph
+              ? '设定图谱不支持段落整理'
+              : isOutlineTab
+              ? '大纲编辑器不支持段落整理'
+              : '根据排版设置一键整理段落',
+          onPressed: unsupported ? null : () => _handleFormatParagraph(context),
+          enabled: !unsupported,
         );
       },
     );

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/providers/window_provider.dart';
 import 'package:quick_write/core/services/cache_services/window_cache_service.dart';
@@ -1025,6 +1026,21 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
     WorkspaceProvider provider,
     EditorTab? currentTab,
   ) {
+    // 设定图谱用节点数替代字数
+    if (currentTab?.type == EditorTabType.settingGraph) {
+      return ListenableBuilder(
+        listenable: provider.wordCountNotifier,
+        builder: (context, _) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(MaterialIcons.graph_3, size: 14),
+            const SizedBox(width: 4),
+            Text('节点：${currentTab?.nodeCount ?? 0}', style: context.bodySmall),
+          ],
+        ),
+      );
+    }
+
     return ListenableBuilder(
       listenable: provider.wordCountNotifier,
       builder: (context, _) {

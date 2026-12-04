@@ -8,17 +8,21 @@ import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
+import 'package:quick_write/core/models/app_settings.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
+import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_import_dialog.dart';
 import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
+import 'setting_graph_settings_card.dart';
 
 /// 设定图谱编辑器
 class SettingGraphEditor extends StatefulWidget {
@@ -27,6 +31,7 @@ class SettingGraphEditor extends StatefulWidget {
     required this.filePath,
     required this.title,
     this.onContentChanged,
+    this.onNodeCountChanged,
     this.onSave,
   });
 
@@ -38,6 +43,9 @@ class SettingGraphEditor extends StatefulWidget {
 
   /// 图谱内容变化回调
   final VoidCallback? onContentChanged;
+
+  /// 节点数量变化回调，用于状态栏显示
+  final ValueChanged<int>? onNodeCountChanged;
 
   /// 保存回调，由工作台保存当前标签页
   final Future<bool> Function()? onSave;
@@ -64,19 +72,28 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   /// 是否处于节点内联编辑事务中
   bool _nodeEditActive = false;
 
+  /// 上一次上报的节点数，避免拖动时反复通知状态栏
+  int _lastNodeCount = -1;
+
   /// 图谱导航面板的尺寸、显示项等状态
   late final MinimapController _minimapController;
 
   /// 拖拽/平移时使用的抓取光标
   MouseCursor _dragCursor = DragCursor.current;
 
+  /// 设置入口按钮，用于定位设置卡片
+  final GlobalKey _settingsButtonKey = GlobalKey();
+  bool _isSettingsCardVisible = false;
+
   @override
   void initState() {
     super.initState();
     _controller = NodeEditorController(definitions: settingGraphDefinitions);
+    _controller.snapToGrid = SettingsService.instance.settingGraphSnapToGrid;
     _minimapController = MinimapController();
     _controller.layout.onMeasured = _handleLayoutMeasured;
     _controller.addListener(_handleGraphChanged);
+    SettingsService.instance.addListener(_handleSettingsChanged);
     DragCursor.notifier.addListener(_handleDragCursorChanged);
     unawaited(DragCursor.load());
     _configureProject();
@@ -100,6 +117,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   void dispose() {
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.removeListener(_handleGraphChanged);
+    SettingsService.instance.removeListener(_handleSettingsChanged);
     DragCursor.notifier.removeListener(_handleDragCursorChanged);
     _minimapController.dispose();
     _controller.dispose();
@@ -110,6 +128,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   void _handleDragCursorChanged() {
     if (!mounted) return;
     setState(() => _dragCursor = DragCursor.current);
+  }
+
+  /// 设置变化后同步吸附状态并刷新画布
+  void _handleSettingsChanged() {
+    _controller.snapToGrid = SettingsService.instance.settingGraphSnapToGrid;
+    if (mounted) setState(() {});
   }
 
   // ================= 对外入口 =================
@@ -164,6 +188,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       _suppressDirty = true;
       _controller.project.open(document);
       _suppressDirty = false;
+      _notifyNodeCount();
 
       setState(() {
         _isLoading = false;
@@ -182,8 +207,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
   /// 图谱有未保存修改时通知工作台
   void _handleGraphChanged() {
+    _notifyNodeCount();
     if (_suppressDirty || _isLoading) return;
     if (_controller.project.isDirty) widget.onContentChanged?.call();
+  }
+
+  /// 节点数变化时通知工作台，用于底部状态栏展示
+  void _notifyNodeCount() {
+    final int count = _controller.graph.nodes.length;
+    if (count == _lastNodeCount) return;
+    _lastNodeCount = count;
+    widget.onNodeCountChanged?.call(count);
   }
 
   void _handleLayoutMeasured() {
@@ -797,142 +831,77 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
   }
 
-  Widget _buildTopBar(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+  /// 在顶部工具栏的齿轮按钮下方弹出设置卡片
+  Future<void> _showSettingsCard() async {
+    final RenderBox? buttonBox =
+        _settingsButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (buttonBox == null) return;
 
-    return Container(
-      height: 46,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        border: Border(
-          bottom: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-          ),
-        ),
-      ),
-      child: Row(
+    final Rect anchorRect =
+        buttonBox.localToGlobal(Offset.zero) & buttonBox.size;
+    final RenderBox? editorBox = context.findRenderObject() as RenderBox?;
+    final double editorLeft =
+        editorBox?.localToGlobal(Offset.zero).dx ?? anchorRect.left;
+
+    setState(() => _isSettingsCardVisible = true);
+    await SettingGraphSettingsCard.show(
+      context: context,
+      anchorRect: anchorRect,
+      editorLeft: editorLeft,
+    );
+    if (!mounted) return;
+    setState(() => _isSettingsCardVisible = false);
+  }
+
+  Widget _buildTopBar(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+
+    return EditorTopBar(
+      backgroundColor: ColorUtils.getEditorBackgroundColorForTheme(context),
+      icon: MaterialIcons.graph_3,
+      iconColor: colorScheme.primary,
+      title: Row(
         children: [
-          Icon(MaterialIcons.flowchart, size: 18, color: colorScheme.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                ListenableBuilder(
-                  listenable: _controller,
-                  builder: (context, _) => Text(
-                    '${_controller.graph.nodes.length} 个节点',
-                    style: context.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          Text(
+            '设定图谱',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.titleSmall?.copyWith(fontWeight: FontWeight.w600),
           ),
-          Flexible(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ListenableBuilder(
-                listenable: _controller,
-                builder: (context, _) => Row(
-                  children: [
-                    SmallToolbarButton(
-                      icon: MaterialIcons.docs_add_on,
-                      tooltip: '添加文本',
-                      onPressed: _handleAddText,
-                    ),
-                    SmallToolbarButton(
-                      icon: Icons.image_outlined,
-                      tooltip: '添加图片',
-                      onPressed: _handleAddImage,
-                    ),
-                    SmallToolbarButton(
-                      icon: MaterialIcons.note_stack_add,
-                      tooltip: '引入内容',
-                      onPressed: _handleImport,
-                    ),
-                    SmallToolbarButton(
-                      icon: Icons.save_outlined,
-                      tooltip: '保存（Ctrl+S）',
-                      onPressed: _handleSave,
-                    ),
-                    _buildDivider(colorScheme),
-                    SmallToolbarButton(
-                      icon: Icons.undo_rounded,
-                      tooltip: '撤销',
-                      iconColor: _controller.history.canUndo
-                          ? null
-                          : colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-                      onPressed: _controller.history.canUndo ? undo : null,
-                    ),
-                    SmallToolbarButton(
-                      icon: Icons.redo_rounded,
-                      tooltip: '重做',
-                      iconColor: _controller.history.canRedo
-                          ? null
-                          : colorScheme.onSurfaceVariant.withValues(alpha: 0.3),
-                      onPressed: _controller.history.canRedo ? redo : null,
-                    ),
-                    _buildDivider(colorScheme),
-                    SmallToolbarButton(
-                      icon: Icons.center_focus_strong_outlined,
-                      tooltip: '适应画布',
-                      onPressed: _fitToContent,
-                    ),
-                    SmallToolbarButton(
-                      icon: Icons.zoom_in_rounded,
-                      tooltip: '放大',
-                      onPressed: () => _controller.camera.zoomBy(
-                        1.2,
-                        focalScreenPoint: Offset(
-                          _viewportSize.width / 2,
-                          _viewportSize.height / 2,
-                        ),
-                      ),
-                    ),
-                    SmallToolbarButton(
-                      icon: Icons.zoom_out_rounded,
-                      tooltip: '缩小',
-                      onPressed: () => _controller.camera.zoomBy(
-                        1 / 1.2,
-                        focalScreenPoint: Offset(
-                          _viewportSize.width / 2,
-                          _viewportSize.height / 2,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          const SizedBox(width: 2),
+          EditorTopBarIconButton(
+            key: _settingsButtonKey,
+            icon: Icons.settings_outlined,
+            tooltip: '设置',
+            onTap: _showSettingsCard,
+            isSelected: _isSettingsCardVisible,
+            showSelectedBackground: false,
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildDivider(ColorScheme colorScheme) {
-    return Container(
-      width: 1,
-      height: 18,
-      margin: const EdgeInsets.symmetric(horizontal: 6),
-      color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+      actions: [
+        EditorTopBarIconButton(
+          icon: MaterialIcons.docs_add_on,
+          tooltip: '添加文本',
+          onTap: _handleAddText,
+        ),
+        EditorTopBarIconButton(
+          icon: Icons.image_outlined,
+          tooltip: '添加图片',
+          onTap: _handleAddImage,
+        ),
+        EditorTopBarIconButton(
+          icon: MaterialIcons.note_stack_add,
+          tooltip: '引入内容',
+          onTap: _handleImport,
+        ),
+      ],
     );
   }
 
   Widget _buildCanvas(BuildContext context) {
+    final SettingsService settings = SettingsService.instance;
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final Size size = Size(constraints.maxWidth, constraints.maxHeight);
@@ -951,7 +920,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
               // 左键拖动画布，Shift+左键框选；中键、右键也能拖动画布
               canvasDragBehavior: CanvasDragBehavior.pan,
               dragCursor: _dragCursor,
-              minimap: const MinimapConfig(title: '图谱导航'),
+              // 右下角留给缩放控件，导航面板移到右上角
+              minimap: settings.settingGraphMinimapEnabled
+                  ? const MinimapConfig(
+                      title: '图谱导航',
+                      alignment: Alignment.topRight,
+                    )
+                  : null,
               minimapController: _minimapController,
               onGroupColorMenu: _showGroupColorMenu,
               onMinimapSettingsMenu: _showMinimapSettingsMenu,
@@ -965,8 +940,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                 _loadError == null &&
                 _controller.graph.nodes.isEmpty)
               _buildEmptyHint(context),
-            if (!_isLoading && _controller.graph.nodes.isNotEmpty)
+            if (!_isLoading &&
+                _controller.graph.nodes.isNotEmpty &&
+                settings.settingGraphBottomHintEnabled)
               Positioned(left: 14, bottom: 14, child: _buildUsageHint(context)),
+            if (!_isLoading && _loadError == null)
+              Positioned(
+                right: 16,
+                bottom: 16,
+                child: _buildZoomControls(context),
+              ),
           ],
         );
       },
@@ -1005,6 +988,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
     return NodeEditorTheme(
       background: background,
+      showGrid: SettingsService.instance.settingGraphShowGrid,
+      showConnectionArrows: SettingsService.instance.settingGraphShowArrows,
+      connectionStyle:
+          SettingsService.instance.settingGraphConnectionStyle ==
+              AppSettings.settingGraphConnectionOrthogonal
+          ? ConnectionStyle.orthogonal
+          : ConnectionStyle.curved,
       gridLine: colorScheme.onSurface.withValues(alpha: 0.06),
       gridLineMajor: colorScheme.onSurface.withValues(alpha: 0.1),
       connectionColor: colorScheme.outline.withValues(alpha: 0.9),
@@ -1136,22 +1126,117 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   Widget _buildUsageHint(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
-    return IgnorePointer(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: colorScheme.surface.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+    return Container(
+      padding: const EdgeInsets.only(left: 10, right: 4, top: 2, bottom: 2),
+      decoration: BoxDecoration(
+        color: colorScheme.surface.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '右键管理连接点 · Alt+拖拽端口移动 · 双击标题编辑',
+            style: context.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: '关闭提示',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => SettingsService.instance
+                    .updateSettingGraphBottomHintEnabled(false),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 13,
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 右下角缩放控件，样式参考思维导图
+  Widget _buildZoomControls(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+
+    return Material(
+      color: colorScheme.surface,
+      elevation: 4,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildZoomButton(
+              context,
+              Icons.remove_rounded,
+              '缩小',
+              () => _zoomBy(1 / 1.2),
+            ),
+            _buildZoomButton(
+              context,
+              Icons.add_rounded,
+              '放大',
+              () => _zoomBy(1.2),
+            ),
+            _buildZoomButton(
+              context,
+              Icons.center_focus_strong_outlined,
+              '适应画布',
+              _fitToContent,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildZoomButton(
+    BuildContext context,
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap,
+  ) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.all(7),
+          child: Icon(
+            icon,
+            size: 18,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
-        child: Text(
-          '右键管理连接点 · Alt+拖拽端口移动 · 双击标题编辑',
-          style: context.labelSmall?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-          ),
-        ),
+      ),
+    );
+  }
+
+  void _zoomBy(double factor) {
+    if (_viewportSize.isEmpty) return;
+    _controller.camera.zoomBy(
+      factor,
+      focalScreenPoint: Offset(
+        _viewportSize.width / 2,
+        _viewportSize.height / 2,
       ),
     );
   }
