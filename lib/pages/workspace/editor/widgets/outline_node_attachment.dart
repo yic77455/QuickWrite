@@ -778,38 +778,51 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
           if (_isResizeHandleHovered) setState(() => _isResizeHandleHovered = false);
         },
         child: CursorTooltipTarget(
+          // 移动端的长按提示会和拖拽抢手势，只在有鼠标的平台启用
+          showTooltip: PlatformCapabilities.supportsHover,
           tooltipContent: const Text('拖动调整大小 · 双击恢复默认'),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            // 从按下位置起算位移，触摸端起拖阈值内的移动也能体现在尺寸上
-            dragStartBehavior: DragStartBehavior.down,
-            onPanStart: (details) => _handleResizeStart(details, startWidth),
-            onPanUpdate: (details) => _handleResizeUpdate(
-              details,
-              minWidth: minWidth,
-              maxWidth: maxWidth,
-              autoWidth: autoWidth,
-            ),
-            onPanEnd: (_) => _handleResizeEnd(),
-            onPanCancel: _handleResizeEnd,
             // 点按角落仍按点击图片处理，避免双击识别器吞掉选中
             onTap: _handleImageTap,
             onDoubleTap: _resetImageWidth,
-            child: SizedBox(
-              width: _resizeHandleHitSize,
-              height: _resizeHandleHitSize,
-              child: Align(
-                alignment: Alignment.bottomRight,
-                child: AnimatedOpacity(
-                  opacity: visible ? 1 : 0,
-                  duration: const Duration(milliseconds: 120),
-                  child: AnimatedScale(
-                    scale: _isResizing ? 1.12 : 1,
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: {
+                _EagerHorizontalDragGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<_EagerHorizontalDragGestureRecognizer>(
+                  () => _EagerHorizontalDragGestureRecognizer(),
+                  (instance) {
+                    // 从按下位置起算位移，触摸端起拖阈值内的移动也能体现在尺寸上
+                    instance.dragStartBehavior = DragStartBehavior.down;
+                    instance.onStart = (details) => _handleResizeStart(details, startWidth);
+                    instance.onUpdate = (details) => _handleResizeUpdate(
+                          details,
+                          minWidth: minWidth,
+                          maxWidth: maxWidth,
+                          autoWidth: autoWidth,
+                        );
+                    instance.onEnd = (_) => _handleResizeEnd();
+                    instance.onCancel = _handleResizeEnd;
+                  },
+                ),
+              },
+              child: SizedBox(
+                width: _resizeHandleHitSize,
+                height: _resizeHandleHitSize,
+                child: Align(
+                  alignment: Alignment.bottomRight,
+                  child: AnimatedOpacity(
+                    opacity: visible ? 1 : 0,
                     duration: const Duration(milliseconds: 120),
-                    curve: Curves.easeOut,
-                    child: CustomPaint(
-                      size: const Size.square(_resizeGripSize),
-                      painter: _ResizeCornerPainter(color: gripColor),
+                    child: AnimatedScale(
+                      scale: _isResizing ? 1.12 : 1,
+                      duration: const Duration(milliseconds: 120),
+                      curve: Curves.easeOut,
+                      child: CustomPaint(
+                        size: const Size.square(_resizeGripSize),
+                        painter: _ResizeCornerPainter(color: gripColor),
+                      ),
                     ),
                   ),
                 ),
@@ -1109,6 +1122,23 @@ class _CornerSample {
   const _CornerSample(this.pixels, this.width, this.height);
 }
 
+/// 水平拖拽识别器：触摸端用更小的阈值抢先于滚动接受手势
+///
+/// 手柄区域很小，默认触摸 slop（平移 36 / 滚动 18）会让滚动先赢得竞技场。
+class _EagerHorizontalDragGestureRecognizer extends HorizontalDragGestureRecognizer {
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) {
+    final double slop = pointerDeviceKind == PointerDeviceKind.touch ||
+            pointerDeviceKind == PointerDeviceKind.stylus
+        ? 8
+        : computeHitSlop(pointerDeviceKind, gestureSettings);
+    return globalDistanceMoved.abs() > slop;
+  }
+}
+
 /// 缩放手柄的直角三角形：直角贴住图片右下角，斜边朝内
 class _ResizeCornerPainter extends CustomPainter {
   /// 三角填充色（按背景明暗取深色或浅色）
@@ -1234,25 +1264,26 @@ class _ImagePreviewDialog extends StatelessWidget {
               right: 20,
               child: _buildCloseButton(context),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 24,
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                  ),
-                  child: const Text(
-                    '滚轮缩放 · 拖动查看',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
+            if (!PlatformCapabilities.isMobile)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 24,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    ),
+                    child: const Text(
+                      '滚轮缩放 · 拖动查看',
+                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
       ),
