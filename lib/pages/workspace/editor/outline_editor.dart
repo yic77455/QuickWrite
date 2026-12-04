@@ -487,6 +487,12 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 保存时若已不再被任何节点引用，则一并删除，避免取消编辑后残留文件。
   final Set<String> _importedImageFileNames = {};
 
+  /// 拖动调整图片尺寸前的快照（一次拖动只记录一条撤销项）
+  OutlineTreeSnapshot? _imageResizeSnapshot;
+
+  /// 拖动调整图片尺寸前的宽度
+  double _imageResizeStartWidth = 0;
+
   /// 正在编辑备注的节点 ID（null 表示没有节点处于备注编辑状态）
   String? _noteEditingNodeId;
 
@@ -2273,6 +2279,7 @@ class OutlineEditorState extends State<OutlineEditor>
       if (node == null) continue;
       node.note = entry.value.note;
       node.imageFileName = entry.value.imageFileName;
+      node.imageWidth = entry.value.imageWidth;
       node.table = entry.value.table;
     }
 
@@ -2299,6 +2306,7 @@ class OutlineEditorState extends State<OutlineEditor>
         result[node.id] = OutlineNoteData(
           note: node.note,
           imageFileName: node.imageFileName,
+          imageWidth: node.imageWidth,
           table: node.table,
         );
       }
@@ -2397,7 +2405,11 @@ class OutlineEditorState extends State<OutlineEditor>
     if (node == null) return;
 
     final String oldImageFileName = node.imageFileName;
-    setState(() => node.imageFileName = imageFileName);
+    setState(() {
+      node.imageFileName = imageFileName;
+      // 新图片沿用旧图片的尺寸会让构图失真，恢复为默认尺寸
+      node.imageWidth = 0;
+    });
     _importedImageFileNames.add(imageFileName);
     // 旧图片暂不删除，待伴生数据保存后统一清理
     if (oldImageFileName.isNotEmpty) {
@@ -2416,7 +2428,52 @@ class OutlineEditorState extends State<OutlineEditor>
     if (node == null || node.imageFileName.isEmpty) return;
 
     _discardedImageFileNames.add(node.imageFileName);
-    setState(() => node.imageFileName = '');
+    setState(() {
+      node.imageFileName = '';
+      node.imageWidth = 0;
+    });
+    _notifyContentChanged();
+  }
+
+  /// 开始拖动调整图片尺寸（拖动中只更新界面，松手后再记录撤销与保存）
+  void _onNodeImageResizeStart(String nodeId) {
+    if (widget.readOnly) return;
+    final OutlineNode? node = _findNode(nodeId);
+    if (node == null || node.imageFileName.isEmpty) return;
+    _imageResizeStartWidth = node.imageWidth;
+    _imageResizeSnapshot = captureUndoSnapshot();
+  }
+
+  /// 拖动过程中图片宽度变化
+  void _onNodeImageWidthChanged(String nodeId, double width) {
+    if (widget.readOnly) return;
+    final OutlineNode? node = _findNode(nodeId);
+    if (node == null) return;
+    // 尺寸按整像素保存，避免伴生文件里出现无意义的小数
+    final double normalized = width.roundToDouble();
+    if (node.imageWidth == normalized) return;
+    setState(() => node.imageWidth = normalized);
+  }
+
+  /// 结束拖动调整图片尺寸（尺寸有变化时记录撤销并触发保存）
+  void _onNodeImageResizeEnd(String nodeId) {
+    if (widget.readOnly) return;
+    final OutlineTreeSnapshot? before = _imageResizeSnapshot;
+    final double startWidth = _imageResizeStartWidth;
+    _imageResizeSnapshot = null;
+    _imageResizeStartWidth = 0;
+    if (before == null) return;
+
+    final OutlineNode? node = _findNode(nodeId);
+    if (node == null) return;
+    if ((node.imageWidth - startWidth).abs() < 0.5) return;
+
+    final OutlineTreeSnapshot after = captureUndoSnapshot();
+    _undoManager.recordAttachmentEdit(
+      description: '调整图片大小',
+      before: before,
+      after: after,
+    );
     _notifyContentChanged();
   }
 
@@ -4084,6 +4141,10 @@ class OutlineEditorState extends State<OutlineEditor>
     onKeywordTap: widget.readOnly ? null : _showKeywordCard,
     attachments: OutlineMindMapAttachmentDelegate(
       imagePathFor: _mindMapImagePath,
+      imageWidthFor: (nodeId) => _findNode(nodeId)?.imageWidth ?? 0,
+      onImageResizeStart: _onNodeImageResizeStart,
+      onImageWidthChanged: _onNodeImageWidthChanged,
+      onImageResizeEnd: _onNodeImageResizeEnd,
       isNoteEditing: (nodeId) => _noteEditingNodeId == nodeId,
       onNoteChanged: _onNodeNoteChanged,
       onStartNoteEdit: _startNoteEditing,
@@ -9816,6 +9877,10 @@ class OutlineEditorState extends State<OutlineEditor>
       // 节点附加备注区：图片路径按设定文件所在目录解析
       // 备份预览按原设定项目录解析，避免从备份目录中查找图片副本
       imagePath: _imagePathForNode(flatNode.node),
+      imageWidth: flatNode.node.imageWidth,
+      onImageResizeStart: () => _onNodeImageResizeStart(flatNode.node.id),
+      onImageWidthChanged: (width) => _onNodeImageWidthChanged(flatNode.node.id, width),
+      onImageResizeEnd: () => _onNodeImageResizeEnd(flatNode.node.id),
       isEditingNote: _noteEditingNodeId == flatNode.node.id,
       onNoteChanged: (note) => _onNodeNoteChanged(flatNode.node.id, note),
       onStartNoteEdit: () => _startNoteEditing(flatNode.node.id),

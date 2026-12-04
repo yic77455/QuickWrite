@@ -146,6 +146,18 @@ class OutlineNodeTile extends StatefulWidget {
   /// 节点附加图片的绝对路径（空字符串表示没有图片）
   final String imagePath;
 
+  /// 节点附加图片缩略图的显示宽度（0 表示默认尺寸）
+  final double imageWidth;
+
+  /// 开始拖动调整图片尺寸回调
+  final VoidCallback? onImageResizeStart;
+
+  /// 拖动过程中图片宽度变化回调
+  final ValueChanged<double>? onImageWidthChanged;
+
+  /// 结束拖动调整图片尺寸回调
+  final VoidCallback? onImageResizeEnd;
+
   /// 是否正在编辑节点备注
   final bool isEditingNote;
 
@@ -221,6 +233,10 @@ class OutlineNodeTile extends StatefulWidget {
     required this.shouldPersistSelectionOnFocusLoss,
     this.onLinkTap,
     this.imagePath = '',
+    this.imageWidth = 0,
+    this.onImageResizeStart,
+    this.onImageWidthChanged,
+    this.onImageResizeEnd,
     this.isEditingNote = false,
     required this.onNoteChanged,
     required this.onStartNoteEdit,
@@ -503,6 +519,10 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
                   key: widget.attachmentKey,
                   note: node.note,
                   imagePath: widget.imagePath,
+                  imageWidth: widget.imageWidth,
+                  onImageResizeStart: widget.onImageResizeStart,
+                  onImageWidthChanged: widget.onImageWidthChanged,
+                  onImageResizeEnd: widget.onImageResizeEnd,
                   colorScheme: colorScheme,
                   backgroundColor: _rowBackgroundColor,
                   // 备注字号比设置的大纲字号小 4 号

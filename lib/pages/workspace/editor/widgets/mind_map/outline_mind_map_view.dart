@@ -276,6 +276,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 附加内容实测高度（节点 ID → 高度），供布局精确计算卡片高度
   final Map<String, double> _extraHeights = {};
 
+  /// 正在拖动调整图片尺寸的节点 ID（调整期间关闭重排的位置动画）
+  String? _imageResizeNodeId;
+
   /// 按下是否落在节点附加内容上：落在附加内容上时不启动节点拖拽
   bool _pressOnAttachment = false;
 
@@ -856,7 +859,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       left: target.left,
       top: target.top,
       width: target.width,
-      duration: landing ? Duration.zero : _reflowDuration,
+      duration: landing || _imageResizeNodeId != null ? Duration.zero : _reflowDuration,
       curve: _reflowCurve,
       child: _buildNode(item, branchColors, ghost: ghost),
     );
@@ -1401,6 +1404,31 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           OutlineNodeAttachment(
             note: node.note,
             imagePath: attachments.imagePathFor(item.id),
+            imageWidth: attachments.imageWidthFor(item.id),
+            onImageResizeStart: () {
+              if (mounted && _imageResizeNodeId != item.id) {
+                setState(() => _imageResizeNodeId = item.id);
+              }
+              attachments.onImageResizeStart(item.id);
+            },
+            onImageWidthChanged: (width) => attachments.onImageWidthChanged(item.id, width),
+            onImageResizeEnd: () {
+              attachments.onImageResizeEnd(item.id);
+              if (mounted && _imageResizeNodeId != null) {
+                setState(() => _imageResizeNodeId = null);
+              }
+            },
+            // 卡片宽度随图片撑开，上限取卡片最大内容宽度，拖动不会被当前宽度反复截断
+            maxImageWidth: math.max(
+              1,
+              MindMapLayoutConfig.contentWidth(
+                    node.table != null
+                        ? MindMapLayoutConfig.tableMaxNodeWidth
+                        : MindMapLayoutConfig.maxNodeWidth,
+                    depth: item.depth,
+                  ) -
+                  OutlineNodeAttachment.thumbnailFrameWidth,
+            ),
             colorScheme: widget.colorScheme,
             backgroundColor: background,
             noteFontSize: noteFontSize,

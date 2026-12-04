@@ -14,12 +14,16 @@ class OutlineNoteData {
   /// 图片文件名（不含路径，空字符串表示没有图片）
   final String imageFileName;
 
+  /// 图片缩略图的显示宽度（逻辑像素，0 表示按默认尺寸显示）
+  final double imageWidth;
+
   /// 表格数据（null 表示没有表格）
   final OutlineTableData? table;
 
   const OutlineNoteData({
     this.note = '',
     this.imageFileName = '',
+    this.imageWidth = 0,
     this.table,
   });
 
@@ -32,6 +36,7 @@ class OutlineNoteData {
   Map<String, dynamic> toJson() => {
         if (note.isNotEmpty) 'note': note,
         if (imageFileName.isNotEmpty) 'image': imageFileName,
+        if (imageWidth > 0) 'imageWidth': imageWidth,
         if (table != null) 'table': table!.toJson(),
       };
 
@@ -40,6 +45,7 @@ class OutlineNoteData {
     return OutlineNoteData(
       note: json['note'] as String? ?? '',
       imageFileName: json['image'] as String? ?? '',
+      imageWidth: (json['imageWidth'] as num?)?.toDouble() ?? 0,
       table: OutlineTableData.fromJson(json['table']),
     );
   }

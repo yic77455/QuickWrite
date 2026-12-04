@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +11,7 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/persistent_selection.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_table_block.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -15,14 +20,35 @@ import 'package:quick_write/shared/widgets/qw_text_field.dart';
 ///
 /// 图片在备注上方显示缩略图，表格位于备注下方，三者共同构成节点的附加内容。
 /// 备注未编辑时只显示首行并以省略号收尾；图片点击后进入选中态，选中蒙版中央
-/// 提供放大按钮，右下角按钮或删除键可移除图片。图片、备注与表格均不存在
-/// 且未处于备注编辑状态时不显示本区域。
+/// 提供放大按钮，右上角按钮或删除键可移除图片。指针进入缩略图外侧下角时
+/// 浮出三角手柄，拖动可按原始比例调整尺寸，双击手柄恢复默认尺寸。
+/// 图片、备注与表格均不存在且未处于备注编辑状态时不显示本区域。
 class OutlineNodeAttachment extends StatefulWidget {
   /// 备注文本
   final String note;
 
   /// 图片文件的绝对路径（空字符串表示没有图片）
   final String imagePath;
+
+  /// 图片缩略图的显示宽度（逻辑像素，0 表示按默认尺寸自适应）
+  final double imageWidth;
+
+  /// 开始拖动调整图片尺寸
+  final VoidCallback? onImageResizeStart;
+
+  /// 拖动过程中图片宽度变化
+  final ValueChanged<double>? onImageWidthChanged;
+
+  /// 结束拖动调整图片尺寸
+  final VoidCallback? onImageResizeEnd;
+
+  /// 图片允许的最大宽度（null 表示跟随当前可用宽度）
+  ///
+  /// 导图卡片宽度随图片撑开，需传入卡片上限，避免拖动被当前宽度反复截断。
+  final double? maxImageWidth;
+
+  /// 缩略图外框占用的宽度（左右各 2 边框 + 2 内边距）
+  static const double thumbnailFrameWidth = 8.0;
 
   /// 颜色方案
   final ColorScheme colorScheme;
@@ -81,6 +107,11 @@ class OutlineNodeAttachment extends StatefulWidget {
     super.key,
     required this.note,
     required this.imagePath,
+    this.imageWidth = 0,
+    this.onImageResizeStart,
+    this.onImageWidthChanged,
+    this.onImageResizeEnd,
+    this.maxImageWidth,
     required this.colorScheme,
     required this.backgroundColor,
     required this.noteFontSize,
@@ -103,11 +134,17 @@ class OutlineNodeAttachment extends StatefulWidget {
 }
 
 class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
-  /// 图片缩略图的最大宽度
+  /// 图片缩略图的默认最大宽度
   static const double _thumbnailMaxWidth = 200.0;
 
-  /// 图片缩略图的最大高度
+  /// 图片缩略图的默认最大高度
   static const double _thumbnailMaxHeight = 200.0;
+
+  /// 调整尺寸后允许的最大高度
+  static const double _resizedMaxHeight = 480.0;
+
+  /// 调整尺寸后允许的最小宽度
+  static const double _resizedMinWidth = 72.0;
 
   /// 图片缩略图向左补偿的像素
   static const double _thumbnailBorderInset = 4.0;
@@ -116,7 +153,40 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
   static const double _zoomButtonSize = 56.0;
 
   /// 删除按钮的尺寸
-  static const double _deleteButtonSize = 28.0;
+  static const double _deleteButtonSize = 24.0;
+
+  /// 缩放手柄的命中区域尺寸
+  static const double _resizeHandleHitSize = 30.0;
+
+  /// 三角手柄的直角边长
+  static const double _resizeGripSize = 14.0;
+
+  /// 是否正在拖动调整图片尺寸
+  bool _isResizing = false;
+
+  /// 指针是否停在缩放手柄上
+  bool _isResizeHandleHovered = false;
+
+  /// 开始拖动时的图片宽度
+  double _resizeStartWidth = 0;
+
+  /// 开始拖动时的指针横向位置
+  double _resizeStartGlobalX = 0;
+
+  /// 拖动过程中的图片宽度，用于尺寸提示
+  double _resizeWidth = 0;
+
+  /// 图片右下角的采样像素（null 表示尚未解析）
+  _CornerSample? _cornerSample;
+
+  /// 已发起角落采样的图片路径
+  String? _cornerSamplePath;
+
+  /// 角落采样缓存（图片路径 → 像素样本），避免列表滚动重建时重复解码
+  static final Map<String, _CornerSample> _cornerSampleCache = {};
+
+  /// 角落采样缓存条目上限
+  static const int _cornerSampleCacheLimit = 128;
 
   /// 图片原始像素尺寸（null 表示尚未解析完成）
   Size? _imagePixelSize;
@@ -184,6 +254,7 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _resolveImageSize();
+    _resolveCornerSample();
   }
 
   @override
@@ -208,12 +279,17 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
       if (_noteFocusNode.hasFocus) _noteFocusNode.unfocus();
     }
 
-    // 图片被替换或移除后不再保持选中态
+    // 图片被替换或移除后不再保持选中态，正在进行的尺寸调整也一并作废
     if (widget.imagePath != oldWidget.imagePath) {
       if (_isImageSelected) _isImageSelected = false;
+      _isResizing = false;
+      _isResizeHandleHovered = false;
       _imagePixelSize = null;
+      _cornerSample = null;
+      _cornerSamplePath = null;
       _disposeImageStream();
       _resolveImageSize();
+      _resolveCornerSample();
     }
   }
 
@@ -268,6 +344,86 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
     }
     _imageStream = null;
     _imageStreamListener = null;
+  }
+
+  /// 采样图片右下角区域
+  ///
+  /// 手柄压在图片上，只按编辑区背景判断会误判，这里把图片角落本身也当作背景。
+  void _resolveCornerSample() {
+    final String path = widget.imagePath;
+    if (path.isEmpty) return;
+
+    final _CornerSample? cached = _cornerSampleCache[path];
+    if (cached != null) {
+      _cornerSample = cached;
+      return;
+    }
+    if (_cornerSamplePath == path) return;
+    _cornerSamplePath = path;
+    unawaited(_decodeCornerSample(path));
+  }
+
+  /// 小尺寸解码后保留右下角像素，避免读取整张原图
+  Future<void> _decodeCornerSample(String path) async {
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      buffer = await ui.ImmutableBuffer.fromFilePath(path);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      codec = await descriptor.instantiateCodec(targetWidth: 32);
+      image = (await codec.getNextFrame()).image;
+      final ByteData? data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) return;
+
+      final _CornerSample sample = _CornerSample(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        image.width,
+        image.height,
+      );
+      _cornerSampleCache[path] = sample;
+      if (_cornerSampleCache.length > _cornerSampleCacheLimit) {
+        _cornerSampleCache.remove(_cornerSampleCache.keys.first);
+      }
+      if (mounted && widget.imagePath == path) {
+        setState(() => _cornerSample = sample);
+      }
+    } catch (e) {
+      debugPrint('解析图片角落颜色失败: $e');
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
+    }
+  }
+
+  /// 角落区域的平均亮度
+  ///
+  /// 透明像素按当前背景色合成，得到的才是用户实际看到的颜色。
+  double _cornerLuminanceOf(_CornerSample sample, Color background) {
+    final double bgR = background.r;
+    final double bgG = background.g;
+    final double bgB = background.b;
+    // 贴近手柄实际覆盖的角落，取右下角约 20% 区域
+    final int startX = (sample.width * 0.8).floor();
+    final int startY = (sample.height * 0.8).floor();
+    double sum = 0;
+    int count = 0;
+    for (int y = startY; y < sample.height; y++) {
+      for (int x = startX; x < sample.width; x++) {
+        final int offset = (y * sample.width + x) * 4;
+        final double alpha = sample.pixels[offset + 3] / 255;
+        // rawRgba 为预乘 alpha，补上背景色即为实际显示颜色
+        final double r = sample.pixels[offset] / 255 + bgR * (1 - alpha);
+        final double g = sample.pixels[offset + 1] / 255 + bgG * (1 - alpha);
+        final double b = sample.pixels[offset + 2] / 255 + bgB * (1 - alpha);
+        sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        count++;
+      }
+    }
+    return count == 0 ? background.computeLuminance() : sum / count;
   }
 
   /// 用外部备注内容刷新输入框（撤销/恢复）
@@ -475,91 +631,283 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
     );
   }
 
-  /// 构建图片区域：缩略图、选中边框与删除按钮
+  /// 构建图片区域：缩略图、选中边框、缩放与删除按钮
   Widget _buildImageArea() {
     final ColorScheme colorScheme = widget.colorScheme;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         // 缩略图在窄屏或深层缩进下按可用宽度收缩，避免横向溢出
-        final double availableWidth =
-            constraints.maxWidth.isFinite ? constraints.maxWidth : _thumbnailMaxWidth;
-        final double maxWidth =
-            (availableWidth - 8).clamp(24.0, _thumbnailMaxWidth).toDouble();
+        final double availableWidth = constraints.maxWidth.isFinite
+            ? math.max(24.0, constraints.maxWidth - OutlineNodeAttachment.thumbnailFrameWidth)
+            : _thumbnailMaxWidth;
+        // 导图卡片宽度由图片撑开，上限取卡片允许的最大宽度而不是当前宽度
+        final double horizontalLimit = widget.maxImageWidth ?? availableWidth;
 
-        // 按原始尺寸计算等比缩放后的展示尺寸，用于判断按钮是否放得下
         final Size? pixelSize = _imagePixelSize;
-        Size? displayedSize;
-        bool scaled = false;
-        if (pixelSize != null && pixelSize.width > 0 && pixelSize.height > 0) {
-          double scale = 1.0;
-          final double widthScale = maxWidth / pixelSize.width;
-          final double heightScale = _thumbnailMaxHeight / pixelSize.height;
-          if (widthScale < scale) scale = widthScale;
-          if (heightScale < scale) scale = heightScale;
-          displayedSize = Size(pixelSize.width * scale, pixelSize.height * scale);
-          scaled = scale < 0.999;
+        final double aspect = (pixelSize != null && pixelSize.width > 0 && pixelSize.height > 0)
+            ? pixelSize.width / pixelSize.height
+            : 0;
+
+        // 默认尺寸：原始尺寸等比缩放，且不超过 200×200
+        double autoWidth = availableWidth;
+        if (pixelSize != null && aspect > 0) {
+          final double scale = math.min(
+            1.0,
+            math.min(_thumbnailMaxWidth / pixelSize.width, _thumbnailMaxHeight / pixelSize.height),
+          );
+          autoWidth = math.min(pixelSize.width * scale, availableWidth);
         }
 
-        // 图片未被缩放时不需要放大查看；展示区域放不下放大按钮时同样不显示
-        final bool showZoom = displayedSize != null &&
-            scaled &&
-            displayedSize.width >= _zoomButtonSize &&
-            displayedSize.height >= _zoomButtonSize;
-        // 图片小于删除按钮时把删除按钮居中，避免按钮超出图片难以点击
-        final bool centerDelete = displayedSize != null &&
-            (displayedSize.width < _deleteButtonSize || displayedSize.height < _deleteButtonSize);
+        // 调整后的尺寸上限：可用宽度与最大高度共同限制，避免竖图拖出过长的一条
+        final double maxByHeight = aspect > 0 ? _resizedMaxHeight * aspect : availableWidth;
+        final double upperWidth = math.max(1.0, math.min(horizontalLimit, maxByHeight));
+        final double lowerWidth = math.min(_resizedMinWidth, upperWidth);
+        final double displayWidth = widget.imageWidth > 0
+            ? widget.imageWidth.clamp(lowerWidth, upperWidth).toDouble()
+            : autoWidth;
+        final double displayHeight = aspect > 0 ? displayWidth / aspect : 0;
 
-        return Transform.translate(
-          // 向左补偿边框与内边距的宽度，让图片本体与节点文字左对齐
-          offset: const Offset(-_thumbnailBorderInset, 0),
-          child: Focus(
-            focusNode: _imageFocusNode,
-            onKeyEvent: _handleImageKey,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _handleImageTap,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // 选中时显示主题色描边，未选中时描边透明，尺寸保持一致避免跳动
-                  Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: _isImageSelected ? colorScheme.primary : Colors.transparent,
-                        width: 2,
+        // 图片被缩小时才需要放大查看；展示区域放不下放大按钮时同样不显示
+        final bool showZoom = pixelSize != null &&
+            (displayWidth < pixelSize.width - 0.5 || displayHeight < pixelSize.height - 0.5) &&
+            displayWidth >= _zoomButtonSize &&
+            displayHeight >= _zoomButtonSize;
+        // 命中区域常驻，指针进入下角后三角手柄才浮出
+        final bool canResize = !widget.readOnly && aspect > 0;
+
+        return MouseRegion(
+          // 拖动期间指针移出手柄仍保持缩放光标
+          cursor: _isResizing
+              ? SystemMouseCursors.resizeUpLeftDownRight
+              : MouseCursor.defer,
+          child: Transform.translate(
+            // 向左补偿边框与内边距的宽度，让图片本体与节点文字左对齐
+            offset: const Offset(-_thumbnailBorderInset, 0),
+            child: Focus(
+              focusNode: _imageFocusNode,
+              onKeyEvent: _handleImageKey,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _handleImageTap,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // 选中时显示主题色描边，未选中时描边透明，尺寸保持一致避免跳动
+                    Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: _isImageSelected ? colorScheme.primary : Colors.transparent,
+                          width: 2,
+                        ),
+                      ),
+                      child: _buildThumbnail(
+                        width: displayWidth,
+                        height: displayHeight,
+                        sized: aspect > 0,
                       ),
                     ),
-                    child: _buildThumbnail(maxWidth),
-                  ),
-                  if (_isImageSelected) ...[
-                    // 选中蒙版：压暗图片，突出居中的放大入口
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(8),
+                    if (_isImageSelected) ...[
+                      // 选中蒙版：压暗图片，突出居中的放大入口
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    if (showZoom)
-                      Positioned.fill(child: Center(child: _buildZoomButton())),
-                    if (centerDelete)
-                      Positioned.fill(child: Center(child: _buildDeleteButton()))
-                    else
-                      Positioned(right: 8, bottom: 8, child: _buildDeleteButton()),
+                      if (showZoom)
+                        Positioned.fill(child: Center(child: _buildZoomButton())),
+                      // 删除按钮让出右下角，避免与缩放手柄争抢同一处位置
+                      Positioned(top: 4, right: 4, child: _buildDeleteButton()),
+                    ],
+                    if (canResize)
+                      _buildResizeHandle(
+                        startWidth: displayWidth,
+                        minWidth: lowerWidth,
+                        maxWidth: upperWidth,
+                        autoWidth: autoWidth,
+                      ),
+                    if (_isResizing) _buildSizeBadge(aspect),
                   ],
-                ],
+                ),
               ),
             ),
           ),
         );
       },
     );
+  }
+
+  /// 构建下角的三角缩放手柄
+  ///
+  /// 命中区域常驻，指针进入后三角才浮出；直角贴住图片角落，斜边朝内。
+  /// 移动端没有悬停，改为选中图片后常显，否则用户无法触达。
+  Widget _buildResizeHandle({
+    required double startWidth,
+    required double minWidth,
+    required double maxWidth,
+    required double autoWidth,
+  }) {
+    final bool visible = _isResizeHandleHovered ||
+        _isResizing ||
+        (!PlatformCapabilities.supportsHover && _isImageSelected);
+    // 深色背景用浅色三角，浅色背景用深色三角；图片角落（含透明部分）优先
+    final _CornerSample? sample = _cornerSample;
+    final double luminance = sample == null
+        ? widget.backgroundColor.computeLuminance()
+        : _cornerLuminanceOf(sample, widget.backgroundColor);
+    final Color gripColor = luminance > 0.5
+        ? Colors.black.withValues(alpha: 0.5)
+        : Colors.white.withValues(alpha: 0.9);
+
+    return Positioned(
+      right: 4,
+      bottom: 4,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeUpLeftDownRight,
+        onEnter: (_) {
+          if (!_isResizeHandleHovered) setState(() => _isResizeHandleHovered = true);
+        },
+        onExit: (_) {
+          if (_isResizeHandleHovered) setState(() => _isResizeHandleHovered = false);
+        },
+        child: CursorTooltipTarget(
+          tooltipContent: const Text('拖动调整大小 · 双击恢复默认'),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            // 从按下位置起算位移，触摸端起拖阈值内的移动也能体现在尺寸上
+            dragStartBehavior: DragStartBehavior.down,
+            onPanStart: (details) => _handleResizeStart(details, startWidth),
+            onPanUpdate: (details) => _handleResizeUpdate(
+              details,
+              minWidth: minWidth,
+              maxWidth: maxWidth,
+              autoWidth: autoWidth,
+            ),
+            onPanEnd: (_) => _handleResizeEnd(),
+            onPanCancel: _handleResizeEnd,
+            // 点按角落仍按点击图片处理，避免双击识别器吞掉选中
+            onTap: _handleImageTap,
+            onDoubleTap: _resetImageWidth,
+            child: SizedBox(
+              width: _resizeHandleHitSize,
+              height: _resizeHandleHitSize,
+              child: Align(
+                alignment: Alignment.bottomRight,
+                child: AnimatedOpacity(
+                  opacity: visible ? 1 : 0,
+                  duration: const Duration(milliseconds: 120),
+                  child: AnimatedScale(
+                    scale: _isResizing ? 1.12 : 1,
+                    duration: const Duration(milliseconds: 120),
+                    curve: Curves.easeOut,
+                    child: CustomPaint(
+                      size: const Size.square(_resizeGripSize),
+                      painter: _ResizeCornerPainter(color: gripColor),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 拖动过程中的尺寸提示
+  Widget _buildSizeBadge(double aspect) {
+    final String sizeText = aspect > 0
+        ? '${_resizeWidth.round()} × ${(_resizeWidth / aspect).round()}'
+        : '${_resizeWidth.round()}';
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 6,
+      child: IgnorePointer(
+        // 窄图时提示按内容宽度居中溢出，不被图片宽度截断
+        child: SizedBox(
+          height: 20,
+          child: OverflowBox(
+            minWidth: 0,
+            maxWidth: double.infinity,
+            minHeight: 0,
+            maxHeight: double.infinity,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.66),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                sizeText,
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  height: 1.2,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 开始拖动缩放：记录起点并通知编辑器开启一次撤销记录
+  void _handleResizeStart(DragStartDetails details, double startWidth) {
+    if (widget.readOnly) return;
+    setState(() {
+      _isResizing = true;
+      _resizeStartWidth = startWidth;
+      _resizeStartGlobalX = details.globalPosition.dx;
+      _resizeWidth = startWidth;
+    });
+    widget.onImageResizeStart?.call();
+  }
+
+  /// 拖动缩放：按指针位移换算宽度，拖回默认尺寸附近时吸附为自适应
+  void _handleResizeUpdate(
+    DragUpdateDetails details, {
+    required double minWidth,
+    required double maxWidth,
+    required double autoWidth,
+  }) {
+    if (!_isResizing) return;
+    final double delta = details.globalPosition.dx - _resizeStartGlobalX;
+    final double target = _resizeStartWidth + delta;
+    final double clamped = target.clamp(minWidth, maxWidth).toDouble();
+    final bool snapToAuto = (clamped - autoWidth).abs() <= 2;
+    final double displayWidth = snapToAuto ? autoWidth : clamped;
+
+    if ((displayWidth - _resizeWidth).abs() >= 0.5) {
+      setState(() => _resizeWidth = displayWidth);
+    }
+    widget.onImageWidthChanged?.call(snapToAuto ? 0 : clamped);
+  }
+
+  /// 结束拖动缩放：交给编辑器记录撤销并触发保存
+  void _handleResizeEnd() {
+    if (!_isResizing) return;
+    setState(() => _isResizing = false);
+    widget.onImageResizeEnd?.call();
+  }
+
+  /// 双击手柄恢复默认尺寸
+  void _resetImageWidth() {
+    if (widget.readOnly || widget.imageWidth <= 0) return;
+    widget.onImageResizeStart?.call();
+    widget.onImageWidthChanged?.call(0);
+    widget.onImageResizeEnd?.call();
   }
 
   /// 构建放大按钮
@@ -621,43 +969,56 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
 
   /// 构建图片缩略图
   ///
-  /// 只在最大宽高范围内等比缩放，不裁剪图片；
+  /// [sized] 为 true 时按已知宽高比铺满给定尺寸，否则只在默认宽高范围内等比缩放；
   /// 图片文件可能尚未同步到本机或已被外部删除，读取失败时显示丢失占位。
-  Widget _buildThumbnail(double maxWidth) {
+  Widget _buildThumbnail({
+    required double width,
+    required double height,
+    required bool sized,
+  }) {
+    // 尺寸未解析前退回默认上限，避免图片加载完成前先撑满整行
+    final double fallbackWidth = math.min(width, _thumbnailMaxWidth);
+    final Widget image = Image.file(
+      File(widget.imagePath),
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stackTrace) => _buildMissingImage(fallbackWidth),
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: _thumbnailMaxHeight),
-        child: Image.file(
-          File(widget.imagePath),
-          fit: BoxFit.contain,
-          errorBuilder: (context, error, stackTrace) {
-            return SizedBox(
-              width: maxWidth,
-              height: 90,
-              child: ColoredBox(
-                color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.broken_image_outlined,
-                      size: 28,
-                      color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '图片丢失',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-                      ),
-                    ),
-                  ],
-                ),
+      child: sized
+          ? SizedBox(width: width, height: height, child: image)
+          : ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: fallbackWidth, maxHeight: _thumbnailMaxHeight),
+              child: image,
+            ),
+    );
+  }
+
+  /// 图片文件缺失时的占位
+  Widget _buildMissingImage(double width) {
+    return SizedBox(
+      width: width,
+      height: 90,
+      child: ColoredBox(
+        color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.broken_image_outlined,
+              size: 28,
+              color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '图片丢失',
+              style: TextStyle(
+                fontSize: 12,
+                color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
               ),
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
@@ -737,6 +1098,37 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
     if (lineBreakIndex < 0) return note;
     return '${note.substring(0, lineBreakIndex)}…';
   }
+}
+
+/// 图片右下角的小尺寸采样像素（RGBA，预乘 alpha）
+class _CornerSample {
+  final Uint8List pixels;
+  final int width;
+  final int height;
+
+  const _CornerSample(this.pixels, this.width, this.height);
+}
+
+/// 缩放手柄的直角三角形：直角贴住图片右下角，斜边朝内
+class _ResizeCornerPainter extends CustomPainter {
+  /// 三角填充色（按背景明暗取深色或浅色）
+  final Color color;
+
+  const _ResizeCornerPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Path path = Path()
+      ..moveTo(size.width, 0)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ResizeCornerPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 /// 打开图片大图预览

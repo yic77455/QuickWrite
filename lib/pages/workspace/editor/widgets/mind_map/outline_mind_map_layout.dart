@@ -892,6 +892,7 @@ int outlineNodeContentHash(OutlineNode node) {
     node.keywords.length,
     node.note,
     node.imageFileName,
+    node.imageWidth,
     node.table == null,
   );
   for (final range in node.styleRanges) {

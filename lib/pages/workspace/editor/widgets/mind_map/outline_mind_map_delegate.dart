@@ -86,6 +86,18 @@ class OutlineMindMapAttachmentDelegate {
   /// 节点图片的绝对路径（空字符串表示没有图片）
   final String Function(String nodeId) imagePathFor;
 
+  /// 节点图片缩略图的显示宽度（0 表示默认尺寸）
+  final double Function(String nodeId) imageWidthFor;
+
+  /// 开始拖动调整图片尺寸
+  final void Function(String nodeId) onImageResizeStart;
+
+  /// 拖动过程中图片宽度变化
+  final void Function(String nodeId, double width) onImageWidthChanged;
+
+  /// 结束拖动调整图片尺寸
+  final void Function(String nodeId) onImageResizeEnd;
+
   /// 节点是否正在编辑备注
   final bool Function(String nodeId) isNoteEditing;
 
@@ -99,6 +111,10 @@ class OutlineMindMapAttachmentDelegate {
 
   const OutlineMindMapAttachmentDelegate({
     required this.imagePathFor,
+    required this.imageWidthFor,
+    required this.onImageResizeStart,
+    required this.onImageWidthChanged,
+    required this.onImageResizeEnd,
     required this.isNoteEditing,
     required this.onNoteChanged,
     required this.onStartNoteEdit,

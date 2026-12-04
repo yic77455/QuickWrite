@@ -7,6 +7,7 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import '../../utils/outline_text_style.dart';
 import '../outline_keyword_tag.dart';
+import '../outline_node_attachment.dart';
 
 /// 导图节点附加内容的尺寸基准
 ///
@@ -48,7 +49,13 @@ double mindMapAttachmentEstimate(OutlineNode? node) {
   if (node!.keywords.isNotEmpty) height += 21;
   if (mindMapNodeHasAttachment(node)) {
     height += 6;
-    if (node.imageFileName.isNotEmpty) height += 110;
+    if (node.imageFileName.isNotEmpty) {
+      // 调整过尺寸的图片按宽度估算高度，首帧后再由实测值替换
+      height += node.imageWidth > 0
+          ? math.min(_imageMaxHeight, node.imageWidth * 0.75) +
+              OutlineNodeAttachment.thumbnailFrameWidth
+          : 110;
+    }
     if (node.note.isNotEmpty) height += 24;
     final table = node.table;
     if (table != null) height += table.rowCount * 36.0 + 28;
@@ -69,7 +76,7 @@ double mindMapExtraDesiredWidth(OutlineNode? node) {
   double width = 0;
   if (node.keywords.isNotEmpty) width = math.max(width, _keywordChipsWidth(node.keywords));
   if (node.note.isNotEmpty) width = math.max(width, _noteWidth(node.note));
-  if (node.imageFileName.isNotEmpty) width = math.max(width, _imageDesiredWidth);
+  if (node.imageFileName.isNotEmpty) width = math.max(width, _imageDesiredWidth(node.imageWidth));
   final OutlineTableData? table = node.table;
   if (table != null) width = math.max(width, _tableDesiredWidth(table));
   return width;
@@ -95,8 +102,15 @@ double _keywordChipsWidth(List<OutlineKeyword> keywords) {
   return width;
 }
 
+/// 调整尺寸后允许的最大高度
+const double _imageMaxHeight = 480;
+
 /// 图片缩略图希望占据的宽度
-const double _imageDesiredWidth = 204;
+///
+/// 卡片宽度据此与文本宽度取较大值，使缩略图在拖动放大时卡片随之撑开。
+double _imageDesiredWidth(double imageWidth) => imageWidth > 0
+    ? imageWidth + OutlineNodeAttachment.thumbnailFrameWidth
+    : 204;
 
 /// 备注首行的自然宽度
 double _noteWidth(String note) {

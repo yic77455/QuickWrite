@@ -275,6 +275,27 @@ class OutlineUndoManager {
     _redoStack.clear();
   }
 
+  /// 记录一次附加内容编辑
+  ///
+  /// 图片尺寸调整等拖动操作由编辑器在拖动开始与结束时各捕获一次快照，
+  /// 一次拖动记为一条撤销记录，不与相邻操作合并。
+  void recordAttachmentEdit({
+    required String description,
+    required OutlineTreeSnapshot before,
+    required OutlineTreeSnapshot after,
+  }) {
+    _undoStack.add(OutlineUndoAction(
+      before: before,
+      after: after,
+      description: description,
+      timestamp: DateTime.now(),
+    ));
+    if (_undoStack.length > maxLevels) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+  }
+
   /// 撤销
   ///
   /// 返回值：true 表示成功执行了撤销；false 表示撤销栈为空

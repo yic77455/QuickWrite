@@ -58,6 +58,12 @@ class OutlineNode {
   /// 完整路径由设定项文件路径与文件名拼接得到；空字符串表示没有图片。
   String imageFileName;
 
+  /// 图片缩略图的显示宽度（逻辑像素）
+  ///
+  /// 0 表示按原始比例自适应（默认最大 200×200）；大于 0 时按该宽度等比缩放，
+  /// 实际展示仍受节点可用宽度限制。
+  double imageWidth;
+
   /// 节点附加表格（null 表示没有表格）
   ///
   /// 表格显示在备注下方，与图片、备注同属节点的附加备注区；
@@ -75,6 +81,7 @@ class OutlineNode {
     List<OutlineKeyword>? keywords,
     this.note = '',
     this.imageFileName = '',
+    this.imageWidth = 0,
     this.table,
   })  : children = children ?? [],
         styleRanges = styleRanges ?? [],
@@ -99,6 +106,7 @@ class OutlineNode {
       // 备注、图片文件名与表格均为可变内容，快照需要独立的副本
       note: note,
       imageFileName: imageFileName,
+      imageWidth: imageWidth,
       table: table?.clone(),
       children: children.map((c) => c.clone()).toList(),
     );
