@@ -23,6 +23,9 @@ class NodeEditorHistory {
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
 
+  /// 历史跳转后的回调，供宿主定位变动节点并同步自身状态
+  void Function(NodeGraph before, NodeGraph after)? onJump;
+
   /// Whether an edit made now would fold into an open transaction.
   bool get inTransaction => _depth > 0;
 
@@ -59,16 +62,20 @@ class NodeEditorHistory {
 
   void undo() {
     if (_undoStack.isEmpty) return;
-    _redoStack.add(_controller._graph);
+    final NodeGraph before = _controller._graph;
+    _redoStack.add(before);
     _controller._graph = _undoStack.removeLast();
     _afterJump();
+    onJump?.call(before, _controller._graph);
   }
 
   void redo() {
     if (_redoStack.isEmpty) return;
-    _undoStack.add(_controller._graph);
+    final NodeGraph before = _controller._graph;
+    _undoStack.add(before);
     _controller._graph = _redoStack.removeLast();
     _afterJump();
+    onJump?.call(before, _controller._graph);
   }
 
   void clear() {

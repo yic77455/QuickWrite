@@ -22,6 +22,192 @@ typedef SettingGraphTextChanged =
       int headingLevel,
     );
 
+/// 文本输入框的可恢复状态
+class SettingGraphTextSnapshot {
+  const SettingGraphTextSnapshot({
+    required this.text,
+    required this.styleRanges,
+    required this.headingLevel,
+    required this.selection,
+  });
+
+  final String text;
+  final List<TextStyleRange> styleRanges;
+  final int headingLevel;
+  final TextSelection selection;
+}
+
+class SettingGraphTextUndoEntry {
+  SettingGraphTextUndoEntry({required this.before, required this.after})
+    : timestamp = DateTime.now();
+
+  final SettingGraphTextSnapshot before;
+  SettingGraphTextSnapshot after;
+  DateTime timestamp;
+}
+
+/// 文本卡片输入框的撤销管理
+///
+/// 与画布历史分开，只记录卡片内的文本、样式和光标状态，
+/// 避免输入框里的撤销退回到画布操作。
+class SettingGraphTextUndoManager {
+  static const int _maxLevels = 100;
+  static const Duration _mergeWindow = Duration(milliseconds: 800);
+
+  final Map<String, List<SettingGraphTextUndoEntry>> _undoStacks = {};
+  final Map<String, List<SettingGraphTextUndoEntry>> _redoStacks = {};
+
+  void record(
+    String key, {
+    required SettingGraphTextSnapshot before,
+    required SettingGraphTextSnapshot after,
+  }) {
+    if (_sameState(before, after)) return;
+
+    final stack = _undoStacks.putIfAbsent(key, () => []);
+    final last = stack.isEmpty ? null : stack.last;
+    final now = DateTime.now();
+
+    // 连续输入合并为一条，与大纲编辑器保持一致
+    final bool merge =
+        last != null &&
+        now.difference(last.timestamp) < _mergeWindow &&
+        last.after.text == before.text &&
+        last.after.selection == before.selection &&
+        before.selection.isCollapsed &&
+        before.text != after.text &&
+        last.before.text != last.after.text &&
+        (after.text.length - before.text.length) *
+                (last.after.text.length - last.before.text.length) >
+            0;
+
+    if (merge) {
+      last.after = after;
+      last.timestamp = now;
+    } else {
+      stack.add(SettingGraphTextUndoEntry(before: before, after: after));
+      if (stack.length > _maxLevels) stack.removeAt(0);
+    }
+    _redoStacks[key]?.clear();
+  }
+
+  SettingGraphTextSnapshot? undo(String key) {
+    final stack = _undoStacks[key];
+    if (stack == null || stack.isEmpty) return null;
+    final entry = stack.removeLast();
+    _redoStacks.putIfAbsent(key, () => []).add(entry);
+    return _correctUndo(entry);
+  }
+
+  SettingGraphTextSnapshot? redo(String key) {
+    final stack = _redoStacks[key];
+    if (stack == null || stack.isEmpty) return null;
+    final entry = stack.removeLast();
+    _undoStacks.putIfAbsent(key, () => []).add(entry);
+    return _correctRedo(entry);
+  }
+
+  /// 撤销折叠光标下的删除时，光标要落在恢复出来的文字末尾，
+  /// 否则会停在恢复文字左侧，与正文编辑器的处理保持一致。
+  static SettingGraphTextSnapshot _correctUndo(SettingGraphTextUndoEntry entry) {
+    final before = entry.before;
+    final after = entry.after;
+    if (before.selection.isCollapsed && after.text.length < before.text.length) {
+      final range = _changedRange(after.text, before.text);
+      final int offset = range.end <= range.prefix ? range.prefix : range.end;
+      return SettingGraphTextSnapshot(
+        text: before.text,
+        styleRanges: before.styleRanges,
+        headingLevel: before.headingLevel,
+        selection: TextSelection.collapsed(offset: offset),
+      );
+    }
+    return before;
+  }
+
+  /// 恢复插入文本时光标可能停在新增文字左侧（输入法组合输入尤其明显），
+  /// 与大编辑器一样把落后的光标推到新增文字末尾，纯空白插入除外。
+  static SettingGraphTextSnapshot _correctRedo(SettingGraphTextUndoEntry entry) {
+    final before = entry.before;
+    final after = entry.after;
+    final TextSelection selection = after.selection;
+    if (!selection.isCollapsed || after.text.length <= before.text.length) {
+      return after;
+    }
+    final range = _changedRange(before.text, after.text);
+    final String inserted = after.text.substring(range.prefix, range.end);
+    if (inserted.isEmpty) return after;
+    if (inserted.trim().isEmpty &&
+        after.text.length == before.text.length + inserted.length) {
+      return after;
+    }
+    if (selection.baseOffset >= range.end) return after;
+    return SettingGraphTextSnapshot(
+      text: after.text,
+      styleRanges: after.styleRanges,
+      headingLevel: after.headingLevel,
+      selection: TextSelection.collapsed(offset: range.end),
+    );
+  }
+
+  /// 以公共前缀和公共后缀定位两段文本的变化区间，end 为相对 after 的结束位置
+  static ({int prefix, int end}) _changedRange(String before, String after) {
+    final int limit = before.length < after.length ? before.length : after.length;
+    int prefix = 0;
+    while (prefix < limit &&
+        before.codeUnitAt(prefix) == after.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    int suffix = 0;
+    while (suffix < limit - prefix &&
+        before.codeUnitAt(before.length - suffix - 1) ==
+            after.codeUnitAt(after.length - suffix - 1)) {
+      suffix++;
+    }
+    return (prefix: prefix, end: after.length - suffix);
+  }
+
+  void clearAll() {
+    _undoStacks.clear();
+    _redoStacks.clear();
+  }
+
+  bool _sameState(
+    SettingGraphTextSnapshot before,
+    SettingGraphTextSnapshot after,
+  ) {
+    if (before.text != after.text ||
+        before.headingLevel != after.headingLevel ||
+        before.selection != after.selection ||
+        before.styleRanges.length != after.styleRanges.length) {
+      return false;
+    }
+    for (int i = 0; i < before.styleRanges.length; i++) {
+      final a = before.styleRanges[i];
+      final b = after.styleRanges[i];
+      if (a.start != b.start ||
+          a.end != b.end ||
+          a.flags.bold != b.flags.bold ||
+          a.flags.italic != b.flags.italic ||
+          a.flags.underline != b.flags.underline ||
+          a.flags.strikethrough != b.flags.strikethrough ||
+          a.flags.foregroundColor != b.flags.foregroundColor ||
+          a.flags.backgroundColor != b.flags.backgroundColor ||
+          a.flags.linkId != b.flags.linkId) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+/// 文本状态变化上报回调
+typedef SettingGraphTextUndoRecorder =
+    void Function(
+      SettingGraphTextSnapshot before,
+      SettingGraphTextSnapshot after,
+    );
+
 /// 文本卡片的富文本输入区
 class SettingGraphTextContent extends StatefulWidget {
   const SettingGraphTextContent({
@@ -33,6 +219,11 @@ class SettingGraphTextContent extends StatefulWidget {
     this.onChanged,
     this.onEditBegin,
     this.onEditEnd,
+    this.onUndo,
+    this.onRedo,
+    this.onRecordSnapshot,
+    this.restoreState,
+    this.historyVersion = 0,
   });
 
   final GraphNode node;
@@ -42,6 +233,11 @@ class SettingGraphTextContent extends StatefulWidget {
   final SettingGraphTextChanged? onChanged;
   final VoidCallback? onEditBegin;
   final VoidCallback? onEditEnd;
+  final VoidCallback? onUndo;
+  final VoidCallback? onRedo;
+  final SettingGraphTextUndoRecorder? onRecordSnapshot;
+  final SettingGraphTextSnapshot? restoreState;
+  final int historyVersion;
 
   @override
   State<SettingGraphTextContent> createState() =>
@@ -57,6 +253,8 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
 
   late int _headingLevel;
   late String _lastText;
+  late TextSelection _lastSelection;
+  late SettingGraphTextSnapshot _lastSnapshot;
 
   @override
   void initState() {
@@ -68,18 +266,65 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
       styleResolver: defaultStyleResolver,
     );
     _controller.styleRanges = settingGraphNodeContentStyleRanges(widget.node);
+    _lastSelection = _controller.selection.isValid
+        ? _controller.selection
+        : TextSelection.collapsed(offset: _lastText.length);
+    _lastSnapshot = _currentSnapshot();
+    _controller.addListener(_handleControllerChanged);
     _focusNode.onKeyEvent = _handleKeyEvent;
     _focusNode.addListener(_handleFocusChanged);
   }
 
+  /// 光标移动也要更新快照，否则下一次编辑记录的起始选区是旧的
+  void _handleControllerChanged() {
+    // 文字变化由 onChanged 统一记录，此处只处理单纯的光标移动
+    if (_controller.text != _lastSnapshot.text) return;
+    final selection = _controller.selection;
+    if (!selection.isValid || selection == _lastSelection) return;
+    _lastSelection = selection;
+    _lastSnapshot = _currentSnapshot();
+  }
+
+  SettingGraphTextSnapshot _currentSnapshot() => SettingGraphTextSnapshot(
+    text: _controller.text,
+    styleRanges: List.of(_controller.styleRanges),
+    headingLevel: _headingLevel,
+    selection: _lastSelection,
+  );
+
+  void _recordSnapshot(SettingGraphTextSnapshot after) {
+    widget.onRecordSnapshot?.call(_lastSnapshot, after);
+    _lastSnapshot = after;
+  }
+
   /// 文本卡片的格式快捷键，与大纲编辑器保持一致
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
 
     final HardwareKeyboard keyboard = HardwareKeyboard.instance;
     final bool isCommand = keyboard.isControlPressed || keyboard.isMetaPressed;
     final bool isAlt = keyboard.isAltPressed;
     final LogicalKeyboardKey key = event.logicalKey;
+
+    // 撤销/恢复交给卡片自己的文本历史，不回退画布操作
+    if (isCommand && !isAlt && key == LogicalKeyboardKey.keyZ) {
+      if (keyboard.isShiftPressed) {
+        widget.onRedo?.call();
+      } else {
+        widget.onUndo?.call();
+      }
+      return KeyEventResult.handled;
+    }
+    if (keyboard.isControlPressed &&
+        !isAlt &&
+        key == LogicalKeyboardKey.keyY) {
+      widget.onRedo?.call();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyRepeatEvent) return KeyEventResult.ignored;
+
     final TextSelection selection = _controller.selection;
 
     // Ctrl/Cmd+B / I / U / Enter：加粗、斜体、下划线、删除线
@@ -139,8 +384,39 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   @override
   void didUpdateWidget(covariant SettingGraphTextContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final SettingGraphTextSnapshot? restore = widget.restoreState;
+    if (restore != null && !identical(restore, oldWidget.restoreState)) {
+      _applyRestore(restore);
+      return;
+    }
+    // 图谱历史回退后即使输入框仍有焦点也要同步
+    if (widget.historyVersion != oldWidget.historyVersion) {
+      _syncFromNode();
+      return;
+    }
     if (identical(oldWidget.node, widget.node) || _focusNode.hasFocus) return;
     _syncFromNode();
+  }
+
+  /// 应用撤销/恢复得到的文本状态，并还原光标
+  void _applyRestore(SettingGraphTextSnapshot state) {
+    _lastText = state.text;
+    _headingLevel = state.headingLevel;
+    _lastSelection = state.selection;
+    _lastSnapshot = state;
+    _controller.value = TextEditingValue(
+      text: state.text,
+      selection: state.selection,
+      composing: TextRange.empty,
+    );
+    _controller.styleRanges = List.of(state.styleRanges);
+    if (mounted) setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_controller.selection != state.selection) {
+        _controller.selection = state.selection;
+      }
+    });
   }
 
   @override
@@ -148,6 +424,7 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     if (_focusNode.hasFocus) widget.onEditEnd?.call();
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
+    _controller.removeListener(_handleControllerChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -171,12 +448,19 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     _lastText = text;
     _headingLevel = headingLevel;
     if (_controller.text != text) {
+      final int caret = _controller.selection.isValid
+          ? _controller.selection.baseOffset.clamp(0, text.length)
+          : text.length;
       _controller.value = TextEditingValue(
         text: text,
-        selection: TextSelection.collapsed(offset: text.length),
+        selection: TextSelection.collapsed(offset: caret),
       );
     }
     _controller.styleRanges = ranges;
+    _lastSelection = _controller.selection.isValid
+        ? _controller.selection
+        : TextSelection.collapsed(offset: text.length);
+    _lastSnapshot = _currentSnapshot();
     if (mounted) setState(() {});
   }
 
@@ -191,6 +475,15 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
       caretOffset: selection.isValid ? selection.baseOffset : null,
     );
     _controller.styleRanges = ranges;
+    _lastSelection = selection;
+    _recordSnapshot(
+      SettingGraphTextSnapshot(
+        text: value,
+        styleRanges: List.of(ranges),
+        headingLevel: _headingLevel,
+        selection: selection,
+      ),
+    );
     _notifyChanged(ranges);
   }
 
@@ -201,6 +494,14 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   void _setHeadingLevel(int level) {
     if (!mounted || _headingLevel == level) return;
     setState(() => _headingLevel = level);
+    _recordSnapshot(
+      SettingGraphTextSnapshot(
+        text: _controller.text,
+        styleRanges: List.of(_controller.styleRanges),
+        headingLevel: level,
+        selection: _lastSelection,
+      ),
+    );
     _notifyChanged(_controller.styleRanges);
   }
 
@@ -256,6 +557,14 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
 
   void _applyRanges(List<TextStyleRange> ranges) {
     _controller.styleRanges = ranges;
+    _recordSnapshot(
+      SettingGraphTextSnapshot(
+        text: _controller.text,
+        styleRanges: List.of(ranges),
+        headingLevel: _headingLevel,
+        selection: _lastSelection,
+      ),
+    );
     _notifyChanged(ranges);
   }
 

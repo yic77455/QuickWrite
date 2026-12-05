@@ -26,6 +26,11 @@ class SettingGraphNodeCard extends StatefulWidget {
     this.onContentDoubleTap,
     this.onEditBegin,
     this.onEditEnd,
+    this.onUndo,
+    this.onRedo,
+    this.onRecordSnapshot,
+    this.restoreState,
+    this.historyVersion = 0,
   });
 
   final GraphNode node;
@@ -44,6 +49,11 @@ class SettingGraphNodeCard extends StatefulWidget {
   final VoidCallback? onContentDoubleTap;
   final VoidCallback? onEditBegin;
   final VoidCallback? onEditEnd;
+  final VoidCallback? onUndo;
+  final VoidCallback? onRedo;
+  final SettingGraphTextUndoRecorder? onRecordSnapshot;
+  final SettingGraphTextSnapshot? restoreState;
+  final int historyVersion;
 
   @override
   State<SettingGraphNodeCard> createState() => _SettingGraphNodeCardState();
@@ -73,6 +83,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   @override
   void didUpdateWidget(covariant SettingGraphNodeCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.historyVersion != oldWidget.historyVersion) {
+      _titleController.text = settingGraphNodeTitle(widget.node);
+      return;
+    }
     if (_titleFocusNode.hasFocus) return;
     final String title = settingGraphNodeTitle(widget.node);
     if (_titleController.text != title) _titleController.text = title;
@@ -421,6 +435,11 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             onChanged: widget.onTextContentChanged,
             onEditBegin: widget.onEditBegin,
             onEditEnd: widget.onEditEnd,
+            onUndo: widget.onUndo,
+            onRedo: widget.onRedo,
+            onRecordSnapshot: widget.onRecordSnapshot,
+            restoreState: widget.restoreState,
+            historyVersion: widget.historyVersion,
           ),
         ),
       );

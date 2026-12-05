@@ -33,6 +33,7 @@ import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_settings_card.dart';
+import 'setting_graph_text_editor.dart';
 
 /// 设定图谱编辑器
 class SettingGraphEditor extends StatefulWidget {
@@ -121,6 +122,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     _controller.snapToGrid = SettingsService.instance.settingGraphSnapToGrid;
     _minimapController = MinimapController();
     _controller.layout.onMeasured = _handleLayoutMeasured;
+    _controller.history.onJump = _handleHistoryJump;
     _controller.addListener(_handleGraphChanged);
     SettingsService.instance.addListener(_handleSettingsChanged);
     DragCursor.notifier.addListener(_handleDragCursorChanged);
@@ -145,6 +147,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   @override
   void dispose() {
     if (_nodeEditActive) _controller.history.commitTransaction();
+    _controller.history.onJump = null;
     _controller.removeListener(_handleGraphChanged);
     SettingsService.instance.removeListener(_handleSettingsChanged);
     DragCursor.notifier.removeListener(_handleDragCursorChanged);
@@ -172,12 +175,94 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
   bool get canRedo => _controller.history.canRedo;
 
+  /// 卡片内文本、样式、光标的撤销栈，与画布历史分开
+  final SettingGraphTextUndoManager _textUndo = SettingGraphTextUndoManager();
+
+  /// 待下发的文本恢复状态
+  final Map<String, SettingGraphTextSnapshot> _textRestore = {};
+
+  /// 历史变化后递增，强制卡片内输入框同步节点数据
+  int _historyVersion = 0;
+
+  int get historyVersion => _historyVersion;
+
   void undo() {
+    // 卡片内编辑的事务尚未提交，先收拢成一条记录再回退
+    final bool wasEditing = _nodeEditActive;
+    if (wasEditing) _endNodeEdit();
     if (_controller.history.canUndo) _controller.history.undo();
+    if (wasEditing) _beginNodeEdit();
+    _notifyHistoryState();
   }
 
   void redo() {
+    final bool wasEditing = _nodeEditActive;
+    if (wasEditing) _endNodeEdit();
     if (_controller.history.canRedo) _controller.history.redo();
+    if (wasEditing) _beginNodeEdit();
+    _notifyHistoryState();
+  }
+
+  /// 所有图谱历史跳转的统一后续处理，覆盖画布快捷键与右键菜单
+  void _handleHistoryJump(NodeGraph before, NodeGraph after) {
+    _selectChangedTargets(before, after);
+    _afterHistoryJump();
+  }
+
+  /// 撤销/恢复后选中变动对象，让用户看到改动落点
+  void _selectChangedTargets(NodeGraph before, NodeGraph after) {
+    final Set<String> nodeIds = <String>{
+      for (final MapEntry<String, GraphNode> entry in after.nodes.entries)
+        if (before.nodes[entry.key] != entry.value) entry.key,
+      for (final String id in before.nodes.keys)
+        if (!after.nodes.containsKey(id)) id,
+    };
+    if (nodeIds.isNotEmpty) {
+      _controller.selection.selectNodes(nodeIds);
+      return;
+    }
+
+    // 只改了连线时选中连线本身，已移除的连线无需选中
+    bool first = true;
+    for (final MapEntry<String, NodeConnection> entry
+        in after.connections.entries) {
+      if (before.connections[entry.key] == entry.value) continue;
+      _controller.selection.selectConnection(entry.key, additive: !first);
+      first = false;
+    }
+  }
+
+  /// 画布历史回退后，卡片内的文本历史已失效
+  void _afterHistoryJump() {
+    _textUndo.clearAll();
+    _textRestore.clear();
+    _historyVersion++;
+    if (mounted) setState(() {});
+  }
+
+  void _handleTextUndo(String nodeId) {
+    final SettingGraphTextSnapshot? state = _textUndo.undo(nodeId);
+    if (state != null) _applyTextRestore(nodeId, state);
+  }
+
+  void _handleTextRedo(String nodeId) {
+    final SettingGraphTextSnapshot? state = _textUndo.redo(nodeId);
+    if (state != null) _applyTextRestore(nodeId, state);
+  }
+
+  void _applyTextRestore(String nodeId, SettingGraphTextSnapshot state) {
+    final GraphNode? node = _controller.graph.nodes[nodeId];
+    if (node == null) return;
+    _updateTextContent(node, state.text, state.styleRanges, state.headingLevel);
+    _textRestore[nodeId] = state;
+    _historyVersion++;
+    if (mounted) setState(() {});
+    _notifyHistoryState();
+  }
+
+  void _notifyHistoryState() {
+    if (!mounted) return;
+    context.read<WorkspaceProvider>().notifyEditHistoryChanged();
   }
 
   /// 保存并给出结果提示
@@ -1306,14 +1391,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       child: Column(
         children: [
           _buildTopBar(context),
-          SizedBox(
-            height: 1,
-            child: ColoredBox(
-              color: Theme.of(context).colorScheme.outlineVariant.withValues(
-                alpha: 0.5,
-              ),
-            ),
-          ),
           Expanded(
             child: Focus(
               canRequestFocus: false,
@@ -1526,6 +1603,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
           : () => unawaited(_handleNodeJump(node)),
       onEditBegin: _beginNodeEdit,
       onEditEnd: _endNodeEdit,
+      onUndo: () => _handleTextUndo(node.id),
+      onRedo: () => _handleTextRedo(node.id),
+      onRecordSnapshot: (before, after) =>
+          _textUndo.record(node.id, before: before, after: after),
+      restoreState: _textRestore[node.id],
+      historyVersion: _historyVersion,
     );
   }
 
