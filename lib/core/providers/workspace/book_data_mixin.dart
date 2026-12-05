@@ -1370,6 +1370,15 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
   }
 
+  /// 读取设定图谱的节点摘要，供大纲关联选择器展示
+  Future<List<SettingGraphNodeSummary>> readSettingGraphNodes(
+    SettingItemModel item,
+  ) {
+    final String filePath = getSettingItemFilePath(item);
+    if (filePath.isEmpty) return Future.value(const []);
+    return SettingGraphStore.instance.readNodeSummaries(filePath);
+  }
+
   /// 保存设定项内容到文件
   /// [item] 设定项模型
   /// [content] 设定项内容

@@ -2053,6 +2053,7 @@ class OutlineEditorState extends State<OutlineEditor>
       currentSettingItemUuid: widget.settingItemUuid ?? '',
       readChapterContent: provider.readChapterContent,
       readSettingItemContent: provider.readSettingItemContent,
+      readSettingGraphNodes: provider.readSettingGraphNodes,
       volumeNameOf: provider.getVolumeName,
       groupNameOf: provider.getSettingGroupName,
     );

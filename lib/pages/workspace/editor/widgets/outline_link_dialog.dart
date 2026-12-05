@@ -6,8 +6,8 @@ import 'package:quick_write/pages/workspace/editor/widgets/file_position_picker.
 
 /// 大纲关联目标选择弹窗
 ///
-/// 复用文件与位置选择器：先选择被关联的文件（正文或大纲），
-/// 再选择正文中的段落或大纲中的节点，选择完成后返回关联目标，
+/// 复用文件与位置选择器：先选择被关联的文件（正文、大纲或图谱），
+/// 再选择正文中的段落、大纲中的节点或图谱中的节点，选择完成后返回关联目标，
 /// 由调用方写入节点文本。
 class OutlineLinkDialog {
   OutlineLinkDialog._();
@@ -20,6 +20,7 @@ class OutlineLinkDialog {
     required String currentSettingItemUuid,
     required ChapterContentReader readChapterContent,
     required OutlineContentReader readSettingItemContent,
+    required GraphNodeReader readSettingGraphNodes,
     required String Function(String volumeUuid) volumeNameOf,
     required String Function(String groupUuid) groupNameOf,
   }) async {
@@ -36,6 +37,7 @@ class OutlineLinkDialog {
       ],
       readChapterContent: readChapterContent,
       readSettingItemContent: readSettingItemContent,
+      readSettingGraphNodes: readSettingGraphNodes,
       volumeNameOf: volumeNameOf,
       groupNameOf: groupNameOf,
       includeWholeFile: false,
@@ -43,9 +45,11 @@ class OutlineLinkDialog {
     if (pick == null) return null;
 
     return OutlineLinkTarget(
-      type: pick.type == FilePickType.chapter
-          ? OutlineLinkTargetType.chapter
-          : OutlineLinkTargetType.setting,
+      type: switch (pick.type) {
+        FilePickType.chapter => OutlineLinkTargetType.chapter,
+        FilePickType.outline => OutlineLinkTargetType.setting,
+        FilePickType.graph => OutlineLinkTargetType.graphNode,
+      },
       targetUuid: pick.fileUuid,
       targetTitle: pick.fileTitle,
       nodeId: pick.nodeId,

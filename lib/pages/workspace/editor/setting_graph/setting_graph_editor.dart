@@ -175,6 +175,47 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
   bool get canRedo => _controller.history.canRedo;
 
+  /// 图谱是否已载入完成
+  bool get isReady => !_isLoading && _loadError == null;
+
+  /// 定位并选中指定节点
+  ///
+  /// 节点 ID 失效时按标题兜底；找不到节点返回 false。
+  bool revealNode(String nodeId, {String title = ''}) {
+    if (!isReady) return false;
+    final GraphNode? node = _findRevealNode(nodeId, title);
+    if (node == null) return false;
+
+    _controller.selection.selectNodes({node.id});
+    _centerOnNode(node.id);
+    return true;
+  }
+
+  /// 按 ID 查找节点，失败时按标题匹配
+  GraphNode? _findRevealNode(String nodeId, String title) {
+    final GraphNode? node = _controller.graph.nodes[nodeId];
+    if (node != null) return node;
+
+    final String target = title.trim();
+    if (target.isEmpty) return null;
+    for (final GraphNode candidate in _controller.graph.nodes.values) {
+      if (settingGraphNodeTitle(candidate).trim() == target) return candidate;
+    }
+    return null;
+  }
+
+  /// 将视图移到节点上，画布尚未测量时等一帧
+  void _centerOnNode(String nodeId) {
+    if (_viewportSize.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _viewportSize.isEmpty) return;
+        _controller.camera.centerOnNode(nodeId, _viewportSize);
+      });
+      return;
+    }
+    _controller.camera.centerOnNode(nodeId, _viewportSize);
+  }
+
   /// 卡片内文本、样式、光标的撤销栈，与画布历史分开
   final SettingGraphTextUndoManager _textUndo = SettingGraphTextUndoManager();
 
@@ -1723,7 +1764,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
-                MaterialIcons.flowchart,
+                MaterialIcons.scatter_plot,
                 size: 26,
                 color: colorScheme.primary,
               ),
@@ -1735,7 +1776,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
             ),
             const SizedBox(height: 8),
             Text(
-              '引入大纲、节点或正文，也可以添加文本和图片，\n拖动节点端口即可建立关联。',
+              '引入大纲、节点或正文，也可以添加文本和图片，\n拖动卡片锚点即可建立连接。',
               textAlign: TextAlign.center,
               style: context.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,

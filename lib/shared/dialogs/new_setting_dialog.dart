@@ -14,7 +14,7 @@ import 'package:quick_write/shared/widgets/qw_text_field.dart';
 enum NewSettingType {
   outline('大纲', Icons.format_list_bulleted_rounded),
   mindMap('思维导图', MaterialIcons.account_tree),
-  settingGraph('设定图谱', MaterialIcons.flowchart);
+  settingGraph('设定图谱', MaterialIcons.scatter_plot);
 
   const NewSettingType(this.label, this.icon);
 

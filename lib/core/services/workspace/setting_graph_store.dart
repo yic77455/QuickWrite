@@ -3,6 +3,33 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 
+/// 图谱节点摘要
+///
+/// 供大纲关联选择器展示与跳转定位使用，只保留标题、正文与类型。
+class SettingGraphNodeSummary {
+  const SettingGraphNodeSummary({
+    required this.id,
+    this.title = '',
+    this.content = '',
+    this.type = '',
+  });
+
+  /// 节点稳定 ID
+  final String id;
+
+  /// 节点标题
+  final String title;
+
+  /// 节点正文
+  final String content;
+
+  /// 节点类型标识
+  final String type;
+
+  /// 展示用标题，空标题统一显示为「未命名节点」
+  String get displayTitle => title.trim().isEmpty ? '未命名节点' : title.trim();
+}
+
 /// 设定图谱数据文件读写
 class SettingGraphStore {
   SettingGraphStore._();
@@ -30,6 +57,65 @@ class SettingGraphStore {
     final Object? decoded = jsonDecode(content);
     if (decoded is! Map) throw const FormatException('图谱文件格式不正确');
     return Map<String, Object?>.from(decoded);
+  }
+
+  /// 读出图谱中的节点摘要，按文件中的节点顺序返回
+  ///
+  /// 节点字段存放在 `fields[].values` 中，兼容旧版直接写在 `data` 下的结构。
+  Future<List<SettingGraphNodeSummary>> readNodeSummaries(
+    String filePath,
+  ) async {
+    final Map<String, Object?>? json;
+    try {
+      json = await readJson(filePath);
+    } catch (_) {
+      return const [];
+    }
+    if (json == null) return const [];
+
+    final Object? rawNodes = json['nodes'];
+    if (rawNodes is! List) return const [];
+
+    final List<SettingGraphNodeSummary> summaries = [];
+    for (final Object? rawNode in rawNodes) {
+      if (rawNode is! Map) continue;
+      final Object? id = rawNode['id'];
+      if (id is! String || id.isEmpty) continue;
+
+      final Map<String, Object?> fields = _nodeFields(rawNode);
+      summaries.add(
+        SettingGraphNodeSummary(
+          id: id,
+          title: (fields['title'] as String?) ?? '',
+          content: (fields['content'] as String?) ?? '',
+          type: (rawNode['type'] as String?) ?? '',
+        ),
+      );
+    }
+    return summaries;
+  }
+
+  /// 合并节点各字段分组的取值
+  static Map<String, Object?> _nodeFields(Map<Object?, Object?> node) {
+    final Map<String, Object?> fields = {};
+    final Object? groups = node['fields'];
+    if (groups is List) {
+      for (final Object? group in groups) {
+        if (group is! Map) continue;
+        final Object? values = group['values'];
+        if (values is! Map) continue;
+        values.forEach((key, value) {
+          if (key is String) fields[key] = value;
+        });
+      }
+    }
+    final Object? data = node['data'];
+    if (data is Map) {
+      data.forEach((key, value) {
+        if (key is String) fields.putIfAbsent(key, () => value);
+      });
+    }
+    return fields;
   }
 
   /// 读出图谱文件中引用的图片文件名

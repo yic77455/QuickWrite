@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/setting_item.dart';
+import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/outline_markdown_codec.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
@@ -12,6 +14,10 @@ typedef ChapterContentReader = Future<String> Function(ChapterModel chapter);
 /// 读取大纲内容
 typedef OutlineContentReader = Future<String> Function(SettingItemModel item);
 
+/// 读取设定图谱的节点
+typedef GraphNodeReader =
+    Future<List<SettingGraphNodeSummary>> Function(SettingItemModel item);
+
 /// 可选文件类型
 enum FilePickType {
   /// 正文
@@ -19,6 +25,9 @@ enum FilePickType {
 
   /// 大纲
   outline,
+
+  /// 设定图谱
+  graph,
 }
 
 /// 文件与位置选择结果
@@ -84,6 +93,9 @@ class FilePositionPickerDialog extends StatefulWidget {
   /// 读取大纲内容
   final OutlineContentReader readSettingItemContent;
 
+  /// 读取设定图谱的节点，为空时不展示图谱文件
+  final GraphNodeReader? readSettingGraphNodes;
+
   /// 获取分卷名称
   final String Function(String volumeUuid) volumeNameOf;
 
@@ -102,6 +114,7 @@ class FilePositionPickerDialog extends StatefulWidget {
     required this.settingItems,
     required this.readChapterContent,
     required this.readSettingItemContent,
+    this.readSettingGraphNodes,
     required this.volumeNameOf,
     required this.groupNameOf,
     required this.includeWholeFile,
@@ -117,6 +130,7 @@ class FilePositionPickerDialog extends StatefulWidget {
     required List<SettingItemModel> settingItems,
     required ChapterContentReader readChapterContent,
     required OutlineContentReader readSettingItemContent,
+    GraphNodeReader? readSettingGraphNodes,
     required String Function(String volumeUuid) volumeNameOf,
     required String Function(String groupUuid) groupNameOf,
     required bool includeWholeFile,
@@ -136,6 +150,7 @@ class FilePositionPickerDialog extends StatefulWidget {
         settingItems: settingItems,
         readChapterContent: readChapterContent,
         readSettingItemContent: readSettingItemContent,
+        readSettingGraphNodes: readSettingGraphNodes,
         volumeNameOf: volumeNameOf,
         groupNameOf: groupNameOf,
         includeWholeFile: includeWholeFile,
@@ -189,13 +204,31 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
   /// 位置列表搜索框焦点
   final FocusNode _targetSearchFocusNode = FocusNode();
 
+  /// 可选的图谱设定项
+  List<SettingItemModel> get _graphItems => [
+    for (final SettingItemModel item in widget.settingItems)
+      if (item.isGraph) item,
+  ];
+
+  /// 可选的普通大纲设定项
+  List<SettingItemModel> get _outlineItems => [
+    for (final SettingItemModel item in widget.settingItems)
+      if (!item.isGraph) item,
+  ];
+
   @override
   void initState() {
     super.initState();
-    // 正文优先，没有正文时默认展示大纲
-    _mode = widget.chapters.isEmpty
-        ? FilePickType.outline
-        : FilePickType.chapter;
+    // 正文优先，其次大纲，最后图谱
+    if (widget.chapters.isNotEmpty) {
+      _mode = FilePickType.chapter;
+    } else if (_outlineItems.isNotEmpty) {
+      _mode = FilePickType.outline;
+    } else if (_graphItems.isNotEmpty) {
+      _mode = FilePickType.graph;
+    } else {
+      _mode = FilePickType.outline;
+    }
     // 打开弹窗后直接聚焦搜索框，便于快速筛选文件
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fileSearchFocusNode.requestFocus();
@@ -265,6 +298,15 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
               icon: Icons.account_tree_outlined,
               colorScheme: colorScheme,
             ),
+            if (_graphItems.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              _buildModeChip(
+                type: FilePickType.graph,
+                label: '图谱',
+                icon: MaterialIcons.scatter_plot,
+                colorScheme: colorScheme,
+              ),
+            ],
           ],
         ),
       ],
@@ -438,9 +480,11 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
         child: Row(
           children: [
             Icon(
-              file.type == FilePickType.chapter
-                  ? Icons.article_outlined
-                  : Icons.account_tree_outlined,
+              switch (file.type) {
+                FilePickType.chapter => Icons.article_outlined,
+                FilePickType.outline => Icons.account_tree_outlined,
+                FilePickType.graph => MaterialIcons.scatter_plot,
+              },
               size: 18,
               color: colorScheme.onSurfaceVariant,
             ),
@@ -574,7 +618,9 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
 
   /// 单个位置条目
   Widget _buildTargetItem(_TargetOption target, ColorScheme colorScheme) {
-    final bool isChapter = _picked?.type == FilePickType.chapter;
+    final FilePickType? pickedType = _picked?.type;
+    final bool isChapter = pickedType == FilePickType.chapter;
+    final bool isGraph = pickedType == FilePickType.graph;
     return InkWell(
       onTap: () => _confirmTarget(target),
       child: Padding(
@@ -602,6 +648,15 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
                     color: colorScheme.primary,
                     fontWeight: FontWeight.w600,
                   ),
+                ),
+              )
+            else if (isGraph)
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  _graphNodeIcon(target.kind),
+                  size: 15,
+                  color: colorScheme.onSurfaceVariant,
                 ),
               )
             else
@@ -637,6 +692,15 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
     );
   }
 
+  /// 图谱节点类型对应的图标
+  IconData _graphNodeIcon(String type) => switch (type) {
+    'setting' => MaterialIcons.account_tree,
+    'outline' => MaterialIcons.polyline,
+    'chapter' => Icons.article_outlined,
+    'image' => Icons.image_outlined,
+    _ => Icons.notes_rounded,
+  };
+
   /// 空状态提示
   Widget _buildEmptyHint(String text, ColorScheme colorScheme) {
     return Center(
@@ -649,7 +713,10 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
   }
 
   /// 是否展示「整个文件」条目
-  bool get _showsWholeFile => widget.includeWholeFile && _query.isEmpty;
+  bool get _showsWholeFile =>
+      widget.includeWholeFile &&
+      _query.isEmpty &&
+      _picked?.type != FilePickType.graph;
 
   /// 当前类型与关键词筛选后的文件列表
   List<_FileOption> _filteredFiles() {
@@ -673,8 +740,24 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
       ];
     }
 
+    if (_mode == FilePickType.graph) {
+      return [
+        for (final SettingItemModel item in _graphItems)
+          if (query.isEmpty ||
+              item.title.toLowerCase().contains(query) ||
+              widget.groupNameOf(item.groupUuid).toLowerCase().contains(query))
+            _FileOption(
+              type: FilePickType.graph,
+              uuid: item.uuid,
+              title: item.title,
+              subtitle: _groupSubtitle('图谱', item),
+              settingItem: item,
+            ),
+      ];
+    }
+
     return [
-      for (final SettingItemModel item in widget.settingItems)
+      for (final SettingItemModel item in _outlineItems)
         if (query.isEmpty ||
             item.title.toLowerCase().contains(query) ||
             widget.groupNameOf(item.groupUuid).toLowerCase().contains(query))
@@ -686,6 +769,12 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
             settingItem: item,
           ),
     ];
+  }
+
+  /// 图谱文件的副标题，带上所在分组
+  String _groupSubtitle(String label, SettingItemModel item) {
+    final String group = widget.groupNameOf(item.groupUuid);
+    return group.isEmpty ? label : '$label · $group';
   }
 
   /// 位置列表按关键词筛选后的结果
@@ -737,6 +826,9 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
       if (file.type == FilePickType.chapter) {
         content = await widget.readChapterContent(file.chapter!);
         targets = _parseParagraphs(content);
+      } else if (file.type == FilePickType.graph) {
+        content = '';
+        targets = await _readGraphNodes(file.settingItem!);
       } else {
         content = await widget.readSettingItemContent(file.settingItem!);
         targets = _parseOutlineNodes(content);
@@ -778,17 +870,18 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
   void _confirmTarget(_TargetOption target) {
     final _PickedFile picked = _picked!;
     final bool isChapter = picked.type == FilePickType.chapter;
+    final bool isGraph = picked.type == FilePickType.graph;
     Navigator.of(context).pop(
       FilePositionPick(
         type: picked.type,
         fileUuid: picked.uuid,
         fileTitle: picked.title,
         nodeId: isChapter ? '' : target.nodeId,
-        nodePath: isChapter ? '' : target.nodePath,
+        nodePath: isChapter || isGraph ? '' : target.nodePath,
         paragraphIndex: isChapter ? target.paragraphIndex : 0,
         paragraphCount: isChapter ? _targets.length : 0,
         text: target.text,
-        content: isChapter ? target.text : _subtreeText(target),
+        content: isChapter || isGraph ? target.text : _subtreeText(target),
       ),
     );
   }
@@ -865,6 +958,21 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
     return targets;
   }
 
+  /// 读取设定图谱中的节点，仅使用节点标题作为位置文本
+  Future<List<_TargetOption>> _readGraphNodes(SettingItemModel item) async {
+    final GraphNodeReader? reader = widget.readSettingGraphNodes;
+    if (reader == null) return const [];
+    final List<SettingGraphNodeSummary> nodes = await reader(item);
+    return [
+      for (final SettingGraphNodeSummary node in nodes)
+        _TargetOption(
+          nodeId: node.id,
+          text: node.displayTitle,
+          kind: node.type,
+        ),
+    ];
+  }
+
   /// 整篇大纲的纯文本（按层级缩进，忽略空节点）
   String _outlineText() {
     return [
@@ -936,6 +1044,9 @@ class _TargetOption {
   /// 节点层级深度（仅大纲使用）
   final int depth;
 
+  /// 图谱节点类型标识（仅图谱使用）
+  final String kind;
+
   /// 位置文本
   final String text;
 
@@ -944,6 +1055,7 @@ class _TargetOption {
     this.nodeId = '',
     this.nodePath = '',
     this.depth = 0,
+    this.kind = '',
     required this.text,
   });
 }

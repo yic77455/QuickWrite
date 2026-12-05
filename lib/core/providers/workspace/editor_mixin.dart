@@ -1259,13 +1259,18 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 跳转到大纲关联的目标位置
   ///
-  /// 正文目标打开章节标签页并按段落定位，设定目标打开设定标签页并定位节点。
+  /// 正文目标打开章节标签页并按段落定位，设定目标打开设定标签页并定位节点，
+  /// 图谱目标打开图谱标签页并选中节点。
   /// 返回 false 表示目标已被删除或无法定位，供调用方提示用户。
   Future<bool> navigateToOutlineLink(OutlineLinkTarget target) async {
-    if (target.type == OutlineLinkTargetType.setting) {
-      return _navigateToLinkedSetting(target);
+    switch (target.type) {
+      case OutlineLinkTargetType.setting:
+        return _navigateToLinkedSetting(target);
+      case OutlineLinkTargetType.graphNode:
+        return _navigateToLinkedGraphNode(target);
+      case OutlineLinkTargetType.chapter:
+        return _navigateToLinkedChapter(target);
     }
-    return _navigateToLinkedChapter(target);
   }
 
   /// 跳转到来源文件（设定项或章节），可定位到指定节点或段落
@@ -1403,6 +1408,89 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       },
     );
     return completer.future;
+  }
+
+  /// 跳转到关联的设定图谱节点
+  Future<bool> _navigateToLinkedGraphNode(OutlineLinkTarget target) async {
+    final int existingIndex = _openedTabs.indexWhere(
+      (t) => t.id == target.targetUuid,
+    );
+    if (existingIndex != -1) {
+      _currentTabIndex = existingIndex;
+      notifyListeners();
+    } else {
+      // 目标设定项已被删除时不跳转
+      final item = _settingItems
+          .where((i) => i.uuid == target.targetUuid)
+          .firstOrNull;
+      if (item == null) return false;
+
+      // 图谱没有内容加载信号，直接打开标签页后逐帧等待编辑器就绪
+      openTab(
+        EditorTab(
+          id: item.uuid,
+          title: item.title,
+          type: item.isGraph ? EditorTabType.settingGraph : EditorTabType.settings,
+          isPreview: true,
+        ),
+        isPreview: true,
+      );
+    }
+
+    final EditorTab? tab = _openedTabs
+        .where((t) => t.id == target.targetUuid)
+        .firstOrNull;
+    if (tab == null || tab.type != EditorTabType.settingGraph) return false;
+
+    final completer = Completer<bool>();
+    _revealGraphNodeWhenReady(
+      tab,
+      target.nodeId,
+      target.anchorText,
+      60,
+      (result) {
+        if (!completer.isCompleted) completer.complete(result);
+      },
+    );
+    return completer.future;
+  }
+
+  /// 在图谱编辑器就绪后定位并选中指定节点
+  ///
+  /// 编辑器尚未挂载或图谱尚未载入完成时逐帧重试，
+  /// [maxFrames] 用尽后放弃，避免标签页被切换等情况导致无限等待。
+  void _revealGraphNodeWhenReady(
+    EditorTab tab,
+    String nodeId,
+    String title,
+    int maxFrames,
+    void Function(bool) onResult,
+  ) {
+    final editorState = tab.editorKey.currentState;
+    if (editorState is SettingGraphEditorState) {
+      if (editorState.revealNode(nodeId, title: title)) {
+        onResult(true);
+        return;
+      }
+      // 图谱已载入仍找不到目标，说明节点已被删除，无需继续重试
+      if (editorState.isReady) {
+        onResult(false);
+        return;
+      }
+    }
+    if (maxFrames <= 0 || !_openedTabs.contains(tab)) {
+      onResult(false);
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealGraphNodeWhenReady(
+        tab,
+        nodeId,
+        title,
+        maxFrames - 1,
+        onResult,
+      );
+    });
   }
 
   /// 跳转到关联的正文文件段落

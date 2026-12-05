@@ -12,6 +12,9 @@ enum OutlineLinkTargetType {
 
   /// 设定文件（大纲）
   setting,
+
+  /// 设定图谱中的节点
+  graphNode,
 }
 
 /// 关联目标信息
@@ -19,6 +22,7 @@ enum OutlineLinkTargetType {
 /// 记录被关联文件的标识、展示名称以及跳转定位信息：
 /// - 正文文件：记录段落序号与段落文本，跳转时优先按文本匹配，失败时按序号兜底
 /// - 设定文件：记录大纲节点的稳定 ID，老记录用层级路径，定位失败时按文本兜底
+/// - 设定图谱：记录图谱节点的稳定 ID，定位失败时按节点标题兜底
 class OutlineLinkTarget {
   /// 关联标识
   ///
@@ -34,7 +38,7 @@ class OutlineLinkTarget {
   /// 目标文件标题（关联设置时的快照，用于界面展示）
   final String targetTitle;
 
-  /// 大纲节点的稳定 ID（新记录使用，仅设定文件使用）
+  /// 设定节点或图谱节点的稳定 ID
   final String nodeId;
 
   /// 大纲节点的层级索引路径（老记录使用，仅设定文件使用）
@@ -51,7 +55,7 @@ class OutlineLinkTarget {
 
   /// 目标内容文本快照
   ///
-  /// 正文文件记录该段落文本，设定文件记录节点文本；
+  /// 正文文件记录该段落文本，设定文件记录节点文本，图谱记录节点标题；
   /// 跳转时用于在文件内容或结构变化后仍能定位到目标。
   final String anchorText;
 
@@ -95,9 +99,11 @@ class OutlineLinkTarget {
   /// 从 JSON 反序列化
   factory OutlineLinkTarget.fromJson(Map<String, dynamic> json) {
     return OutlineLinkTarget(
-      type: json['type'] == OutlineLinkTargetType.setting.name
-          ? OutlineLinkTargetType.setting
-          : OutlineLinkTargetType.chapter,
+      type: switch (json['type']) {
+        'setting' => OutlineLinkTargetType.setting,
+        'graphNode' => OutlineLinkTargetType.graphNode,
+        _ => OutlineLinkTargetType.chapter,
+      },
       targetUuid: (json['targetUuid'] as String?) ?? '',
       targetTitle: (json['targetTitle'] as String?) ?? '',
       nodeId: (json['nodeId'] as String?) ?? '',
