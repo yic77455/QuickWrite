@@ -452,14 +452,15 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   }
 
   /// 让预览中的局部纵坐标尽量落在视口中间
+  ///
+  /// [localY] 是内容内坐标，不需要再叠加当前滚动量。
   void _scrollToLocalY(double localY) {
     final ScrollController scroll = widget.scrollController;
     if (!scroll.hasClients) return;
     final double top = widget.contentPadding
         .resolve(Directionality.of(context))
         .top;
-    final double target =
-        scroll.offset + localY + top - scroll.position.viewportDimension / 2;
+    final double target = localY + top - scroll.position.viewportDimension / 2;
     scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
   }
 

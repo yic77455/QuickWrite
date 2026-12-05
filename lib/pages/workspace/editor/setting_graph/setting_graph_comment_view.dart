@@ -253,6 +253,8 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
             keyword: hit.keyword,
             style: style,
             highlightColor: FindMatchHighlighter.getMatchColor(context),
+            currentColor: FindMatchHighlighter.getCurrentMatchColor(context),
+            currentOccurrence: hit.occurrence,
           )
         : null;
 

@@ -94,9 +94,9 @@ class SettingGraphMarkdownPreviewState
     );
 
     if (hasHighlight) {
+      // 高亮垫在文字下方，避免半透明色块盖住字形
       result = Stack(
         children: [
-          result,
           Positioned.fill(
             child: IgnorePointer(
               child: CustomPaint(
@@ -115,6 +115,7 @@ class SettingGraphMarkdownPreviewState
               ),
             ),
           ),
+          result,
         ],
       );
       _scheduleMeasure();

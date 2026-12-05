@@ -62,6 +62,9 @@ class _SettingGraphOutlinePreviewState
   /// 鼠标悬停的节点键，用于在圆点上显示折叠图标
   String? _hoveredNodeKey;
 
+  /// 构建过程中累计的关键词出现次数，用于定位当前命中项
+  int _occurrenceCursor = 0;
+
   @override
   void initState() {
     super.initState();
@@ -153,6 +156,7 @@ class _SettingGraphOutlinePreviewState
 
   @override
   Widget build(BuildContext context) {
+    _occurrenceCursor = 0;
     final bool showSelf =
         widget.showSelfContent && _hasAttachments(widget.node);
     if (!showSelf && widget.node.children.isEmpty) {
@@ -379,11 +383,12 @@ class _SettingGraphOutlinePreviewState
       );
       from = index + keyword.length;
     }
+    final int currentLocal = _takeCurrentOccurrence(matches.length);
     if (matches.isEmpty) return spans;
     return FindMatchHighlighter.apply(
       spans: spans,
       matches: matches,
-      currentMatchIndex: -1,
+      currentMatchIndex: currentLocal,
       matchColor: FindMatchHighlighter.getMatchColor(context),
       currentMatchColor: FindMatchHighlighter.getCurrentMatchColor(context),
     );
@@ -397,14 +402,26 @@ class _SettingGraphOutlinePreviewState
     TextAlign? textAlign,
   }) {
     final String? keyword = widget.highlightKeyword;
-    final List<TextSpan>? spans = keyword == null || keyword.isEmpty
-        ? null
-        : buildSettingGraphKeywordSpans(
-            text: text,
-            keyword: keyword,
-            style: style,
-            highlightColor: FindMatchHighlighter.getMatchColor(context),
-          );
+    if (keyword == null || keyword.isEmpty) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+        textAlign: textAlign,
+        style: style,
+      );
+    }
+    final int currentLocal = _takeCurrentOccurrence(
+      _countOccurrences(text, keyword),
+    );
+    final List<TextSpan>? spans = buildSettingGraphKeywordSpans(
+      text: text,
+      keyword: keyword,
+      style: style,
+      highlightColor: FindMatchHighlighter.getMatchColor(context),
+      currentColor: FindMatchHighlighter.getCurrentMatchColor(context),
+      currentOccurrence: currentLocal,
+    );
     if (spans == null) {
       return Text(
         text,
@@ -420,6 +437,28 @@ class _SettingGraphOutlinePreviewState
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
       textAlign: textAlign,
     );
+  }
+
+  /// 用本次文本的命中数推进游标，返回当前命中在本段内的索引（无则为 -1）
+  int _takeCurrentOccurrence(int matchCount) {
+    final int target = widget.highlightOccurrence;
+    final int local = target >= _occurrenceCursor &&
+            target < _occurrenceCursor + matchCount
+        ? target - _occurrenceCursor
+        : -1;
+    _occurrenceCursor += matchCount;
+    return local;
+  }
+
+  static int _countOccurrences(String text, String keyword) {
+    int count = 0;
+    int from = 0;
+    while (true) {
+      final int index = text.indexOf(keyword, from);
+      if (index < 0) return count;
+      count++;
+      from = index + keyword.length;
+    }
   }
 
   Widget _buildImage(SettingGraphOutlineNode node) {

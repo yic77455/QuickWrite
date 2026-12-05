@@ -123,6 +123,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   final ValueNotifier<SettingGraphSearchHit?> _searchHit =
       ValueNotifier<SettingGraphSearchHit?>(null);
 
+  /// 当前高亮的来源面板，面板关闭后据此清除高亮
+  SettingGraphSearchHitSource? _searchHitSource;
+
+  /// 工作台状态，用于监听查找替换与全文搜索面板的开关
+  late final WorkspaceProvider _provider;
+
   /// 请求注释卡片进入编辑的信号
   final SettingGraphCommentEditRequest _commentEditRequest =
       SettingGraphCommentEditRequest();
@@ -136,6 +142,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _controller.layout.onMeasured = _handleLayoutMeasured;
     _controller.history.onJump = _handleHistoryJump;
     _controller.addListener(_handleGraphChanged);
+    _provider = context.read<WorkspaceProvider>();
+    _provider.addListener(_syncSearchHitVisibility);
     SettingsService.instance.addListener(_handleSettingsChanged);
     DragCursor.notifier.addListener(_handleDragCursorChanged);
     unawaited(DragCursor.load());
@@ -161,6 +169,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.history.onJump = null;
     _controller.removeListener(_handleGraphChanged);
+    _provider.removeListener(_syncSearchHitVisibility);
     SettingsService.instance.removeListener(_handleSettingsChanged);
     DragCursor.notifier.removeListener(_handleDragCursorChanged);
     _minimapController.dispose();
@@ -343,7 +352,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   // ================= 载入与保存 =================
 
   Future<void> _loadGraph() async {
-    _searchHit.value = null;
+    _clearSearchHit();
     setState(() {
       _isLoading = true;
       _loadError = null;
@@ -668,10 +677,34 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   @override
-  bool revealSearchMatch(SettingGraphSearchHit hit) {
+  bool revealSearchMatch(
+    SettingGraphSearchHit hit,
+    SettingGraphSearchHitSource source,
+  ) {
     if (!revealNode(hit.nodeId)) return false;
+    _searchHitSource = source;
     _searchHit.value = hit;
     return true;
+  }
+
+  void _clearSearchHit() {
+    _searchHitSource = null;
+    _searchHit.value = null;
+  }
+
+  /// 来源面板关闭或清空搜索后，清除卡片上的关键词高亮
+  void _syncSearchHitVisibility() {
+    final SettingGraphSearchHitSource? source = _searchHitSource;
+    if (source == null) return;
+    final bool active = switch (source) {
+      SettingGraphSearchHitSource.findReplace =>
+        _provider.isFindReplaceVisible && _provider.findText.isNotEmpty,
+      SettingGraphSearchHitSource.globalSearch =>
+        _provider.globalSearchQuery.isNotEmpty &&
+            _provider.isRightSidebarExpanded &&
+            _provider.rightSidebarType == RightSidebarType.search,
+    };
+    if (!active) _clearSearchHit();
   }
 
   @override
@@ -774,7 +807,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   void _beginNodeEdit() {
     // 开始编辑后搜索高亮已无意义，避免留下过期位置
-    _searchHit.value = null;
+    _clearSearchHit();
     if (_nodeEditActive) return;
     _nodeEditActive = true;
     _controller.history.beginTransaction();

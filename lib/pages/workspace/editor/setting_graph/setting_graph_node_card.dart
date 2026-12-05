@@ -575,6 +575,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             keyword: hit.keyword,
             style: style,
             highlightColor: FindMatchHighlighter.getMatchColor(context),
+            currentColor: FindMatchHighlighter.getCurrentMatchColor(context),
+            currentOccurrence: hit.occurrence,
           )
         : null;
 
@@ -689,6 +691,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               ),
             ),
             highlightColor: FindMatchHighlighter.getMatchColor(context),
+            currentColor: FindMatchHighlighter.getCurrentMatchColor(context),
+            currentOccurrence: hit.occurrence,
           );
     return _HoverScrollView(
       controller: _contentScrollController,

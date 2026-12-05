@@ -28,6 +28,9 @@ enum SettingGraphSearchField {
   }
 }
 
+/// 关键词高亮的来源，关闭对应面板时据此清除高亮
+enum SettingGraphSearchHitSource { findReplace, globalSearch }
+
 /// 图谱查找命中，[keyword] 为命中的原文，[occurrence] 为所属字段内第几次出现
 class SettingGraphSearchHit {
   const SettingGraphSearchHit({
@@ -44,11 +47,15 @@ class SettingGraphSearchHit {
 }
 
 /// 把 [keyword] 在 [text] 中的所有出现处加上高亮底色，未命中返回 null
+///
+/// [currentOccurrence] 指定哪一次出现是当前命中，用 [currentColor] 区分显示。
 List<TextSpan>? buildSettingGraphKeywordSpans({
   required String text,
   required String keyword,
   required TextStyle style,
   required Color highlightColor,
+  Color? currentColor,
+  int currentOccurrence = -1,
 }) {
   if (keyword.isEmpty) return null;
   final List<int> indices = <int>[];
@@ -63,14 +70,20 @@ List<TextSpan>? buildSettingGraphKeywordSpans({
 
   final List<TextSpan> spans = <TextSpan>[];
   int cursor = 0;
-  for (final int index in indices) {
+  for (int i = 0; i < indices.length; i++) {
+    final int index = indices[i];
     if (index > cursor) {
       spans.add(TextSpan(text: text.substring(cursor, index)));
     }
+    final bool isCurrent = i == currentOccurrence;
     spans.add(
       TextSpan(
         text: keyword,
-        style: style.copyWith(backgroundColor: highlightColor),
+        style: style.copyWith(
+          backgroundColor: isCurrent && currentColor != null
+              ? currentColor
+              : highlightColor,
+        ),
       ),
     );
     cursor = index + keyword.length;
@@ -129,10 +142,13 @@ abstract class SettingGraphSearchHost {
     String replacement,
   );
 
-  /// 定位到命中所在的卡片并高亮关键词
+  /// 定位到命中所在的卡片并高亮关键词，[source] 标明命中来自哪个面板
   ///
   /// 返回 false 表示节点尚未加载完成，调用方可稍后重试。
-  bool revealSearchMatch(SettingGraphSearchHit hit);
+  bool revealSearchMatch(
+    SettingGraphSearchHit hit,
+    SettingGraphSearchHitSource source,
+  );
 
   /// 批量替换时合并为一条撤销记录
   void beginSearchReplaceBatch();
@@ -227,6 +243,7 @@ class SettingGraphFindReplaceTarget implements FindReplaceTarget {
           localStart,
         ),
       ),
+      SettingGraphSearchHitSource.findReplace,
     );
   }
 

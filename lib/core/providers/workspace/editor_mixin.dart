@@ -277,9 +277,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     _findRefreshTimer?.cancel();
     _clearFindMatches();
     _findAnchorOffset = null;
+    _collapseFindSelection();
     // 关闭后将焦点归还给编辑器
     requestEditorFocus();
     notifyListeners();
+  }
+
+  /// 关闭后把查找命中的选区收拢，避免下次打开时又被当成选中文字搜索
+  void _collapseFindSelection() {
+    final target = _currentFindReplaceTarget;
+    final selection = target?.selection;
+    if (target == null || selection == null || !selection.isValid) return;
+    if (selection.isCollapsed) return;
+    target.selection = TextSelection.collapsed(offset: selection.start);
   }
 
   /// 刷新当前标签页的查找结果
@@ -1105,7 +1115,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           field: field,
           keyword: keyword,
         );
-        if (editorState.revealSearchMatch(hit)) return;
+        if (editorState.revealSearchMatch(
+          hit,
+          SettingGraphSearchHitSource.globalSearch,
+        )) {
+          return;
+        }
       } else if (editorState.revealNode(nodeKey)) {
         return;
       }
