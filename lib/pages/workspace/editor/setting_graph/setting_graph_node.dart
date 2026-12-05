@@ -6,6 +6,7 @@ import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
+import 'package:quick_write/shared/widgets/markdown_extensions.dart';
 
 /// 设定图谱节点类型
 enum SettingGraphNodeType {
@@ -51,7 +52,8 @@ const double settingGraphDefaultWidth = 268;
 const double settingGraphDefaultHeight = 180;
 
 /// 图谱文字使用独立的图谱字体设置，字号即卡片正文字号，其余文字按比例派生
-String get settingGraphFontFamily => SettingsService.instance.settingGraphFontFamily;
+String get settingGraphFontFamily =>
+    SettingsService.instance.settingGraphFontFamily;
 
 double get settingGraphFontScale =>
     SettingsService.instance.settingGraphFontSize /
@@ -82,8 +84,8 @@ double settingGraphImageCardHeight({
 }) {
   final double chrome = hasChrome
       ? settingGraphCardHeaderHeight +
-          settingGraphCardDividerHeight +
-          (hasSource ? settingGraphCardFooterHeight : 0)
+            settingGraphCardDividerHeight +
+            (hasSource ? settingGraphCardFooterHeight : 0)
       : 0;
   return chrome + width / aspectRatio;
 }
@@ -115,7 +117,10 @@ final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
       maxHeight: settingGraphNodeMaxHeight,
       resolveHeight: type == SettingGraphNodeType.image
           ? (context) =>
-                settingGraphImageDerivedHeight(context.node, context.node.width) ??
+                settingGraphImageDerivedHeight(
+                  context.node,
+                  context.node.width,
+                ) ??
                 context.node.height
           : null,
       heightForWidth: type == SettingGraphNodeType.image
@@ -149,7 +154,8 @@ GraphNode createSettingGraphNode({
     type: type.value,
     position: position,
     width: width ?? settingGraphDefaultWidth,
-    height: height ??
+    height:
+        height ??
         (type == SettingGraphNodeType.image ? 220 : settingGraphDefaultHeight),
     ports: settingGraphPorts,
     data: <String, Object?>{
@@ -174,7 +180,11 @@ GraphNode createSettingGraphNode({
 String settingGraphNodeTitle(GraphNode node) => node.fieldOr('title', '未命名');
 
 /// 节点正文
-String settingGraphNodeContent(GraphNode node) => node.fieldOr('content', '');
+String settingGraphNodeContent(GraphNode node) {
+  final String? markdown = node.field<String>('contentMarkdown');
+  if (markdown != null) return settingGraphMarkdownToPlainText(markdown);
+  return node.fieldOr('content', '');
+}
 
 /// 文本卡片的 Markdown 原文，老节点按样式区间转换
 String settingGraphNodeContentMarkdown(GraphNode node) {
@@ -221,6 +231,7 @@ String settingGraphEscapeMarkdown(String text) {
         char == '_' ||
         char == '~' ||
         char == '`' ||
+        char == '=' ||
         char == '<' ||
         char == '>' ||
         char == '[' ||
@@ -238,7 +249,7 @@ String settingGraphEscapeMarkdown(String text) {
 String settingGraphMarkdownToPlainText(String markdown) {
   if (markdown.trim().isEmpty) return '';
   final List<md.Node> nodes = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
+    extensionSet: markdownExtensionSet,
   ).parse(markdown);
   final StringBuffer buffer = StringBuffer();
   for (final md.Node node in nodes) {
@@ -246,6 +257,40 @@ String settingGraphMarkdownToPlainText(String markdown) {
     buffer.write(node.textContent);
   }
   return buffer.toString();
+}
+
+/// Markdown 源与纯文本投影的偏移映射
+class SettingGraphMarkdownTextMap {
+  const SettingGraphMarkdownTextMap._(this._offsets);
+
+  /// 长度比纯文本多一，末尾为最后一个匹配字符之后的源偏移
+  final List<int> _offsets;
+
+  /// 纯文本 [start, end) 对应的 Markdown 源区间，不含区间后的标记字符
+  ({int start, int end}) sourceRange(int start, int end) {
+    final int from = _offsets[start];
+    final int to = end <= start ? from : _offsets[end - 1] + 1;
+    return (start: from, end: to < from ? from : to);
+  }
+}
+
+/// 建立纯文本到 Markdown 源的偏移映射，无法对齐时返回 null
+SettingGraphMarkdownTextMap? buildSettingGraphMarkdownTextMap(
+  String markdown, {
+  required String plainText,
+}) {
+  final List<int> offsets = List<int>.filled(plainText.length + 1, 0);
+  int source = 0;
+  for (int i = 0; i < plainText.length; i++) {
+    while (source < markdown.length && markdown[source] != plainText[i]) {
+      source++;
+    }
+    if (source >= markdown.length) return null;
+    offsets[i] = source;
+    source++;
+  }
+  offsets[plainText.length] = source;
+  return SettingGraphMarkdownTextMap._(offsets);
 }
 
 String _legacyContentToMarkdown(GraphNode node) {
@@ -269,10 +314,9 @@ String _legacyMarkdownBody(String text, List<TextStyleRange> ranges) {
     final int end = range.end.clamp(0, text.length);
     if (start < cursor || start >= end || range.flags.isEmpty) continue;
     buffer.write(settingGraphEscapeMarkdown(text.substring(cursor, start)));
-    buffer.write(_legacyMarkdownSegment(
-      text.substring(start, end),
-      range.flags,
-    ));
+    buffer.write(
+      _legacyMarkdownSegment(text.substring(start, end), range.flags),
+    );
     cursor = end;
   }
   buffer.write(settingGraphEscapeMarkdown(text.substring(cursor)));
@@ -408,10 +452,7 @@ Color settingGraphNodeDefaultCardColor(
     SettingGraphNodeType.chapter => 0.035,
     SettingGraphNodeType.image => 0,
   };
-  return Color.alphaBlend(
-    accent.withValues(alpha: alpha),
-    colorScheme.surface,
-  );
+  return Color.alphaBlend(accent.withValues(alpha: alpha), colorScheme.surface);
 }
 
 /// 卡片预设底色：低饱和、深色文字反差充足，适合承载正文内容

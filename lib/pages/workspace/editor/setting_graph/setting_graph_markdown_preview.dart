@@ -3,155 +3,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:markdown/markdown.dart' as md;
-import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/url_opener.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_node.dart';
-
-/// 把 <u>、<mark>、<span style="color/background-color"> 解析成带样式节点
-class SettingGraphHtmlInlineSyntax extends md.InlineSyntax {
-  SettingGraphHtmlInlineSyntax()
-    : super(
-        r'<u>(.*?)</u>|<mark>(.*?)</mark>|<span\s+style\s*=\s*["\x27]?([^>"\x27]*)["\x27]?\s*>(.*?)</span>',
-        startCharacter: 0x3C,
-        caseSensitive: false,
-      );
-
-  static final RegExp _fgPattern = RegExp(
-    r'(?:^|;)\s*color\s*:\s*#([0-9a-fA-F]{6})',
-  );
-  static final RegExp _bgPattern = RegExp(
-    r'(?:^|;)\s*background(?:-color)?\s*:\s*#([0-9a-fA-F]{6})',
-  );
-  static final md.Document _innerDocument = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
-  );
-
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
-    final String? underline = match.group(1);
-    final String? mark = match.group(2);
-    if (underline != null) {
-      parser.addNode(md.Element('u', _innerDocument.parseInline(underline)));
-      return true;
-    }
-    if (mark != null) {
-      parser.addNode(md.Element('mark', _innerDocument.parseInline(mark)));
-      return true;
-    }
-
-    final String? style = match.group(3);
-    final String? content = match.group(4);
-    if (style == null || content == null) return false;
-    final String? foreground = _colorOf(_fgPattern, style);
-    final String? background = _colorOf(_bgPattern, style);
-    if (foreground == null && background == null) {
-      parser.addNode(md.Text(match.group(0)!));
-      return true;
-    }
-
-    List<md.Node> children = _innerDocument.parseInline(content);
-    if (foreground != null) {
-      children = <md.Node>[md.Element('qw-fg-$foreground', children)];
-    }
-    if (background != null) {
-      children = <md.Node>[md.Element('qw-bg-$background', children)];
-    }
-    parser.addNode(children.single);
-    return true;
-  }
-
-  static String? _colorOf(RegExp pattern, String style) =>
-      pattern.firstMatch(style)?.group(1)?.toUpperCase();
-}
-
-/// ==高亮== 简写，转成 mark 节点
-class SettingGraphHighlightSyntax extends md.InlineSyntax {
-  SettingGraphHighlightSyntax()
-    : super(r'==(.*?)==', startCharacter: 0x3D, caseSensitive: false);
-
-  static final md.Document _innerDocument = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
-  );
-
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
-    final String? content = match.group(1);
-    if (content == null) return false;
-    parser.addNode(md.Element('mark', _innerDocument.parseInline(content)));
-    return true;
-  }
-}
-
-/// 用 builders 给自定义行内标签加样式，避免 styleSheet 动态条目在 merge 时丢失
-class _SettingGraphInlineStyleBuilder extends MarkdownElementBuilder {
-  _SettingGraphInlineStyleBuilder();
-
-  static const String _fgPrefix = 'qw-fg-';
-  static const String _bgPrefix = 'qw-bg-';
-
-  @override
-  Widget? visitElementAfterWithContext(
-    BuildContext context,
-    md.Element element,
-    TextStyle? preferredStyle,
-    TextStyle? parentStyle,
-  ) {
-    final TextStyle base =
-        parentStyle ??
-        preferredStyle ??
-        const TextStyle(fontSize: 13, height: 1.55);
-    return RichText(text: _span(element, base), textAlign: TextAlign.start);
-  }
-
-  InlineSpan _span(md.Node node, TextStyle style) {
-    if (node is md.Text) return TextSpan(text: node.text, style: style);
-    if (node is! md.Element) {
-      return TextSpan(text: node.textContent, style: style);
-    }
-    final TextStyle next = _applyTag(node.tag, style);
-    return TextSpan(
-      style: next,
-      children: [
-        for (final md.Node child in node.children ?? const <md.Node>[])
-          _span(child, next),
-      ],
-    );
-  }
-
-  TextStyle _applyTag(String tag, TextStyle style) {
-    switch (tag) {
-      case 'u':
-        return style.copyWith(decoration: TextDecoration.underline);
-      case 'mark':
-        return style.copyWith(
-          backgroundColor: Colors.amber.withValues(alpha: 0.45),
-        );
-      case 'strong':
-        return style.copyWith(fontWeight: FontWeight.bold);
-      case 'em':
-        return style.copyWith(fontStyle: FontStyle.italic);
-      case 'del':
-        return style.copyWith(decoration: TextDecoration.lineThrough);
-      case 'code':
-        return style.copyWith(fontFamily: 'monospace');
-      default:
-        if (tag.startsWith(_fgPrefix)) {
-          return style.copyWith(
-            color: ColorUtils.parseHex('#${tag.substring(_fgPrefix.length)}'),
-          );
-        }
-        if (tag.startsWith(_bgPrefix)) {
-          return style.copyWith(
-            backgroundColor: ColorUtils.parseHex(
-              '#${tag.substring(_bgPrefix.length)}',
-            ),
-          );
-        }
-        return style;
-    }
-  }
-}
+import 'package:quick_write/shared/widgets/markdown_extensions.dart';
 
 /// 文本卡片的 Markdown 预览
 class SettingGraphMarkdownPreview extends StatefulWidget {
@@ -175,16 +29,6 @@ class SettingGraphMarkdownPreview extends StatefulWidget {
 
 class SettingGraphMarkdownPreviewState
     extends State<SettingGraphMarkdownPreview> {
-  static final md.ExtensionSet _extensionSet = md.ExtensionSet(
-    md.ExtensionSet.gitHubFlavored.blockSyntaxes,
-    <md.InlineSyntax>[
-      SettingGraphHtmlInlineSyntax(),
-      SettingGraphHighlightSyntax(),
-      ...md.ExtensionSet.gitHubFlavored.inlineSyntaxes,
-    ],
-  );
-  static final RegExp _hexColorPattern = RegExp(r'#([0-9a-fA-F]{6})');
-
   Widget? _cached;
   String? _cachedSource;
   ThemeData? _cachedTheme;
@@ -213,8 +57,8 @@ class SettingGraphMarkdownPreviewState
         data: widget.source,
         selectable: false,
         styleSheet: sheet,
-        extensionSet: _extensionSet,
-        builders: _buildElementBuilders(),
+        extensionSet: markdownExtensionSet,
+        builders: markdownBuilders(widget.source),
         onTapLink: (_, String? href, _) {
           if (href != null) unawaited(UrlOpener.open(href));
         },
@@ -415,19 +259,6 @@ class SettingGraphMarkdownPreviewState
           blockquote: style(13),
         );
     return sheet;
-  }
-
-  Map<String, MarkdownElementBuilder> _buildElementBuilders() {
-    final _SettingGraphInlineStyleBuilder builder =
-        _SettingGraphInlineStyleBuilder();
-    final Map<String, MarkdownElementBuilder> builders =
-        <String, MarkdownElementBuilder>{'u': builder, 'mark': builder};
-    for (final Match match in _hexColorPattern.allMatches(widget.source)) {
-      final String hex = match.group(1)!.toUpperCase();
-      builders['qw-fg-$hex'] = builder;
-      builders['qw-bg-$hex'] = builder;
-    }
-    return builders;
   }
 }
 

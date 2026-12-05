@@ -6,6 +6,7 @@ import 'package:quick_write/core/utils/file_explorer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/url_opener.dart';
+import 'package:quick_write/shared/widgets/markdown_extensions.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 检查更新对话框
@@ -421,6 +422,8 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
           data: markdown,
           selectable: false,
           styleSheet: styleSheet,
+          extensionSet: markdownExtensionSet,
+          builders: markdownBuilders(markdown),
           onTapLink: (_, href, _) {
             if (href != null) UrlOpener.open(href);
           },

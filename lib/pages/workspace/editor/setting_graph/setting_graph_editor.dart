@@ -515,8 +515,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       case SettingGraphNodeType.chapter:
         // 与正文卡片一致的行高
         final TextStyle style = settingGraphTextStyle(
-          (Theme.of(context).textTheme.bodySmall ?? const TextStyle())
-              .copyWith(height: 1.55),
+          (Theme.of(context).textTheme.bodySmall ?? const TextStyle()).copyWith(
+            height: 1.55,
+          ),
         );
         return settingGraphAutoSizeForText(style, result.content);
       case SettingGraphNodeType.setting:
@@ -547,9 +548,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
     final String filePath = provider.getSettingItemFilePath(item);
     if (filePath.isEmpty) return null;
-    final SettingGraphOutlineNode? document = await SettingGraphOutlineData.read(
-      filePath,
-    );
+    final SettingGraphOutlineNode? document =
+        await SettingGraphOutlineData.read(filePath);
     if (document == null) return null;
     if (result.type == SettingGraphNodeType.setting) return document;
 
@@ -584,11 +584,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final String plainText = settingGraphMarkdownToPlainText(markdown);
     _controller.updateNode(
       node.id,
-      (current) => settingGraphNodeWithMarkdownContent(
-        current,
-        markdown,
-        plainText,
-      ),
+      (current) =>
+          settingGraphNodeWithMarkdownContent(current, markdown, plainText),
     );
   }
 
@@ -629,10 +626,31 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       case SettingGraphSearchField.textContent:
         final String oldText = settingGraphNodeContent(node);
         if (start < 0 || end > oldText.length) return false;
-        final String newText = oldText.replaceRange(start, end, replacement);
+        final String markdown = settingGraphNodeContentMarkdown(node);
+        final SettingGraphMarkdownTextMap? map =
+            buildSettingGraphMarkdownTextMap(markdown, plainText: oldText);
+        if (map == null) {
+          final String newText = oldText.replaceRange(start, end, replacement);
+          _controller.updateNode(
+            node.id,
+            (current) => settingGraphNodeWithPlainContent(current, newText),
+          );
+          return true;
+        }
+        final ({int start, int end}) range = map.sourceRange(start, end);
+        final String newMarkdown = markdown.replaceRange(
+          range.start,
+          range.end,
+          settingGraphEscapeMarkdown(replacement),
+        );
+        final String newPlain = settingGraphMarkdownToPlainText(newMarkdown);
         _controller.updateNode(
           node.id,
-          (current) => settingGraphNodeWithPlainContent(current, newText),
+          (current) => settingGraphNodeWithMarkdownContent(
+            current,
+            newMarkdown,
+            newPlain,
+          ),
         );
         return true;
       case SettingGraphSearchField.comment:
@@ -809,8 +827,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           onTap: () => _removePort(port),
         ),
       ],
-      NodeMenuConnectionTarget(:final connection) =>
-        _connectionMenuItems(defaults, connection),
+      NodeMenuConnectionTarget(:final connection) => _connectionMenuItems(
+        defaults,
+        connection,
+      ),
     };
 
     ContextMenu.showMenuAt(
@@ -1077,7 +1097,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           label: OutlineColorSwatchMenu(
             scene: CustomColorCacheService.sceneSettingGraphCard,
             presetSwatches: settingGraphCardColorPresets,
-            pickerInitialColor: current ?? Theme.of(context).colorScheme.surface,
+            pickerInitialColor:
+                current ?? Theme.of(context).colorScheme.surface,
             currentColor: current,
             enabled: true,
             pickerTitle: '自定义卡片颜色',
@@ -2103,7 +2124,8 @@ class _SettingGraphOpacitySlider extends StatefulWidget {
       _SettingGraphOpacitySliderState();
 }
 
-class _SettingGraphOpacitySliderState extends State<_SettingGraphOpacitySlider> {
+class _SettingGraphOpacitySliderState
+    extends State<_SettingGraphOpacitySlider> {
   late double _value = widget.readValue();
   bool _dragging = false;
 
