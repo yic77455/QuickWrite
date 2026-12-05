@@ -44,6 +44,10 @@ const List<NodePort> settingGraphPorts = [
   NodePort.output(id: settingGraphOutputPort),
 ];
 
+/// 卡片默认宽高
+const double settingGraphDefaultWidth = 268;
+const double settingGraphDefaultHeight = 180;
+
 /// 卡片标题栏、分隔线与来源栏的固定高度
 const double settingGraphCardHeaderHeight = 46;
 const double settingGraphCardDividerHeight = 1;
@@ -87,7 +91,7 @@ final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
   for (final type in SettingGraphNodeType.values)
     NodeDefinition(
       type: type.value,
-      defaultWidth: 268,
+      defaultWidth: settingGraphDefaultWidth,
       resizable: true,
       minWidth: 220,
       maxWidth: 760,
@@ -127,8 +131,9 @@ GraphNode createSettingGraphNode({
     id: id,
     type: type.value,
     position: position,
-    width: width ?? 268,
-    height: height ?? (type == SettingGraphNodeType.image ? 220 : 180),
+    width: width ?? settingGraphDefaultWidth,
+    height: height ??
+        (type == SettingGraphNodeType.image ? 220 : settingGraphDefaultHeight),
     ports: settingGraphPorts,
     data: <String, Object?>{
       'title': title,

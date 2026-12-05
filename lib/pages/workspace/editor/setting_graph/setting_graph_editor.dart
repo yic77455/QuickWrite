@@ -1533,6 +1533,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
               commentBuilder: _buildComment,
               // 左键拖动画布，Shift+左键框选；中键、右键也能拖动画布
               canvasDragBehavior: CanvasDragBehavior.pan,
+              // 拖动热区由卡片自身标出，文本区不参与拖动
+              useHostDragHandles: true,
               dragCursor: _dragCursor,
               // 右下角留给缩放控件，导航面板移到右上角
               minimap: settings.settingGraphMinimapEnabled

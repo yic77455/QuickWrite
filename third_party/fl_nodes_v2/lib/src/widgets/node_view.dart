@@ -25,6 +25,111 @@ const Set<PointerDeviceKind> canvasDragDevices = <PointerDeviceKind>{
   PointerDeviceKind.unknown,
 };
 
+/// 由宿主标出的节点拖动热区。
+///
+/// 只有包在 [NodeDragHandle] 里的区域才会启动节点拖动；其余区域不参与
+/// 拖动竞技场，文本选择和滚动照常工作。需要 [NodeEditor.useHostDragHandles]。
+class NodeDragHandle extends StatelessWidget {
+  const NodeDragHandle({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final NodeDragScope? scope = NodeDragScope.maybeOf(context);
+    assert(
+      scope != null,
+      'NodeDragHandle must be placed inside a node body built by NodeEditor',
+    );
+    final NodeDragScope drag = scope ?? NodeDragScope.noop;
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        supportedDevices: canvasDragDevices,
+        onPanStart: (details) {
+          final keyboard = HardwareKeyboard.instance;
+          drag.startDrag(
+            details.globalPosition,
+            keyboard.isShiftPressed ||
+                keyboard.isControlPressed ||
+                keyboard.isMetaPressed,
+          );
+        },
+        onPanUpdate: (details) => drag.updateDrag(details.globalPosition),
+        onPanEnd: (_) => drag.endDrag(),
+        onPanCancel: drag.endDrag,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// 把节点拖动回调传给卡片内的 [NodeDragHandle]。
+class NodeDragScope extends InheritedWidget {
+  const NodeDragScope({
+    super.key,
+    required this.startDrag,
+    required this.updateDrag,
+    required this.endDrag,
+    required super.child,
+  });
+
+  final void Function(Offset globalPosition, bool additive) startDrag;
+  final void Function(Offset globalPosition) updateDrag;
+  final VoidCallback endDrag;
+
+  static NodeDragScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NodeDragScope>();
+
+  static const NodeDragScope noop = NodeDragScope(
+    startDrag: _noopStart,
+    updateDrag: _noopUpdate,
+    endDrag: _noopEnd,
+    child: SizedBox.shrink(),
+  );
+
+  static void _noopStart(Offset position, bool additive) {}
+  static void _noopUpdate(Offset position) {}
+  static void _noopEnd() {}
+
+  @override
+  bool updateShouldNotify(NodeDragScope oldWidget) => false;
+}
+
+/// 宿主接管拖动后，缩放手柄仍需自己的拖动识别。
+class _NodeResizeHandle extends StatelessWidget {
+  const _NodeResizeHandle({
+    required this.onStart,
+    required this.onUpdate,
+    required this.onEnd,
+    required this.child,
+  });
+
+  final void Function(Offset globalPosition) onStart;
+  final void Function(Offset globalPosition) onUpdate;
+  final VoidCallback onEnd;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        supportedDevices: canvasDragDevices,
+        onPanStart: (details) => onStart(details.globalPosition),
+        onPanUpdate: (details) => onUpdate(details.globalPosition),
+        onPanEnd: (_) => onEnd(),
+        onPanCancel: onEnd,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Interaction state handed to the host's node builder.
 @immutable
 class NodeRenderState {
@@ -114,6 +219,7 @@ class NodeView extends StatefulWidget {
     required this.onDragEnd,
     this.draggingCursor = SystemMouseCursors.grabbing,
     this.resizable = false,
+    this.useHostDragHandles = false,
     this.onResizeStart,
     this.onResizeUpdate,
     this.onResizeEnd,
@@ -155,6 +261,9 @@ class NodeView extends StatefulWidget {
 
   /// Whether the bottom-right corner is a resize grip; see [resizeGripSize].
   final bool resizable;
+
+  /// Let the host's [NodeDragHandle] regions decide where a drag starts.
+  final bool useHostDragHandles;
 
   /// The resize gesture, reported in global pixels the way a drag is.
   ///
@@ -281,14 +390,31 @@ class _NodeViewState extends State<NodeView> {
     );
   }
 
+  Widget _buildResizeGrip(NodeRenderState state) {
+    final Widget grip = MouseRegion(
+      cursor: SystemMouseCursors.resizeUpLeftDownRight,
+      hitTestBehavior: HitTestBehavior.translucent,
+      child: state.isHovered || state.isSelected
+          ? CornerGrip(color: widget.theme.selectionColor)
+          : const SizedBox.square(dimension: NodeView.resizeGripSize),
+    );
+    if (!widget.useHostDragHandles) return grip;
+    return _NodeResizeHandle(
+      onStart: (at) => widget.onResizeStart?.call(at),
+      onUpdate: (at) => widget.onResizeUpdate?.call(at),
+      onEnd: () => widget.onResizeEnd?.call(),
+      child: grip,
+    );
+  }
+
   Widget _buildContent(
     BuildContext context,
     GraphNode node,
     NodeRenderState state,
   ) {
-    // The pan recogniser is registered whenever there is anything a pan
-    // could mean, and the handlers decide which from where the press landed.
-    final pans = node.draggable || _resizable;
+    // Host drag handles own the gesture; otherwise the whole card is the pan
+    // area and the handlers decide from where the press landed.
+    final pans = (node.draggable || _resizable) && !widget.useHostDragHandles;
     final floor = node.minHeight;
     // A declared height is stretched to the floor outright, so the host's
     // body is built to the whole box and can fill it. A measured one is
@@ -314,10 +440,22 @@ class _NodeViewState extends State<NodeView> {
         child: body,
       );
     }
+    if (widget.useHostDragHandles) {
+      body = NodeDragScope(
+        startDrag: (at, additive) {
+          if (widget.node.draggable) widget.onDragStart(at, additive);
+        },
+        updateDrag: widget.onDragUpdate,
+        endDrag: widget.onDragEnd,
+        child: body,
+      );
+    }
 
     return MouseRegion(
       cursor: widget.isDragging
           ? widget.draggingCursor
+          : widget.useHostDragHandles
+          ? SystemMouseCursors.basic
           : node.draggable
           ? SystemMouseCursors.grab
           : SystemMouseCursors.basic,
@@ -352,15 +490,7 @@ class _NodeViewState extends State<NodeView> {
                   Positioned(
                     right: 0,
                     bottom: 0,
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.resizeUpLeftDownRight,
-                      hitTestBehavior: HitTestBehavior.translucent,
-                      child: state.isHovered || state.isSelected
-                          ? CornerGrip(color: widget.theme.selectionColor)
-                          : const SizedBox.square(
-                              dimension: NodeView.resizeGripSize,
-                            ),
-                    ),
+                    child: _buildResizeGrip(state),
                   ),
                 ],
               )

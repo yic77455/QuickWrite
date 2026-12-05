@@ -87,6 +87,7 @@ class NodeEditor extends StatefulWidget {
     this.theme,
     this.dragCursor = SystemMouseCursors.grabbing,
     this.canvasDragBehavior = CanvasDragBehavior.marquee,
+    this.useHostDragHandles = false,
     this.enableKeyboardShortcuts = true,
     this.autofocus = true,
     this.zoomSensitivity = 0.0022,
@@ -135,6 +136,10 @@ class NodeEditor extends StatefulWidget {
   final MouseCursor dragCursor;
 
   final CanvasDragBehavior canvasDragBehavior;
+
+  /// Let [NodeDragHandle] regions inside node bodies decide where a drag
+  /// starts; without it the whole card is draggable.
+  final bool useHostDragHandles;
 
   /// Delete, undo/redo, select-all, escape and arrow-key nudging.
   final bool enableKeyboardShortcuts;
@@ -3029,6 +3034,7 @@ class _NodeSlot {
   NodeWidgetBuilder? _builder;
   bool _hasDoubleTap = false;
   bool _hasSecondaryTap = false;
+  bool _useHostDragHandles = false;
   MouseCursor? _draggingCursor;
   Widget? _view;
 
@@ -3107,7 +3113,8 @@ class _NodeSlot {
         // whole canvas every time one wire was drawn.
         identical(_connected, connected) &&
         _hasDoubleTap == hasDoubleTap &&
-        _hasSecondaryTap == hasSecondaryTap) {
+        _hasSecondaryTap == hasSecondaryTap &&
+        _useHostDragHandles == editor.widget.useHostDragHandles) {
       return cached;
     }
 
@@ -3120,6 +3127,7 @@ class _NodeSlot {
     _builder = builder;
     _hasDoubleTap = hasDoubleTap;
     _hasSecondaryTap = hasSecondaryTap;
+    _useHostDragHandles = editor.widget.useHostDragHandles;
     _draggingCursor = draggingCursor;
 
     return _view = RepaintBoundary(
@@ -3132,6 +3140,7 @@ class _NodeSlot {
         draggingCursor: draggingCursor,
         isConnectionTarget: isTarget,
         connectedPorts: connected,
+        useHostDragHandles: editor.widget.useHostDragHandles,
         onContentSized: _onContentSized,
         onTap: _onTap,
         onDoubleTap: hasDoubleTap ? _onDoubleTap : null,

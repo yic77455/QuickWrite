@@ -189,19 +189,21 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
       NodeEditorScope.of(context).theme.background,
     );
 
-    return Material(
-      color: palette.fill,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(_radius),
-        side: BorderSide(color: palette.edge),
-      ),
-      child: Padding(
-        padding: _padding,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: _minHeight),
-          child: _isEditing
-              ? _buildField(context, palette)
-              : _buildText(context, palette),
+    return NodeDragHandle(
+      child: Material(
+        color: palette.fill,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(_radius),
+          side: BorderSide(color: palette.edge),
+        ),
+        child: Padding(
+          padding: _padding,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: _minHeight),
+            child: _isEditing
+                ? _buildField(context, palette)
+                : _buildText(context, palette),
+          ),
         ),
       ),
     );

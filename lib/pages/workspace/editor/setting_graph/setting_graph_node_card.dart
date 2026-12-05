@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/clean_scroll.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -12,6 +13,9 @@ import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_outline_preview.dart';
 import 'setting_graph_text_editor.dart';
+
+/// 隐藏标题栏时保留的拖动条高度
+const double settingGraphDragGripHeight = 18;
 
 /// 设定图谱节点卡片
 class SettingGraphNodeCard extends StatefulWidget {
@@ -193,6 +197,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final String sourceLabel = settingGraphNodeSourceLabel(widget.node);
     final Color? customColor = settingGraphNodeCardColor(widget.node);
     final double opacity = settingGraphNodeOpacity(widget.node);
+    final bool isMobile = PlatformCapabilities.isMobile;
+    final bool isTextCard = type == SettingGraphNodeType.text;
+    // 移动端只从标题区拖动；桌面文本卡片从标题与底部来源区拖动，其余整卡可拖
+    final bool limitedDragZones = isMobile || isTextCard;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -207,6 +215,17 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           builder: (cardContext) {
             final ColorScheme scheme = Theme.of(cardContext).colorScheme;
             Widget body = _buildBody(cardContext, type, accent);
+            Widget header = _buildHeader(cardContext, type, accent);
+            if (limitedDragZones && !chromeHidden) {
+              header = NodeDragHandle(child: header);
+            }
+            Widget? footer;
+            if (!chromeHidden && sourceLabel.isNotEmpty) {
+              footer = _buildSource(cardContext, accent, sourceLabel);
+              if (isTextCard && !isMobile) {
+                footer = NodeDragHandle(child: footer);
+              }
+            }
             if (widget.onContentDoubleTap != null) {
               body = Listener(
                 behavior: HitTestBehavior.translucent,
@@ -247,15 +266,15 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (!chromeHidden) ...[
-                    _buildHeader(cardContext, type, accent),
+                    header,
                     Divider(
                       height: settingGraphCardDividerHeight,
                       color: scheme.outlineVariant.withValues(alpha: 0.45),
                     ),
-                  ],
+                  ] else if (limitedDragZones)
+                    NodeDragHandle(child: _buildDragGrip(cardContext)),
                   Expanded(child: body),
-                  if (!chromeHidden && sourceLabel.isNotEmpty)
-                    _buildSource(cardContext, accent, sourceLabel),
+                  ?footer,
                 ],
               ),
             );
@@ -280,8 +299,27 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         }
         if (opacity < 1) card = Opacity(opacity: opacity, child: card);
 
-        return SizedBox(height: height, child: card);
+        Widget result = SizedBox(height: height, child: card);
+        if (!limitedDragZones) result = NodeDragHandle(child: result);
+        return result;
       },
+    );
+  }
+
+  Widget _buildDragGrip(BuildContext context) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: settingGraphDragGripHeight,
+      child: Center(
+        child: Container(
+          width: 32,
+          height: 3,
+          decoration: BoxDecoration(
+            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+      ),
     );
   }
 

@@ -2,20 +2,33 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
+import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 
 /// 引入内容时卡片自适应的宽高上限，超出部分由内容区滚动展示
 const double settingGraphAutoMaxWidth = 420;
 const double settingGraphAutoMaxHeight = 640;
 
-const double _minWidth = 220;
 const double _minHeight = 140;
 
-/// 标题栏、来源栏与内容区合计占用的高度
-const double _cardChromeHeight = 96;
+/// 标题栏、分隔线与来源栏合计占用的高度
+const double _cardChromeHeight =
+    settingGraphCardHeaderHeight +
+    settingGraphCardDividerHeight +
+    settingGraphCardFooterHeight;
 
 /// 内容区左右内边距合计
 const double _bodyHorizontalPadding = 24;
+
+/// 正文与大纲内容区的上下内边距
+const double _textBodyPadding = 18;
+const double _outlineBodyPadding = 16;
+
+/// 卡片需要的高度超过约两个默认卡片高度时开始加宽
+const double _widenHeight = settingGraphDefaultHeight * 2;
+
+/// 每次加宽的步长
+const double _widthStep = 40;
 
 // 以下排版参数与 SettingGraphOutlinePreview 保持一致
 const double _previewFontSize = 12.5;
@@ -29,33 +42,20 @@ const double _noteFontSize = 11.5;
 const double _noteLineHeight = 1.45;
 const int _noteMaxLines = 4;
 const double _attachmentGap = 5;
-const double _imageMaxWidth = 150;
 const double _imageMaxHeight = 110;
 
-/// 纯文本卡片的自适应尺寸：宽度取最长行，高度按最终宽度换行后计算
+/// 纯文本卡片的自适应尺寸
 Size settingGraphAutoSizeForText(TextStyle style, String content) {
   final String text = content.trim();
-  if (text.isEmpty) return const Size(_minWidth, _minHeight);
+  if (text.isEmpty) return const Size(settingGraphDefaultWidth, _minHeight);
 
-  double widest = 0;
-  for (final String line in text.split('\n')) {
-    if (line.isEmpty) continue;
-    widest = math.max(widest, _measure(line, style).width);
-  }
-
-  final double width = (widest + _bodyHorizontalPadding)
-      .clamp(_minWidth, settingGraphAutoMaxWidth)
-      .toDouble();
-  final double textHeight = _measure(
-    text,
-    style,
-    maxWidth: width - _bodyHorizontalPadding,
-  ).height;
-  return Size(
-    width,
-    (textHeight + _cardChromeHeight)
-        .clamp(_minHeight, settingGraphAutoMaxHeight)
-        .toDouble(),
+  return _fitSize(
+    bodyPadding: _textBodyPadding,
+    contentHeightAt: (width) => _measure(
+      text,
+      style,
+      maxWidth: width - _bodyHorizontalPadding,
+    ).height,
   );
 }
 
@@ -64,20 +64,36 @@ Size settingGraphAutoSizeForOutline(
   SettingGraphOutlineNode node, {
   required bool showSelfContent,
 }) {
-  final double width = (_intrinsicWidth(node, showSelfContent) +
-          _bodyHorizontalPadding)
-      .clamp(_minWidth, settingGraphAutoMaxWidth)
-      .toDouble();
-  final double textWidth = width - _bodyHorizontalPadding;
-  double contentHeight = showSelfContent
-      ? _attachmentsHeight(node, textWidth)
-      : 0;
-  contentHeight += _nodesHeight(node.children, 0, textWidth);
+  return _fitSize(
+    bodyPadding: _outlineBodyPadding,
+    contentHeightAt: (width) {
+      final double textWidth = width - _bodyHorizontalPadding;
+      double height = showSelfContent
+          ? _attachmentsHeight(node, textWidth)
+          : 0;
+      return height + _nodesHeight(node.children, 0, textWidth);
+    },
+  );
+}
+
+/// 从默认宽度开始逐级加宽，直到所需高度落回阈值内或达到宽度上限
+Size _fitSize({
+  required double bodyPadding,
+  required double Function(double width) contentHeightAt,
+}) {
+  double width = settingGraphDefaultWidth;
+  double contentHeight = contentHeightAt(width);
+  double totalHeight = contentHeight + _cardChromeHeight + bodyPadding;
+
+  while (width < settingGraphAutoMaxWidth && totalHeight > _widenHeight) {
+    width = math.min(width + _widthStep, settingGraphAutoMaxWidth);
+    contentHeight = contentHeightAt(width);
+    totalHeight = contentHeight + _cardChromeHeight + bodyPadding;
+  }
+
   return Size(
     width,
-    (contentHeight + _cardChromeHeight)
-        .clamp(_minHeight, settingGraphAutoMaxHeight)
-        .toDouble(),
+    totalHeight.clamp(_minHeight, settingGraphAutoMaxHeight).toDouble(),
   );
 }
 
@@ -105,28 +121,6 @@ TextStyle _cellStyle(int headingLevel) => TextStyle(
   fontSize: _noteFontSize + outlineHeadingFontOffset(headingLevel),
   height: 1.35,
 );
-
-/// 内容区的理想宽度：取所有文本与附加内容中最宽的一项
-double _intrinsicWidth(SettingGraphOutlineNode root, bool showSelfContent) {
-  double widest = showSelfContent ? _attachmentsWidth(root) : 0;
-
-  void visit(List<SettingGraphOutlineNode> nodes, int depth) {
-    for (final node in nodes) {
-      final double indent = depth * _previewIndent + _previewTextLeft;
-      if (node.text.isNotEmpty) {
-        widest = math.max(
-          widest,
-          indent + _measure(node.text, _outlineStyle(node.headingLevel)).width,
-        );
-      }
-      widest = math.max(widest, indent + _attachmentsWidth(node));
-      visit(node.children, depth + 1);
-    }
-  }
-
-  visit(root.children, 0);
-  return widest;
-}
 
 double _nodesHeight(
   List<SettingGraphOutlineNode> nodes,
@@ -166,18 +160,6 @@ double _nodeHeight(
       _nodesHeight(node.children, depth + 1, maxWidth);
 }
 
-double _attachmentsWidth(SettingGraphOutlineNode node) {
-  double widest = 0;
-  if (node.imagePath.isNotEmpty) widest = _imageMaxWidth;
-  if (node.note.isNotEmpty) {
-    widest = math.max(widest, _measure(node.note, _noteStyle).width);
-  }
-  if (node.table != null) {
-    widest = math.max(widest, _tableWidth(node.table!));
-  }
-  return widest;
-}
-
 double _attachmentsHeight(SettingGraphOutlineNode node, double maxWidth) {
   double height = 0;
   if (node.imagePath.isNotEmpty) height += _imageMaxHeight + _attachmentGap;
@@ -193,14 +175,6 @@ double _attachmentsHeight(SettingGraphOutlineNode node, double maxWidth) {
   }
   if (node.table != null) height += _tableHeight(node.table!, maxWidth);
   return height;
-}
-
-/// 表格列宽固定时取总和，否则按每列最小可读宽度估算
-double _tableWidth(OutlineTableData table) {
-  if (table.columnWidths.length == table.columnCount) {
-    return table.columnWidths.fold(0.0, (sum, width) => sum + width);
-  }
-  return table.columnCount * 60.0;
 }
 
 double _tableHeight(OutlineTableData table, double maxWidth) {

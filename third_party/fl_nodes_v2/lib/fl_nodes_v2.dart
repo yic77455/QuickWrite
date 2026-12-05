@@ -183,4 +183,5 @@ export 'src/widgets/node_editor.dart'
 export 'src/widgets/group_name_editor.dart' show showGroupNameEditor;
 export 'src/widgets/node_description_dialog.dart' show showNodeDescription;
 export 'src/widgets/node_editor_scope.dart' show NodeEditorScope;
-export 'src/widgets/node_view.dart' show NodeRenderState, NodeWidgetBuilder;
+export 'src/widgets/node_view.dart'
+    show NodeDragHandle, NodeDragScope, NodeRenderState, NodeWidgetBuilder;
