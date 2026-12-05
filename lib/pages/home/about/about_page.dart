@@ -98,7 +98,6 @@ class AboutPage extends StatelessWidget {
     (name: 'html', license: 'MIT'),
     (name: 'win32', license: 'BSD-3-Clause'),
     (name: 'custom_mouse_cursor', license: 'Apache-2.0'),
-    // 本地 fork 的设定图谱画布，源码位于 third_party/fl_nodes_v2
     (name: 'fl_nodes_v2', license: 'MIT'),
     // 安卓端通过 FileProvider 拉起安装包所依赖的原生库
     (name: 'androidx.core', license: 'Apache-2.0'),

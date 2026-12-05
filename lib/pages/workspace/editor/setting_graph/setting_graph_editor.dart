@@ -32,6 +32,7 @@ import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
 import 'setting_graph_outline_data.dart';
+import 'setting_graph_search.dart';
 import 'setting_graph_settings_card.dart';
 import 'setting_graph_text_editor.dart';
 
@@ -42,6 +43,7 @@ class SettingGraphEditor extends StatefulWidget {
     required this.filePath,
     required this.title,
     this.onContentChanged,
+    this.onContentLoaded,
     this.onNodeCountChanged,
     this.onSave,
   });
@@ -55,6 +57,9 @@ class SettingGraphEditor extends StatefulWidget {
   /// 图谱内容变化回调
   final VoidCallback? onContentChanged;
 
+  /// 图谱载入完成回调，供外部等待内容就绪（如全文搜索跳转）
+  final VoidCallback? onContentLoaded;
+
   /// 节点数量变化回调，用于状态栏显示
   final ValueChanged<int>? onNodeCountChanged;
 
@@ -66,7 +71,8 @@ class SettingGraphEditor extends StatefulWidget {
 }
 
 /// 图谱编辑器状态，对外提供保存与撤销重做入口
-class SettingGraphEditorState extends State<SettingGraphEditor> {
+class SettingGraphEditorState extends State<SettingGraphEditor>
+    implements SettingGraphSearchHost {
   late final NodeEditorController _controller;
 
   Size _viewportSize = Size.zero;
@@ -354,6 +360,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         _needInitialFit = prepared.viewport == null;
       });
       _scheduleInitialFit();
+      widget.onContentLoaded?.call();
     } catch (e) {
       debugPrint('载入设定图谱失败: $e');
       if (!mounted) return;
@@ -590,6 +597,92 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
   }
 
+  // ================= 查找替换 =================
+
+  /// 查找替换目标，选区随编辑器常驻，供查找栏连续导航
+  late final SettingGraphFindReplaceTarget _findReplaceTarget =
+      SettingGraphFindReplaceTarget(this);
+
+  SettingGraphFindReplaceTarget get findReplaceTarget => _findReplaceTarget;
+
+  /// 批量替换事务是否已开启
+  bool _searchReplaceActive = false;
+
+  @override
+  SettingGraphSearchContent buildSearchContent({
+    bool includeImportedContent = true,
+  }) {
+    return buildSettingGraphSearchContent(
+      graph: _controller.graph,
+      sourcePreviews: _sourcePreviews,
+      includeImportedContent: includeImportedContent,
+    );
+  }
+
+  /// 只替换文本卡片与注释内容，标题与引入内容保持只读
+  @override
+  bool replaceSearchText(
+    SettingGraphSearchSegment segment,
+    int start,
+    int end,
+    String replacement,
+  ) {
+    final GraphNode? node = _controller.graph.nodes[segment.nodeId];
+    if (node == null) return false;
+
+    switch (segment.field) {
+      case SettingGraphSearchField.textContent:
+        final String oldText = settingGraphNodeContent(node);
+        if (start < 0 || end > oldText.length) return false;
+        final String newText = oldText.replaceRange(start, end, replacement);
+        final List<TextStyleRange> ranges =
+            TextStyleRangeUtils.adjustForTextChange(
+              settingGraphNodeContentStyleRanges(node),
+              oldText,
+              newText,
+              caretOffset: start + replacement.length,
+            );
+        _updateTextContent(
+          node,
+          newText,
+          ranges,
+          settingGraphNodeContentHeadingLevel(node),
+        );
+        return true;
+      case SettingGraphSearchField.comment:
+        final String oldText = NodeComment.textOf(node);
+        if (start < 0 || end > oldText.length) return false;
+        final String newText = oldText.replaceRange(start, end, replacement);
+        _controller.updateNode(
+          node.id,
+          (current) => NodeComment.withText(current, newText),
+        );
+        return true;
+      case SettingGraphSearchField.title:
+      case SettingGraphSearchField.importedContent:
+        return false;
+    }
+  }
+
+  @override
+  void revealSearchNode(String nodeId) {
+    revealNode(nodeId);
+  }
+
+  @override
+  void beginSearchReplaceBatch() {
+    if (_searchReplaceActive) return;
+    _searchReplaceActive = true;
+    _controller.history.beginTransaction();
+  }
+
+  @override
+  void endSearchReplaceBatch() {
+    if (!_searchReplaceActive) return;
+    _searchReplaceActive = false;
+    _controller.history.commitTransaction();
+  }
+
   /// 加载设定/节点卡片引用的大纲内容
   Future<void> _refreshSourcePreviews() async {
     final int request = ++_sourcePreviewRequest;
@@ -637,6 +730,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         ..clear()
         ..addAll(previews);
     });
+    // 引入内容变化会影响查找范围，同步刷新已打开的查找结果
+    context.read<WorkspaceProvider>().refreshFindIfVisible();
   }
 
   /// 双击卡片跳转到来源文件与节点
@@ -1455,6 +1550,28 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true):
             _handleSave,
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _handleSave,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+          context.read<WorkspaceProvider>().openFindReplace();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
+          context.read<WorkspaceProvider>().openFindReplace();
+        },
+        // Ctrl+H：打开查找替换（Windows 习惯）
+        const SingleActivator(LogicalKeyboardKey.keyH, control: true): () {
+          context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
+        },
+        // Cmd+Option+F：打开查找替换（macOS 习惯）
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: true,
+          alt: true,
+        ): () {
+          context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          final provider = context.read<WorkspaceProvider>();
+          if (provider.isFindReplaceVisible) provider.closeFindReplace();
+        },
       },
       child: Column(
         children: [

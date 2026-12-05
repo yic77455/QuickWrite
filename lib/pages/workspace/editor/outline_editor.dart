@@ -8819,6 +8819,9 @@ class OutlineEditorState extends State<OutlineEditor>
   }
 
   @override
+  bool canReplaceRange(int start, int end) => !widget.readOnly;
+
+  @override
   void replaceRange(int start, int end, String replacement) {
     if (widget.readOnly) return;
 

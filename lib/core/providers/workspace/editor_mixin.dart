@@ -150,11 +150,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 获取当前标签页对应的查找替换目标
   ///
+  /// 设定图谱标签页返回图谱编辑器持有的目标（支持文本卡片与注释内容的替换）；
   /// 大纲编辑器标签页返回 [OutlineEditorState]（直接实现 [FindReplaceTarget]）；
   /// 小说编辑器标签页返回 [CodeLineFindReplaceTarget]（包装行编辑控制器）。
   FindReplaceTarget? get _currentFindReplaceTarget {
     final tab = currentTab;
     if (tab == null) return null;
+
+    // 设定图谱标签页：使用图谱编辑器持有的查找目标
+    if (tab.type == EditorTabType.settingGraph) {
+      final state = tab.editorKey.currentState;
+      if (state is SettingGraphEditorState) return state.findReplaceTarget;
+      return null;
+    }
 
     // 大纲编辑器标签页：直接使用编辑器状态作为查找替换目标
     if (tab.usesOutlineEditor) {
@@ -434,6 +442,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     if (match.start < 0 || match.end > text.length) return;
 
+    // 只允许查找的内容（标题、引入内容）跳过替换，定位到下一个
+    if (!target.canReplaceRange(match.start, match.end)) {
+      findNext();
+      return;
+    }
+
     target.replaceRange(match.start, match.end, _replaceText);
 
     // 将光标定位到替换文本之后，确保后续 _findNextMatchIndexFromCursor 从正确位置开始查找
@@ -689,6 +703,13 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (_globalSearchIncludeOutlines) {
       for (final item in _settingItems) {
         try {
+          // 设定图谱只搜索标题、文本卡片与注释内容，引入内容不计入
+          if (item.isGraph) {
+            final result = await _matchSettingGraphItem(item, keywords);
+            if (result != null) results.add(result);
+            continue;
+          }
+
           final content = await readSettingItemContent(item);
           // 大纲文件为 Markdown 序列化文本，转为节点纯文本行后再匹配，
           // 使行内容与偏移量与大纲编辑器中的文本保持一致，便于跳转定位
@@ -775,6 +796,62 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
   }
 
+  /// 在设定图谱中匹配关键词
+  ///
+  /// 只搜索卡片标题、文本卡片内容与注释内容，引入内容属于外部引用不计入；
+  /// 命中行携带节点 ID，跳转时据此定位卡片。
+  Future<GlobalSearchResult?> _matchSettingGraphItem(
+    SettingItemModel item,
+    List<String> keywords,
+  ) async {
+    final String filePath = getSettingItemFilePath(item);
+    if (filePath.isEmpty) return null;
+
+    final SettingGraphSearchContent content;
+    try {
+      final document = await SettingGraphStore.instance.read(filePath);
+      content = buildSettingGraphSearchContent(
+        graph: document.graph,
+        includeImportedContent: false,
+      );
+    } catch (e) {
+      debugPrint('全文搜索读取设定图谱失败: ${item.title}, $e');
+      return null;
+    }
+    if (content.segments.isEmpty) return null;
+
+    if (!SearchQueryParser.containsAll(
+      content.text,
+      keywords,
+      caseSensitive: _globalSearchCaseSensitive,
+    )) {
+      return null;
+    }
+
+    final lines = <String>[];
+    final lineMeta = <({String? nodeKey, String? label})>[];
+    for (final segment in content.segments) {
+      for (final rawLine in segment.text.split('\n')) {
+        final line = rawLine.replaceAll('\r', '').trim();
+        if (line.isEmpty) continue;
+        lines.add(line);
+        lineMeta.add((nodeKey: segment.nodeId, label: segment.field.label));
+      }
+    }
+    if (lines.isEmpty) return null;
+
+    return _matchGlobalSearchContent(
+      content: lines.join('\n'),
+      keywords: keywords,
+      targetUuid: item.uuid,
+      title: item.title,
+      groupName: getSettingGroupName(item.groupUuid),
+      isOutline: true,
+      lineMeta: lineMeta,
+      isGraph: true,
+    );
+  }
+
   /// 在单个文件内容中匹配关键词
   ///
   /// 先做文件级交集过滤（必须同时包含所有关键词），再收集行级命中；
@@ -788,6 +865,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     required String groupName,
     required bool isOutline,
     List<({String? nodeKey, String? label})>? lineMeta,
+    bool isGraph = false,
   }) {
     if (content.isEmpty) return null;
 
@@ -839,6 +917,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       title: title,
       groupName: groupName,
       isOutline: isOutline,
+      isGraph: isGraph,
       totalMatches: matchLines.fold<int>(0, (sum, m) => sum + m.matchCount),
       matchLines: matchLines,
     );
@@ -868,7 +947,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
             : EditorTab(
                 id: item.uuid,
                 title: item.title,
-                type: EditorTabType.settings,
+                type: item.isGraph
+                    ? EditorTabType.settingGraph
+                    : EditorTabType.settings,
                 isPreview: true,
               );
       } else {
@@ -964,7 +1045,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     _scrollToSelectionWhenReady(tab, 10);
   }
 
-  /// 在编辑器挂载并加载完成后定位备注/表格所属节点
+  /// 在编辑器挂载并加载完成后定位命中节点（大纲备注/表格或图谱卡片）
   void _revealAttachmentWhenReady(
     EditorTab tab,
     String nodeKey,
@@ -973,6 +1054,10 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final editorState = tab.editorKey.currentState;
     if (editorState is OutlineEditorState &&
         editorState.revealNodeByKey(nodeKey)) {
+      return;
+    }
+    if (editorState is SettingGraphEditorState &&
+        editorState.revealNode(nodeKey)) {
       return;
     }
     if (maxFrames <= 0 || !_openedTabs.contains(tab)) return;

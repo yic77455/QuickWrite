@@ -12,6 +12,7 @@ import 'package:quick_write/core/utils/code_line_selection_utils.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/re_editor_span_builder.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/find_replace_bar.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/word_count_floating_window.dart';
@@ -418,10 +419,13 @@ class _EditorContainerState extends State<EditorContainer> {
     final canReplace = currentTab?.canReplace ?? true;
 
     // 查找替换浮窗的顶部偏移量
-    // 移动端紧贴编辑器顶部（标签栏下方）；桌面端保留间距。大纲模式需下移至顶部工具栏下方，避免遮挡操作按钮
+    // 移动端紧贴编辑器顶部（标签栏下方）；桌面端保留间距。
+    // 大纲与设定图谱需下移至各自的顶部工具栏下方，避免遮挡操作按钮。
     final double baseTop = PlatformCapabilities.isMobile ? 0.0 : 6.0;
     final double findReplaceTop = (currentTab?.usesOutlineEditor ?? false)
         ? OutlineEditorTopBar.height + baseTop
+        : currentTab?.type == EditorTabType.settingGraph
+        ? EditorTopBar.height + baseTop
         : baseTop;
 
     return Column(
@@ -565,7 +569,14 @@ class _EditorContainerState extends State<EditorContainer> {
                 tab.isModified = true;
                 provider.notifyTabModified(tab.id);
               }
+              // 卡片文本或注释变化后刷新查找匹配
+              provider.refreshFindIfVisible();
               provider.triggerAutoSave();
+            },
+            // 图谱载入完成后刷新查找结果，并通知等待内容就绪的调用方（如全文搜索跳转）
+            onContentLoaded: () {
+              provider.refreshFindIfVisible(resetIndex: true);
+              provider.notifyTabContentLoaded(tab.id);
             },
             onNodeCountChanged: (count) {
               tab.nodeCount = count;

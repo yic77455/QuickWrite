@@ -50,6 +50,7 @@ import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_editor.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_search.dart';
 
 part 'workspace/workspace_state_base.dart';
 part 'workspace/book_data_mixin.dart';
@@ -755,6 +756,9 @@ class GlobalSearchResult {
   /// 是否为大纲文件的搜索结果
   final bool isOutline;
 
+  /// 是否为设定图谱的搜索结果
+  final bool isGraph;
+
   /// 该文件中的总匹配数
   final int totalMatches;
 
@@ -768,6 +772,7 @@ class GlobalSearchResult {
     required this.isOutline,
     required this.totalMatches,
     required this.matchLines,
+    this.isGraph = false,
   });
 }
 
