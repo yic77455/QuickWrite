@@ -323,6 +323,12 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
       widget.onRedo?.call();
       return KeyEventResult.handled;
     }
+
+    // Tab 只插入缩进，不切换焦点
+    if (!isCommand && !isAlt && key == LogicalKeyboardKey.tab) {
+      _insertTab();
+      return KeyEventResult.handled;
+    }
     if (event is KeyRepeatEvent) return KeyEventResult.ignored;
 
     final TextSelection selection = _controller.selection;
@@ -485,6 +491,20 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
       ),
     );
     _notifyChanged(ranges);
+  }
+
+  void _insertTab() {
+    final TextEditingValue value = _controller.value;
+    final TextSelection selection = value.selection;
+    if (!selection.isValid) return;
+    final int start = selection.start;
+    final int end = selection.end;
+    _controller.value = value.copyWith(
+      text: '${value.text.substring(0, start)}\t${value.text.substring(end)}',
+      selection: TextSelection.collapsed(offset: start + 1),
+      composing: TextRange.empty,
+    );
+    _handleTextChanged(_controller.text);
   }
 
   void _notifyChanged(List<TextStyleRange> ranges) {
@@ -653,7 +673,7 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
         minLines: null,
         textAlignVertical: TextAlignVertical.top,
         keyboardType: TextInputType.multiline,
-        cursorColor: widget.textColor,
+        strictDoubleTap: true,
         style: TextStyle(
           color: widget.textColor,
           fontSize: outlineHeadingFontSize(_baseFontSize, _headingLevel),

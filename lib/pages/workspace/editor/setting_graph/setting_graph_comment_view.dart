@@ -1,6 +1,7 @@
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
@@ -93,6 +94,7 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   @override
   void initState() {
     super.initState();
+    _focusNode.onKeyEvent = _handleKeyEvent;
     _focusNode.addListener(_handleFocusChanged);
     widget.editRequest.addListener(_handleEditRequest);
   }
@@ -119,6 +121,37 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
     if (_focusNode.hasFocus || !_isEditing) return;
     setState(() => _isEditing = false);
     widget.controller.endCommentEdit();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.tab) {
+      return KeyEventResult.ignored;
+    }
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    _insertTab();
+    return KeyEventResult.handled;
+  }
+
+  void _insertTab() {
+    final TextEditingValue value = _textController.value;
+    final TextSelection selection = value.selection;
+    if (!selection.isValid) return;
+    final int start = selection.start;
+    final int end = selection.end;
+    _textController.value = value.copyWith(
+      text: '${value.text.substring(0, start)}\t${value.text.substring(end)}',
+      selection: TextSelection.collapsed(offset: start + 1),
+      composing: TextRange.empty,
+    );
+    widget.controller.setCommentText(widget.node.id, _textController.text);
   }
 
   void _handlePointerUp(PointerUpEvent event) {
@@ -202,7 +235,7 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
         minLines: 2,
         maxLines: null,
         keyboardType: TextInputType.multiline,
-        cursorColor: palette.ink,
+        strictDoubleTap: true,
         style: TextStyle(
           color: palette.ink,
           fontSize: _fontSize,
