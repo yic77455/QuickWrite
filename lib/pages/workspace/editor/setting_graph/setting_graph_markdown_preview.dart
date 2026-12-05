@@ -377,8 +377,26 @@ class SettingGraphMarkdownPreviewState
       fontSize: size,
     );
 
+    final ColorScheme colorScheme = theme.colorScheme;
+    // 代码不使用图谱字体，否则等宽效果会被覆盖
+    final TextStyle codeStyle = TextStyle(
+      color: widget.textColor,
+      backgroundColor: colorScheme.onSurface.withValues(alpha: 0.06),
+      fontFamily: 'monospace',
+      fontFamilyFallback: const <String>[
+        'Consolas',
+        'Cascadia Mono',
+        'Menlo',
+        'Courier New',
+      ],
+      height: 1.45,
+      fontSize: settingGraphFontSize(12),
+    );
+
     final MarkdownStyleSheet sheet = MarkdownStyleSheet.fromTheme(theme)
         .copyWith(
+          // 列表整体的左缩进，默认 24 偏宽
+          listIndent: 16,
           p: style(13),
           h1: style(19, fontWeight: FontWeight.w700),
           h2: style(16, fontWeight: FontWeight.w700),
@@ -389,13 +407,18 @@ class SettingGraphMarkdownPreviewState
           em: style(13, fontStyle: FontStyle.italic),
           strong: style(13, fontWeight: FontWeight.bold),
           del: style(13, decoration: TextDecoration.lineThrough),
-          code: settingGraphTextStyle(
-            TextStyle(
-              color: widget.textColor,
-              fontFamily: 'monospace',
-              height: 1.45,
+          code: codeStyle,
+          codeblockPadding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 8,
+          ),
+          codeblockDecoration: BoxDecoration(
+            color: colorScheme.onSurface.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.6),
+              width: 0.8,
             ),
-            fontSize: 12,
           ),
           blockquote: style(13),
         );
