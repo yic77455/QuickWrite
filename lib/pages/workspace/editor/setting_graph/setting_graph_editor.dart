@@ -16,7 +16,6 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
-import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
@@ -300,7 +299,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void _applyTextRestore(String nodeId, SettingGraphTextSnapshot state) {
     final GraphNode? node = _controller.graph.nodes[nodeId];
     if (node == null) return;
-    _updateTextContent(node, state.text, state.styleRanges, state.headingLevel);
+    _updateTextContent(node, state.text);
     _textRestore[nodeId] = state;
     _historyVersion++;
     if (mounted) setState(() {});
@@ -581,19 +580,15 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
-  void _updateTextContent(
-    GraphNode node,
-    String content,
-    List<TextStyleRange> styleRanges,
-    int headingLevel,
-  ) {
+  void _updateTextContent(GraphNode node, String markdown) {
+    final String plainText = settingGraphMarkdownToPlainText(markdown);
     _controller.updateNode(
       node.id,
-      (current) => current.withData({
-        'content': content,
-        'contentStyleRanges': settingGraphContentStyleRangesToJson(styleRanges),
-        'contentHeadingLevel': headingLevel,
-      }),
+      (current) => settingGraphNodeWithMarkdownContent(
+        current,
+        markdown,
+        plainText,
+      ),
     );
   }
 
@@ -635,18 +630,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         final String oldText = settingGraphNodeContent(node);
         if (start < 0 || end > oldText.length) return false;
         final String newText = oldText.replaceRange(start, end, replacement);
-        final List<TextStyleRange> ranges =
-            TextStyleRangeUtils.adjustForTextChange(
-              settingGraphNodeContentStyleRanges(node),
-              oldText,
-              newText,
-              caretOffset: start + replacement.length,
-            );
-        _updateTextContent(
-          node,
-          newText,
-          ranges,
-          settingGraphNodeContentHeadingLevel(node),
+        _controller.updateNode(
+          node.id,
+          (current) => settingGraphNodeWithPlainContent(current, newText),
         );
         return true;
       case SettingGraphSearchField.comment:
@@ -1788,8 +1774,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       imageFilePath: imagePath,
       sourcePreview: _sourcePreviews[node.id],
       onTitleChanged: (title) => _updateNodeTitle(node, title),
-      onTextContentChanged: (content, ranges, headingLevel) =>
-          _updateTextContent(node, content, ranges, headingLevel),
+      onTextContentChanged: (markdown) => _updateTextContent(node, markdown),
       onContentDoubleTap:
           type == SettingGraphNodeType.text ||
               type == SettingGraphNodeType.image

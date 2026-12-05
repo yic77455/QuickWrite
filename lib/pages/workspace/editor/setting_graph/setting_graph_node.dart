@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
+import 'package:markdown/markdown.dart' as md;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/settings_service.dart';
@@ -174,6 +175,127 @@ String settingGraphNodeTitle(GraphNode node) => node.fieldOr('title', '未命名
 
 /// 节点正文
 String settingGraphNodeContent(GraphNode node) => node.fieldOr('content', '');
+
+/// 文本卡片的 Markdown 原文，老节点按样式区间转换
+String settingGraphNodeContentMarkdown(GraphNode node) {
+  final String? markdown = node.field<String>('contentMarkdown');
+  if (markdown != null) return markdown;
+  return _legacyContentToMarkdown(node);
+}
+
+/// 写入 Markdown 原文并清理旧样式字段
+GraphNode settingGraphNodeWithMarkdownContent(
+  GraphNode node,
+  String markdown,
+  String plainText,
+) {
+  final Map<String, Object?> data = Map<String, Object?>.of(node.data)
+    ..remove('contentStyleRanges')
+    ..remove('contentHeadingLevel');
+  data['content'] = plainText;
+  data['contentMarkdown'] = markdown;
+  return node.copyWith(data: data);
+}
+
+/// 查找替换后按纯文本重建 Markdown 原文
+GraphNode settingGraphNodeWithPlainContent(GraphNode node, String plainText) =>
+    settingGraphNodeWithMarkdownContent(
+      node,
+      settingGraphEscapeMarkdown(plainText),
+      plainText,
+    );
+
+/// 转义会被 Markdown 解释为语法的字符
+String settingGraphEscapeMarkdown(String text) {
+  final StringBuffer buffer = StringBuffer();
+  bool lineStart = true;
+  for (int i = 0; i < text.length; i++) {
+    final String char = text[i];
+    if (char == '\n' || char == '\r') {
+      lineStart = true;
+      buffer.write(char);
+      continue;
+    }
+    if (char == '\\' ||
+        char == '*' ||
+        char == '_' ||
+        char == '~' ||
+        char == '`' ||
+        char == '<' ||
+        char == '>' ||
+        char == '[' ||
+        char == ']' ||
+        (lineStart && char == '#')) {
+      buffer.write('\\');
+    }
+    buffer.write(char);
+    lineStart = false;
+  }
+  return buffer.toString();
+}
+
+/// 取 Markdown 的纯文本投影，供搜索与来源定位使用
+String settingGraphMarkdownToPlainText(String markdown) {
+  if (markdown.trim().isEmpty) return '';
+  final List<md.Node> nodes = md.Document(
+    extensionSet: md.ExtensionSet.gitHubFlavored,
+  ).parse(markdown);
+  final StringBuffer buffer = StringBuffer();
+  for (final md.Node node in nodes) {
+    if (buffer.isNotEmpty) buffer.write('\n');
+    buffer.write(node.textContent);
+  }
+  return buffer.toString();
+}
+
+String _legacyContentToMarkdown(GraphNode node) {
+  final String text = settingGraphNodeContent(node);
+  if (text.isEmpty) return '';
+  final List<TextStyleRange> ranges = settingGraphNodeContentStyleRanges(node);
+  final int headingLevel = settingGraphNodeContentHeadingLevel(node);
+  final String body = _legacyMarkdownBody(text, ranges);
+  if (headingLevel <= 0) return body;
+  final String prefix = '${'#' * headingLevel.clamp(1, 6)} ';
+  return '$prefix$body';
+}
+
+String _legacyMarkdownBody(String text, List<TextStyleRange> ranges) {
+  final List<TextStyleRange> sorted = List<TextStyleRange>.from(ranges)
+    ..sort((a, b) => a.start.compareTo(b.start));
+  final StringBuffer buffer = StringBuffer();
+  int cursor = 0;
+  for (final TextStyleRange range in sorted) {
+    final int start = range.start.clamp(0, text.length);
+    final int end = range.end.clamp(0, text.length);
+    if (start < cursor || start >= end || range.flags.isEmpty) continue;
+    buffer.write(settingGraphEscapeMarkdown(text.substring(cursor, start)));
+    buffer.write(_legacyMarkdownSegment(
+      text.substring(start, end),
+      range.flags,
+    ));
+    cursor = end;
+  }
+  buffer.write(settingGraphEscapeMarkdown(text.substring(cursor)));
+  return buffer.toString();
+}
+
+String _legacyMarkdownSegment(String text, TextStyleFlags flags) {
+  String segment = settingGraphEscapeMarkdown(text);
+  if (flags.bold) segment = '**$segment**';
+  if (flags.italic) segment = '*$segment*';
+  if (flags.strikethrough) segment = '~~$segment~~';
+  if (flags.underline) segment = '<u>$segment</u>';
+  final List<String> styles = <String>[
+    if (flags.backgroundColor != null)
+      'background-color:${ColorUtils.toHex(flags.backgroundColor!)}',
+    if (flags.foregroundColor != null)
+      'color:${ColorUtils.toHex(flags.foregroundColor!)}',
+  ];
+  if (styles.isNotEmpty) {
+    segment = '<span style="${styles.join(';')}">$segment</span>';
+  }
+  return segment;
+}
 
 /// 来源文件 UUID
 String settingGraphNodeSourceId(GraphNode node) => node.fieldOr('sourceId', '');

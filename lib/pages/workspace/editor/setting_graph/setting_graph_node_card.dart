@@ -524,23 +524,26 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
 
     if (type == SettingGraphNodeType.text) {
       final ColorScheme colorScheme = Theme.of(context).colorScheme;
-      return _HoverScrollbar(
-        controller: _contentScrollController,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-          child: SettingGraphTextContent(
-            node: widget.node,
-            textColor: colorScheme.onSurfaceVariant,
-            hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-            scrollController: _contentScrollController,
-            onChanged: widget.onTextContentChanged,
-            onEditBegin: widget.onEditBegin,
-            onEditEnd: widget.onEditEnd,
-            onUndo: widget.onUndo,
-            onRedo: widget.onRedo,
-            onRecordSnapshot: widget.onRecordSnapshot,
-            restoreState: widget.restoreState,
-            historyVersion: widget.historyVersion,
+      return TapRegion(
+        groupId: EditableText,
+        child: _HoverScrollbar(
+          controller: _contentScrollController,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+            child: SettingGraphTextContent(
+              node: widget.node,
+              textColor: colorScheme.onSurfaceVariant,
+              hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+              scrollController: _contentScrollController,
+              onChanged: widget.onTextContentChanged,
+              onEditBegin: widget.onEditBegin,
+              onEditEnd: widget.onEditEnd,
+              onUndo: widget.onUndo,
+              onRedo: widget.onRedo,
+              onRecordSnapshot: widget.onRecordSnapshot,
+              restoreState: widget.restoreState,
+              historyVersion: widget.historyVersion,
+            ),
           ),
         ),
       );
