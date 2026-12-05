@@ -1308,7 +1308,7 @@ class NodeEditorState extends State<NodeEditor>
   void _handleNodeDragUpdate(Offset globalPosition) =>
       _dragTo(_toLocal(globalPosition));
 
-  /// Carries whichever drag is in progress — a wire, a handle, the
+  /// Carries whichever drag is in progress — a wire, a handle, a resize, the
   /// selection or the marquee — to [localPosition], and notes where that is for the edge
   /// scroll.
   ///
@@ -1329,6 +1329,8 @@ class NodeEditorState extends State<NodeEditor>
         for (final entry in _nodeDragStartPositions.entries)
           entry.key: entry.value + delta,
       });
+    } else if (_resize != null) {
+      _resizeTo(scene);
     } else if (_canvasGesture != _CanvasGesture.marquee ||
         !_marqueeTo(localPosition)) {
       // A marquee still inside its slop is a click so far, and a press near
@@ -1522,8 +1524,7 @@ class NodeEditorState extends State<NodeEditor>
 
   // ------------------------------------------------------------- resizing
 
-  /// The node whose corner is being dragged: the box it started at, and the
-  /// pointer it started from.
+  /// The node whose corner is being dragged: its starting box and scene point.
   ({String id, Size size, Offset origin})? _resize;
 
   /// 缩放时允许的最小高度，保留标题栏与少量内容
@@ -1540,19 +1541,24 @@ class NodeEditorState extends State<NodeEditor>
     _resize = (
       id: node.id,
       size: _controller.layout.sizeOf(node),
-      origin: globalPosition,
+      origin: _toScene(globalPosition),
     );
   }
 
   void _handleNodeResizeUpdate(Offset globalPosition) {
+    _resizeTo(_toScene(globalPosition));
+    _trackEdgeScroll(_toLocal(globalPosition));
+  }
+
+  /// Applies a resize from a pointer already converted to scene space.
+  void _resizeTo(Offset scene) {
     final resize = _resize;
     if (resize == null) return;
     final node = _controller.graph.nodes[resize.id];
     final definition = _controller.definitions[node?.type ?? ''];
     if (node == null || definition == null) return;
 
-    // Pointer deltas arrive in screen pixels; the box lives in scene units.
-    final delta = (globalPosition - resize.origin) / _viewport.scale;
+    final delta = scene - resize.origin;
     final step = _controller.snapStep;
 
     // The *edge* is what lands on a line, not the extent. Rounding a width
@@ -1615,6 +1621,7 @@ class NodeEditorState extends State<NodeEditor>
 
   void _handleNodeResizeEnd() {
     if (_resize == null) return;
+    _stopEdgeScroll();
     _controller.history.commitTransaction();
     _resize = null;
   }

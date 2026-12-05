@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
@@ -1843,6 +1844,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           children: [
             _buildControlButton(Icons.remove_rounded, '缩小', () => _zoomAt(_viewportCenter, 0.8)),
             _buildControlButton(Icons.add_rounded, '放大', () => _zoomAt(_viewportCenter, 1.25)),
+            _buildControlButton(MaterialIcons.view_real_size, '原始比例', _resetToOriginalScale),
             _buildControlButton(
               Icons.center_focus_strong_outlined,
               '适应画布',
@@ -2616,6 +2618,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
     return result;
   }
+
+  void _resetToOriginalScale() => _zoomAt(_viewportCenter, 1 / _scale);
 
   void _zoomAt(Offset focal, double factor) {
     final double nextScale = (_scale * factor).clamp(_minScale, _maxScale).toDouble();

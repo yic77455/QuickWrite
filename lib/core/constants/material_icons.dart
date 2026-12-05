@@ -33,4 +33,5 @@ class MaterialIcons {
   static const IconData polyline = IconData(0xebbb, fontFamily: 'MaterialIconsRounded');
   static const IconData graph_3 = IconData(0xf39e, fontFamily: 'MaterialIconsRounded');
   static const IconData scatter_plot = IconData(0xe268, fontFamily: 'MaterialIconsRounded');
+  static const IconData view_real_size = IconData(0xf4c2, fontFamily: 'MaterialIconsRounded');
 }

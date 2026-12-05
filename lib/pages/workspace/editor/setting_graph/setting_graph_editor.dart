@@ -1306,6 +1306,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       child: Column(
         children: [
           _buildTopBar(context),
+          SizedBox(
+            height: 1,
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.outlineVariant.withValues(
+                alpha: 0.5,
+              ),
+            ),
+          ),
           Expanded(
             child: Focus(
               canRequestFocus: false,
@@ -1745,6 +1753,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
             ),
             _buildZoomButton(
               context,
+              MaterialIcons.view_real_size,
+              '原始比例',
+              _resetToOriginalScale,
+            ),
+            _buildZoomButton(
+              context,
               Icons.center_focus_strong_outlined,
               '适应画布',
               _fitToContent,
@@ -1783,6 +1797,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     if (_viewportSize.isEmpty) return;
     _controller.camera.zoomBy(
       factor,
+      focalScreenPoint: Offset(
+        _viewportSize.width / 2,
+        _viewportSize.height / 2,
+      ),
+    );
+  }
+
+  void _resetToOriginalScale() {
+    if (_viewportSize.isEmpty) return;
+    _controller.camera.setScale(
+      1.0,
       focalScreenPoint: Offset(
         _viewportSize.width / 2,
         _viewportSize.height / 2,
