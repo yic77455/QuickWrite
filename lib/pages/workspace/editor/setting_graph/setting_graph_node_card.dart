@@ -20,6 +20,9 @@ import 'setting_graph_text_editor.dart';
 /// 隐藏标题栏时保留的拖动条高度
 const double settingGraphDragGripHeight = 18;
 
+/// 自定义卡片强调色与底色的最低对比度
+const double _cardAccentContrast = 4;
+
 /// 设定图谱节点卡片
 class SettingGraphNodeCard extends StatefulWidget {
   const SettingGraphNodeCard({
@@ -275,7 +278,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final SettingGraphNodeType type = SettingGraphNodeType.fromValue(
       widget.node.type,
     );
-    final Color accent = settingGraphNodeAccent(type);
     final bool highlighted =
         widget.state.isSelected || widget.state.isConnectionTarget;
     final bool chromeHidden = settingGraphNodeChromeHidden(widget.node);
@@ -306,7 +308,19 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         Widget card = Builder(
           builder: (cardContext) {
             final ColorScheme scheme = Theme.of(cardContext).colorScheme;
-            final Color cardColor = _cardColor(type, scheme, customColor);
+            final Color cardColor =
+                customColor ??
+                settingGraphNodeDefaultCardColor(type, colorScheme);
+            final Color accent = _cardAccent(type, customColor);
+            final Color borderColor = highlighted
+                ? scheme.primary
+                : widget.state.isHovered
+                ? accent.withValues(alpha: 0.55)
+                : customColor != null
+                ? scheme.onSurface.withValues(alpha: 0.1)
+                : type == SettingGraphNodeType.text
+                ? accent.withValues(alpha: 0.28)
+                : scheme.outlineVariant.withValues(alpha: 0.65);
             Widget body = KeyedSubtree(
               key: _bodyKey,
               child: _buildBody(cardContext, type, accent),
@@ -351,13 +365,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 color: cardColor,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: highlighted
-                      ? scheme.primary
-                      : widget.state.isHovered
-                      ? accent.withValues(alpha: 0.55)
-                      : type == SettingGraphNodeType.text
-                      ? accent.withValues(alpha: 0.28)
-                      : scheme.outlineVariant.withValues(alpha: 0.65),
+                  color: borderColor,
                   width: highlighted ? 1.6 : 1,
                 ),
                 boxShadow: [
@@ -721,14 +729,37 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
-  /// 卡片底色：自定义色优先，其余按类型轻微着色
-  static Color _cardColor(
-    SettingGraphNodeType type,
-    ColorScheme colorScheme,
-    Color? customColor,
-  ) {
-    if (customColor != null) return customColor;
-    return settingGraphNodeDefaultCardColor(type, colorScheme);
+  /// 卡片强调色：保留底色色相，向对比度更高的方向调整明暗，保证图标与标签清晰
+  static Color _cardAccent(SettingGraphNodeType type, Color? customColor) {
+    if (customColor == null) return settingGraphNodeAccent(type);
+    final HSLColor hsl = HSLColor.fromColor(customColor);
+    final double cardLuminance = customColor.computeLuminance();
+    final bool lighten = cardLuminance < 0.18;
+    final double saturation = hsl.saturation < 0.1
+        ? hsl.saturation
+        : (hsl.saturation * 1.5 + 0.25).clamp(0.3, 0.85).toDouble();
+    final double target = lighten
+        ? (cardLuminance + 0.05) * _cardAccentContrast - 0.05
+        : (cardLuminance + 0.05) / _cardAccentContrast - 0.05;
+    double low = lighten ? hsl.lightness : 0.15;
+    double high = lighten ? 0.9 : hsl.lightness;
+    for (int i = 0; i < 12; i++) {
+      final double mid = (low + high) / 2;
+      final double luminance = hsl
+          .withSaturation(saturation)
+          .withLightness(mid)
+          .toColor()
+          .computeLuminance();
+      if (luminance < target) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return hsl
+        .withSaturation(saturation)
+        .withLightness((low + high) / 2)
+        .toColor();
   }
 
   /// 无边框、无背景的内联输入样式

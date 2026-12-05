@@ -413,16 +413,16 @@ Color settingGraphNodeDefaultCardColor(
   return Color.alphaBlend(accent.withValues(alpha: alpha), colorScheme.surface);
 }
 
-/// 卡片预设底色：低饱和、深色文字反差充足，适合承载正文内容
+/// 卡片预设底色：低饱和浅色，适合作为背景承载正文
 const List<({Color color, String name})> settingGraphCardColorPresets = [
-  (color: Color(0xFFA65454), name: '红色'),
-  (color: Color(0xFF966940), name: '橙色'),
-  (color: Color(0xFF857536), name: '黄色'),
-  (color: Color(0xFF4F7A60), name: '绿色'),
-  (color: Color(0xFF46787A), name: '青色'),
-  (color: Color(0xFF5073A0), name: '蓝色'),
-  (color: Color(0xFF715F92), name: '紫色'),
-  (color: Color(0xFF666D74), name: '灰色'),
+  (color: Color(0xFFE9E5E0), name: '暖灰'),
+  (color: Color(0xFFF1E9C9), name: '奶黄'),
+  (color: Color(0xFFE9D2C3), name: '陶土'),
+  (color: Color(0xFFF0D5DA), name: '藕粉'),
+  (color: Color(0xFFD9E6D5), name: '浅绿'),
+  (color: Color(0xFFD2E8E3), name: '薄荷'),
+  (color: Color(0xFFD5E0F0), name: '雾蓝'),
+  (color: Color(0xFFE3DBF3), name: '藕荷'),
 ];
 
 /// 卡片最低透明度
