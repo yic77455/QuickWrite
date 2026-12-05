@@ -221,6 +221,49 @@ GraphNode settingGraphNodeWithChromeHidden(GraphNode node, bool hidden) {
   return node.copyWith(data: data);
 }
 
+/// 卡片风格
+enum SettingGraphCardStyle {
+  /// 分隔线两端渐隐，默认风格
+  fadeDivider('fadeDivider', '默认'),
+
+  /// 不绘制分隔线，仅靠留白分区
+  noDivider('noDivider', '无分隔线'),
+
+  /// 隐藏标题栏与来源栏，标题作为大标题置于内容顶部
+  minimal('minimal', '极简');
+
+  const SettingGraphCardStyle(this.value, this.label);
+
+  /// 持久化取值
+  final String value;
+
+  /// 菜单显示名
+  final String label;
+
+  static SettingGraphCardStyle fromValue(String? value) => values.firstWhere(
+    (style) => style.value == value,
+    orElse: () => fadeDivider,
+  );
+}
+
+/// 卡片风格，未设置时为两端渐隐风格
+SettingGraphCardStyle settingGraphNodeCardStyle(GraphNode node) =>
+    SettingGraphCardStyle.fromValue(node.field<String>('cardStyle'));
+
+/// 设置卡片风格，默认风格不写入节点数据
+GraphNode settingGraphNodeWithCardStyle(
+  GraphNode node,
+  SettingGraphCardStyle style,
+) {
+  final Map<String, Object?> data = Map<String, Object?>.of(node.data);
+  if (style == SettingGraphCardStyle.fadeDivider) {
+    data.remove('cardStyle');
+  } else {
+    data['cardStyle'] = style.value;
+  }
+  return node.copyWith(data: data);
+}
+
 /// 各类型卡片的强调色
 Color settingGraphNodeAccent(SettingGraphNodeType type) => switch (type) {
   SettingGraphNodeType.setting => const Color(0xFF5B8DEF),

@@ -948,10 +948,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   ) {
     final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
     return [
+      // 编组与锚点同组，卡片外观设置另起一组
       if (byId[NodeMenuEntryId.group] != null)
         _toContextItem(byId[NodeMenuEntryId.group]!),
-      _nodeColorMenuItem(node),
-      _nodeOpacityMenuItem(node),
       _toContextItem(
         NodeMenuEntry(
           label: '添加锚点',
@@ -965,6 +964,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
           ],
         ),
       ),
+      const ContextMenuItem.divider(),
+      _nodeColorMenuItem(node),
+      _nodeCardStyleMenuItem(node),
+      _nodeOpacityMenuItem(node),
       const ContextMenuItem.divider(),
       ..._toContextItems([
         if (byId[NodeMenuEntryId.cut] != null) byId[NodeMenuEntryId.cut]!,
@@ -1007,6 +1010,23 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
   }
 
+  /// 卡片风格子菜单
+  ContextMenuItem _nodeCardStyleMenuItem(GraphNode node) {
+    final SettingGraphCardStyle current = settingGraphNodeCardStyle(node);
+    return ContextMenuItem(
+      labelText: '卡片风格',
+      icon: Icons.style_outlined,
+      children: [
+        for (final style in SettingGraphCardStyle.values)
+          _checkMenuItem(
+            style.label,
+            style == current,
+            () => _setNodeCardStyle(node.id, style),
+          ),
+      ],
+    );
+  }
+
   /// 透明度子菜单，仅含拉条
   ContextMenuItem _nodeOpacityMenuItem(GraphNode node) {
     final String nodeId = node.id;
@@ -1035,6 +1055,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     _controller.updateNode(
       nodeId,
       (current) => settingGraphNodeWithCardColor(current, color),
+    );
+  }
+
+  void _setNodeCardStyle(String nodeId, SettingGraphCardStyle style) {
+    _controller.updateNode(
+      nodeId,
+      (current) => settingGraphNodeWithCardStyle(current, style),
     );
   }
 
@@ -1592,6 +1619,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
               onMinimapSettingsMenu: _showMinimapSettingsMenu,
               contextMenus: null,
               onContextMenu: _showContextMenu,
+            ),
+            // 顶部操作栏投在画布上的渐隐阴影
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: EditorTopBarShadow(),
             ),
             if (_isLoading) AbsorbPointer(child: _buildLoadingOverlay(context)),
             if (!_isLoading && _loadError != null)

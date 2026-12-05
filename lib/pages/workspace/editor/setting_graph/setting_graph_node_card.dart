@@ -194,6 +194,13 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final bool highlighted =
         widget.state.isSelected || widget.state.isConnectionTarget;
     final bool chromeHidden = settingGraphNodeChromeHidden(widget.node);
+    final SettingGraphCardStyle cardStyle = settingGraphNodeCardStyle(
+      widget.node,
+    );
+    final bool minimal = cardStyle == SettingGraphCardStyle.minimal;
+    // 极简风格不画标题栏与来源栏，标题改以标题块呈现
+    final bool showChrome = !chromeHidden && !minimal;
+    final bool showTitleBlock = minimal && !chromeHidden;
     final String sourceLabel = settingGraphNodeSourceLabel(widget.node);
     final Color? customColor = settingGraphNodeCardColor(widget.node);
     final double opacity = settingGraphNodeOpacity(widget.node);
@@ -214,14 +221,27 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         Widget card = Builder(
           builder: (cardContext) {
             final ColorScheme scheme = Theme.of(cardContext).colorScheme;
+            final Color cardColor = _cardColor(type, scheme, customColor);
             Widget body = _buildBody(cardContext, type, accent);
-            Widget header = _buildHeader(cardContext, type, accent);
-            if (limitedDragZones && !chromeHidden) {
-              header = NodeDragHandle(child: header);
+            Widget? header;
+            if (showChrome) {
+              header = _buildHeader(cardContext, type, accent);
+              if (limitedDragZones) header = NodeDragHandle(child: header);
+            }
+            Widget? title;
+            if (showTitleBlock) {
+              title = _buildMinimalTitle(cardContext);
+              if (limitedDragZones) title = NodeDragHandle(child: title);
             }
             Widget? footer;
-            if (!chromeHidden && sourceLabel.isNotEmpty) {
-              footer = _buildSource(cardContext, accent, sourceLabel);
+            if (showChrome && sourceLabel.isNotEmpty) {
+              footer = _buildSource(
+                cardContext,
+                accent,
+                cardColor,
+                sourceLabel,
+                cardStyle,
+              );
               if (isTextCard && !isMobile) {
                 footer = NodeDragHandle(child: footer);
               }
@@ -240,7 +260,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               curve: Curves.easeOut,
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                color: _cardColor(type, scheme, customColor),
+                color: cardColor,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: highlighted
@@ -265,14 +285,12 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (!chromeHidden) ...[
+                  if (header != null) ...[
                     header,
-                    Divider(
-                      height: settingGraphCardDividerHeight,
-                      color: scheme.outlineVariant.withValues(alpha: 0.45),
-                    ),
-                  ] else if (limitedDragZones)
+                    _buildDividerLine(cardColor, cardStyle),
+                  ] else if (limitedDragZones && title == null)
                     NodeDragHandle(child: _buildDragGrip(cardContext)),
+                  ?title,
                   Expanded(child: body),
                   ?footer,
                 ],
@@ -323,12 +341,64 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
+  /// 极简风格的标题块：没有图标与类型标签，只留一行加粗大标题
+  Widget _buildMinimalTitle(BuildContext context) {
+    final TextStyle style = settingGraphTextStyle(
+      (context.titleLarge ?? const TextStyle()).copyWith(
+        fontWeight: FontWeight.w700,
+        height: 1.25,
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: _buildTitle(context, style),
+    );
+  }
+
+  /// 一像素分隔线：默认两端渐隐，无分隔线风格下留空
+  Widget _buildDividerLine(Color cardColor, SettingGraphCardStyle style) {
+    if (style == SettingGraphCardStyle.noDivider) {
+      return const SizedBox(height: settingGraphCardDividerHeight);
+    }
+
+    final Color color = _dividerColor(cardColor);
+    return Container(
+      height: settingGraphCardDividerHeight,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            color.withValues(alpha: 0),
+            color,
+            color,
+            color.withValues(alpha: 0),
+          ],
+          stops: const [0, 0.14, 0.86, 1],
+        ),
+      ),
+    );
+  }
+
+  /// 分隔线颜色：浅色卡压深、深色卡提亮，自定义底色下同样柔和
+  static Color _dividerColor(Color cardColor) {
+    return cardColor.computeLuminance() > 0.45
+        ? Colors.black.withValues(alpha: 0.085)
+        : Colors.white.withValues(alpha: 0.1);
+  }
+
   Widget _buildHeader(
     BuildContext context,
     SettingGraphNodeType type,
     Color accent,
   ) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final TextStyle titleStyle = settingGraphTextStyle(
+      (context.titleSmall ?? const TextStyle()).copyWith(
+        fontWeight: FontWeight.w600,
+        color: colorScheme.onSurface,
+      ),
+    );
 
     return SizedBox(
       height: settingGraphCardHeaderHeight,
@@ -346,7 +416,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               child: Icon(type.icon, size: 15, color: accent),
             ),
             const SizedBox(width: 9),
-            Expanded(child: _buildTitle(context)),
+            Expanded(child: _buildTitle(context, titleStyle)),
             if (widget.state.isHovered || widget.state.isSelected) ...[
               const SizedBox(width: 4),
               CursorTooltipTarget(
@@ -392,7 +462,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
-  Widget _buildTitle(BuildContext context) {
+  Widget _buildTitle(BuildContext context, TextStyle style) {
     if (_isEditingTitle) {
       return ImeCursorFixerWrapper(
         controller: _titleController,
@@ -401,12 +471,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           controller: _titleController,
           focusNode: _titleFocusNode,
           maxLines: 1,
-          style: settingGraphTextStyle(
-            (context.titleSmall ?? const TextStyle()).copyWith(
-              fontWeight: FontWeight.w600,
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
-          ),
+          style: style,
           decoration: _silentDecoration(context, hintText: '未命名'),
           onSubmitted: (_) => _titleFocusNode.unfocus(),
         ),
@@ -414,12 +479,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     }
 
     final String title = settingGraphNodeTitle(widget.node);
-    final TextStyle style = settingGraphTextStyle(
-      (context.titleSmall ?? const TextStyle()).copyWith(
-        fontWeight: FontWeight.w600,
-        color: Theme.of(context).colorScheme.onSurface,
-      ),
-    );
 
     Widget titleWidget = Text(
       title,
@@ -579,36 +638,47 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
-  Widget _buildSource(BuildContext context, Color accent, String label) {
+  Widget _buildSource(
+    BuildContext context,
+    Color accent,
+    Color cardColor,
+    String label,
+    SettingGraphCardStyle style,
+  ) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
     return Container(
       height: settingGraphCardFooterHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.35),
-          ),
-        ),
+        color: colorScheme.onSurface.withValues(alpha: 0.03),
       ),
-      child: Row(
+      child: Column(
         children: [
-          Icon(
-            Icons.bookmark_outline_rounded,
-            size: 13,
-            color: accent.withValues(alpha: 0.8),
-          ),
-          const SizedBox(width: 5),
+          _buildDividerLine(cardColor, style),
           Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: settingGraphTextStyle(
-                (context.labelSmall ?? const TextStyle()).copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.bookmark_outline_rounded,
+                    size: 13,
+                    color: accent.withValues(alpha: 0.8),
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: settingGraphTextStyle(
+                        (context.labelSmall ?? const TextStyle()).copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

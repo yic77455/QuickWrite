@@ -52,6 +52,39 @@ class EditorTopBar extends StatelessWidget {
   }
 }
 
+/// 顶部工具栏投在下方画布上的渐隐阴影
+class EditorTopBarShadow extends StatelessWidget {
+  const EditorTopBarShadow({super.key});
+
+  /// 阴影高度
+  static const double height = 14;
+
+  @override
+  Widget build(BuildContext context) {
+    final double alpha = Theme.of(context).brightness == Brightness.dark
+        ? 0.18
+        : 0.08;
+
+    return IgnorePointer(
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.black.withValues(alpha: alpha),
+              Colors.black.withValues(alpha: alpha * 0.15),
+              Colors.black.withValues(alpha: 0),
+            ],
+            stops: const [0, 0.45, 1],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 顶部工具栏图标按钮
 ///
 /// [isSelected] 为 true 时图标着主题色，适用于开关式按钮；
