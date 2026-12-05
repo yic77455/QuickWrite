@@ -730,6 +730,9 @@ class GlobalSearchMatchLine {
   /// 附加内容来源标签（备注/表格）；正文命中为 null
   final String? attachmentLabel;
 
+  /// 图谱卡片内命中的原文；非图谱命中为 null
+  final String? attachmentKeyword;
+
   const GlobalSearchMatchLine({
     required this.lineNumber,
     required this.lineContent,
@@ -737,6 +740,7 @@ class GlobalSearchMatchLine {
     required this.startOffset,
     this.attachmentNodeKey,
     this.attachmentLabel,
+    this.attachmentKeyword,
   });
 }
 

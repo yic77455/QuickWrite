@@ -6,6 +6,7 @@ import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_markdown_preview.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_node.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_search.dart';
 import 'package:quick_write/pages/workspace/editor/utils/outline_shortcut_keys.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -176,6 +177,7 @@ class SettingGraphTextContent extends StatefulWidget {
     required this.hintColor,
     required this.scrollController,
     this.contentPadding = EdgeInsets.zero,
+    this.searchHit,
     this.onChanged,
     this.onEditBegin,
     this.onEditEnd,
@@ -191,6 +193,10 @@ class SettingGraphTextContent extends StatefulWidget {
   final Color hintColor;
   final ScrollController scrollController;
   final EdgeInsetsGeometry contentPadding;
+
+  /// 查找或全文搜索命中，用于高亮并滚动到关键词
+  final SettingGraphSearchHit? searchHit;
+
   final SettingGraphTextChanged? onChanged;
   final VoidCallback? onEditBegin;
   final VoidCallback? onEditEnd;
@@ -236,11 +242,17 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     _focusNode.onKeyEvent = _handleKeyEvent;
     _focusNode.addListener(_handleFocusChanged);
     ContextMenu.showingListenable.addListener(_handleContextMenuChanged);
+    if (widget.searchHit != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _revealSearchHit();
+      });
+    }
   }
 
   @override
   void didUpdateWidget(covariant SettingGraphTextContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final bool hitChanged = !identical(widget.searchHit, oldWidget.searchHit);
     final SettingGraphTextSnapshot? restore = widget.restoreState;
     if (restore != null && !identical(restore, oldWidget.restoreState)) {
       _applyRestore(restore);
@@ -248,10 +260,13 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     }
     if (widget.historyVersion != oldWidget.historyVersion) {
       _syncFromNode();
+      if (hitChanged) _revealSearchHit();
       return;
     }
-    if (identical(oldWidget.node, widget.node) || _focusNode.hasFocus) return;
-    _syncFromNode();
+    if (!identical(oldWidget.node, widget.node) && !_focusNode.hasFocus) {
+      _syncFromNode();
+    }
+    if (hitChanged) _revealSearchHit();
   }
 
   @override
@@ -415,6 +430,39 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     return found;
   }
 
+  /// 在预览文本中高亮关键词，并滚动到首次出现处
+  void _revealSearchHit() {
+    final SettingGraphSearchHit? hit = widget.searchHit;
+    if (hit == null || hit.field != SettingGraphSearchField.textContent) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isEditing) return;
+      final double? localY = _previewKey.currentState?.highlightLocalY(
+        widget.searchHit?.occurrence ?? 0,
+      );
+      if (localY != null) _scrollToLocalY(localY);
+    });
+  }
+
+  /// 让预览中的源码位置尽量落在视口中间
+  void _scrollToSourceOffset(int sourceOffset) {
+    final double? localY = _previewKey.currentState?.localYForSourceOffset(
+      sourceOffset,
+    );
+    if (localY != null) _scrollToLocalY(localY);
+  }
+
+  /// 让预览中的局部纵坐标尽量落在视口中间
+  void _scrollToLocalY(double localY) {
+    final ScrollController scroll = widget.scrollController;
+    if (!scroll.hasClients) return;
+    final double top = widget.contentPadding
+        .resolve(Directionality.of(context))
+        .top;
+    final double target =
+        scroll.offset + localY + top - scroll.position.viewportDimension / 2;
+    scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -540,21 +588,8 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
         _restorePreviewPending = false;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
-          final ScrollController scroll = widget.scrollController;
           final int? sourceOffset = _pendingPreviewSourceOffset;
-          if (!scroll.hasClients || sourceOffset == null) return;
-          final double? localY = _previewKey.currentState
-              ?.localYForSourceOffset(sourceOffset);
-          if (localY == null) return;
-          final double top = widget.contentPadding
-              .resolve(Directionality.of(context))
-              .top;
-          final double target =
-              scroll.offset +
-              localY +
-              top -
-              scroll.position.viewportDimension / 2;
-          scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
+          if (sourceOffset != null) _scrollToSourceOffset(sourceOffset);
         });
       }
       return GestureDetector(
@@ -568,6 +603,11 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
             source: _lastText,
             textColor: widget.textColor,
             hintColor: widget.hintColor,
+            highlightKeyword:
+                widget.searchHit?.field == SettingGraphSearchField.textContent
+                ? widget.searchHit?.keyword
+                : null,
+            highlightOccurrence: widget.searchHit?.occurrence ?? 0,
             onTapSourceOffset: _startEditingAt,
           ),
         ),

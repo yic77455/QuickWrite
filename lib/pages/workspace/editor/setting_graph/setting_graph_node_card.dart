@@ -2,7 +2,9 @@ import 'dart:io';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:quick_write/core/utils/clean_scroll.dart';
+import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
@@ -12,6 +14,7 @@ import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_outline_preview.dart';
+import 'setting_graph_search.dart';
 import 'setting_graph_text_editor.dart';
 
 /// 隐藏标题栏时保留的拖动条高度
@@ -25,6 +28,7 @@ class SettingGraphNodeCard extends StatefulWidget {
     required this.state,
     this.imageFilePath,
     this.sourcePreview,
+    this.searchHit,
     this.onTitleChanged,
     this.onTextContentChanged,
     this.onContentDoubleTap,
@@ -45,6 +49,9 @@ class SettingGraphNodeCard extends StatefulWidget {
 
   /// 设定或节点卡片引用的大纲内容
   final SettingGraphOutlineNode? sourcePreview;
+
+  /// 查找或全文搜索命中，用于高亮关键词
+  final SettingGraphSearchHit? searchHit;
 
   final ValueChanged<String>? onTitleChanged;
   final SettingGraphTextChanged? onTextContentChanged;
@@ -70,6 +77,9 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   final FocusNode _titleFocusNode = FocusNode();
   final ScrollController _contentScrollController = ScrollController();
 
+  /// 内容区键，用于在文字卡片中定位查找命中
+  final GlobalKey _bodyKey = GlobalKey();
+
   bool _isEditingTitle = false;
   DateTime? _lastTitleTapAt;
 
@@ -82,11 +92,15 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   void initState() {
     super.initState();
     _titleFocusNode.addListener(_handleTitleFocusChanged);
+    _scheduleScrollToHit();
   }
 
   @override
   void didUpdateWidget(covariant SettingGraphNodeCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(widget.searchHit, oldWidget.searchHit)) {
+      _scheduleScrollToHit();
+    }
     if (widget.historyVersion != oldWidget.historyVersion) {
       _titleController.text = settingGraphNodeTitle(widget.node);
       return;
@@ -94,6 +108,77 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     if (_titleFocusNode.hasFocus) return;
     final String title = settingGraphNodeTitle(widget.node);
     if (_titleController.text != title) _titleController.text = title;
+  }
+
+  /// 查找命中在文字卡片内容中，滚动到对应出现位置
+  ///
+  /// 仅章节卡片的纯文本内容由卡片自身滚动；文本/设定卡片各自预览内部处理。
+  void _scheduleScrollToHit() {
+    final SettingGraphSearchHit? hit = widget.searchHit;
+    if (hit == null) return;
+    if (hit.field != SettingGraphSearchField.importedContent) return;
+    if (SettingGraphNodeType.fromValue(widget.node.type) !=
+        SettingGraphNodeType.chapter) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollToHit(hit);
+    });
+  }
+
+  void _scrollToHit(SettingGraphSearchHit hit) {
+    final ScrollController scroll = _contentScrollController;
+    final RenderObject? root = _bodyKey.currentContext?.findRenderObject();
+    if (!scroll.hasClients || root is! RenderBox || !root.attached) return;
+
+    int seen = 0;
+    for (final RenderParagraph paragraph in _paragraphsOf(root)) {
+      final String text = paragraph.text.toPlainText(
+        includeSemanticsLabels: false,
+      );
+      int from = 0;
+      while (true) {
+        final int index = text.indexOf(hit.keyword, from);
+        if (index < 0) break;
+        if (seen == hit.occurrence) {
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: index,
+              extentOffset: index + hit.keyword.length,
+            ),
+          );
+          if (boxes.isEmpty) return;
+          final RenderAbstractViewport viewport =
+              RenderAbstractViewport.of(paragraph);
+          final double target = viewport
+              .getOffsetToReveal(paragraph, 0.5, rect: boxes.first.toRect())
+              .offset;
+          scroll.animateTo(
+            target.clamp(
+              scroll.position.minScrollExtent,
+              scroll.position.maxScrollExtent,
+            ),
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+          );
+          return;
+        }
+        seen++;
+        from = index + hit.keyword.length;
+      }
+    }
+  }
+
+  List<RenderParagraph> _paragraphsOf(RenderBox root) {
+    final List<RenderParagraph> paragraphs = <RenderParagraph>[];
+    void collect(RenderObject node) {
+      if (node is RenderParagraph) paragraphs.add(node);
+      node.visitChildren(collect);
+    }
+
+    collect(root);
+    return paragraphs;
   }
 
   @override
@@ -222,7 +307,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           builder: (cardContext) {
             final ColorScheme scheme = Theme.of(cardContext).colorScheme;
             final Color cardColor = _cardColor(type, scheme, customColor);
-            Widget body = _buildBody(cardContext, type, accent);
+            Widget body = KeyedSubtree(
+              key: _bodyKey,
+              child: _buildBody(cardContext, type, accent),
+            );
             Widget? header;
             if (showChrome) {
               header = _buildHeader(cardContext, type, accent);
@@ -479,16 +567,33 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     }
 
     final String title = settingGraphNodeTitle(widget.node);
+    final SettingGraphSearchHit? hit = widget.searchHit;
+    final List<TextSpan>? highlightSpans =
+        hit != null && hit.field == SettingGraphSearchField.title
+        ? buildSettingGraphKeywordSpans(
+            text: title,
+            keyword: hit.keyword,
+            style: style,
+            highlightColor: FindMatchHighlighter.getMatchColor(context),
+          )
+        : null;
 
-    Widget titleWidget = Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
-    );
+    Widget titleWidget = highlightSpans != null
+        ? Text.rich(
+            TextSpan(style: style, children: highlightSpans),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          )
+        : Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
 
     final SettingGraphOutlineNode? preview = widget.sourcePreview;
-    if (preview != null &&
+    if (highlightSpans == null &&
+        preview != null &&
         preview.styleRanges.isNotEmpty &&
         preview.text.trim() == title.trim()) {
       final List<TextSpan>? spans = buildTextSpanFromRanges(
@@ -534,6 +639,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
             scrollController: _contentScrollController,
             contentPadding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+            searchHit: widget.searchHit,
             onChanged: widget.onTextContentChanged,
             onEditBegin: widget.onEditBegin,
             onEditEnd: widget.onEditEnd,
@@ -551,29 +657,63 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     if (preview != null &&
         (type == SettingGraphNodeType.setting ||
             type == SettingGraphNodeType.outline)) {
+      final SettingGraphSearchHit? hit = widget.searchHit;
+      final bool highlight = hit?.field == SettingGraphSearchField.importedContent;
       return _HoverScrollView(
+        controller: _contentScrollController,
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
         child: SettingGraphOutlinePreview(
           node: preview,
           accent: accent,
           colorScheme: Theme.of(context).colorScheme,
           showSelfContent: type == SettingGraphNodeType.outline,
+          scrollController: _contentScrollController,
+          highlightKeyword: highlight ? hit?.keyword : null,
+          highlightOccurrence: hit?.occurrence ?? 0,
         ),
       );
     }
 
     final String content = settingGraphNodeContent(widget.node).trim();
+    final SettingGraphSearchHit? hit = widget.searchHit;
+    final List<TextSpan>? spans =
+        content.isEmpty || hit?.field != SettingGraphSearchField.importedContent
+        ? null
+        : buildSettingGraphKeywordSpans(
+            text: content,
+            keyword: hit!.keyword,
+            style: settingGraphTextStyle(
+              (context.bodySmall ?? const TextStyle()).copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.55,
+              ),
+            ),
+            highlightColor: FindMatchHighlighter.getMatchColor(context),
+          );
     return _HoverScrollView(
+      controller: _contentScrollController,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      child: Text(
-        content.isEmpty ? '（空内容）' : content,
-        style: settingGraphTextStyle(
-          (context.bodySmall ?? const TextStyle()).copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            height: 1.55,
-          ),
-        ),
-      ),
+      child: spans != null
+          ? Text.rich(
+              TextSpan(
+                style: settingGraphTextStyle(
+                  (context.bodySmall ?? const TextStyle()).copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.55,
+                  ),
+                ),
+                children: spans,
+              ),
+            )
+          : Text(
+              content.isEmpty ? '（空内容）' : content,
+              style: settingGraphTextStyle(
+                (context.bodySmall ?? const TextStyle()).copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  height: 1.55,
+                ),
+              ),
+            ),
     );
   }
 
@@ -690,33 +830,25 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
 }
 
 /// 只读内容滚动区
-class _HoverScrollView extends StatefulWidget {
-  const _HoverScrollView({required this.child, this.padding});
+class _HoverScrollView extends StatelessWidget {
+  const _HoverScrollView({
+    required this.controller,
+    required this.child,
+    this.padding,
+  });
 
+  final ScrollController controller;
   final Widget child;
   final EdgeInsetsGeometry? padding;
 
   @override
-  State<_HoverScrollView> createState() => _HoverScrollViewState();
-}
-
-class _HoverScrollViewState extends State<_HoverScrollView> {
-  final ScrollController _controller = ScrollController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return _HoverScrollbar(
-      controller: _controller,
+      controller: controller,
       child: SingleChildScrollView(
-        controller: _controller,
-        padding: widget.padding,
-        child: widget.child,
+        controller: controller,
+        padding: padding,
+        child: child,
       ),
     );
   }

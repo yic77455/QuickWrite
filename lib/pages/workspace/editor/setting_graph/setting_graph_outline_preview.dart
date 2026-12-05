@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:quick_write/core/models/outline_table.dart';
+import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
+import 'setting_graph_search.dart';
 
 /// 图谱卡片中的大纲节点预览
 ///
@@ -18,6 +21,9 @@ class SettingGraphOutlinePreview extends StatefulWidget {
     required this.accent,
     required this.colorScheme,
     this.showSelfContent = false,
+    this.highlightKeyword,
+    this.highlightOccurrence = 0,
+    this.scrollController,
   });
 
   /// 要展示子节点的大纲节点（整篇设定时为虚拟根节点）
@@ -28,6 +34,15 @@ class SettingGraphOutlinePreview extends StatefulWidget {
 
   final Color accent;
   final ColorScheme colorScheme;
+
+  /// 需要在预览中高亮的关键词
+  final String? highlightKeyword;
+
+  /// 当前命中是关键词的第几次出现
+  final int highlightOccurrence;
+
+  /// 预览外层滚动控制器，用于滚动到命中位置
+  final ScrollController? scrollController;
 
   @override
   State<SettingGraphOutlinePreview> createState() =>
@@ -48,6 +63,12 @@ class _SettingGraphOutlinePreviewState
   String? _hoveredNodeKey;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.highlightKeyword?.isNotEmpty == true) _scheduleReveal();
+  }
+
+  @override
   void didUpdateWidget(covariant SettingGraphOutlinePreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 切换到另一份大纲内容时重置折叠与悬停状态
@@ -55,6 +76,79 @@ class _SettingGraphOutlinePreviewState
       _collapsed.clear();
       _hoveredNodeKey = null;
     }
+    if (oldWidget.highlightKeyword != widget.highlightKeyword ||
+        oldWidget.highlightOccurrence != widget.highlightOccurrence) {
+      _scheduleReveal();
+    }
+  }
+
+  /// 下一帧把命中位置滚动到视口中间
+  void _scheduleReveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ScrollController? scroll = widget.scrollController;
+      final String? keyword = widget.highlightKeyword;
+      if (scroll == null || !scroll.hasClients) return;
+      if (keyword == null || keyword.isEmpty) return;
+      final double? offset = _occurrenceScrollOffset(
+        keyword,
+        widget.highlightOccurrence,
+      );
+      if (offset == null) return;
+      scroll.animateTo(
+        offset.clamp(
+          scroll.position.minScrollExtent,
+          scroll.position.maxScrollExtent,
+        ),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  /// 第 [occurrence] 次出现在滚动内容中的偏移
+  double? _occurrenceScrollOffset(String keyword, int occurrence) {
+    final RenderObject? root = context.findRenderObject();
+    if (root is! RenderBox || !root.attached) return null;
+    int seen = 0;
+    for (final RenderParagraph paragraph in _paragraphsOf(root)) {
+      final String text = paragraph.text.toPlainText(
+        includeSemanticsLabels: false,
+      );
+      int from = 0;
+      while (true) {
+        final int index = text.indexOf(keyword, from);
+        if (index < 0) break;
+        if (seen == occurrence) {
+          final boxes = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: index,
+              extentOffset: index + keyword.length,
+            ),
+          );
+          if (boxes.isEmpty) return null;
+          final RenderAbstractViewport viewport =
+              RenderAbstractViewport.of(paragraph);
+          return viewport
+              .getOffsetToReveal(paragraph, 0.5, rect: boxes.first.toRect())
+              .offset;
+        }
+        seen++;
+        from = index + keyword.length;
+      }
+    }
+    return null;
+  }
+
+  List<RenderParagraph> _paragraphsOf(RenderBox root) {
+    final List<RenderParagraph> paragraphs = <RenderParagraph>[];
+    void collect(RenderObject node) {
+      if (node is RenderParagraph) paragraphs.add(node);
+      node.visitChildren(collect);
+    }
+
+    collect(root);
+    return paragraphs;
   }
 
   @override
@@ -99,17 +193,18 @@ class _SettingGraphOutlinePreviewState
         const SizedBox(height: 5),
       ],
       if (node.note.isNotEmpty) ...[
-        Text(
+        _buildHighlightedText(
           node.note,
-          maxLines: _noteMaxLines,
-          overflow: TextOverflow.ellipsis,
-          style: settingGraphTextStyle(
+          settingGraphTextStyle(
             TextStyle(
               height: 1.45,
               color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
             ),
             fontSize: 11.5,
           ),
+          maxLines: widget.highlightKeyword?.isNotEmpty == true
+              ? null
+              : _noteMaxLines,
         ),
         const SizedBox(height: 4),
       ],
@@ -126,7 +221,10 @@ class _SettingGraphOutlinePreviewState
 
   List<Widget> _buildNode(SettingGraphOutlineNode node, int depth) {
     final bool hasChildren = node.children.isNotEmpty;
-    final bool expanded = !_collapsed.contains(node.key);
+    // 查找高亮期间展开全部节点，保证命中内容可见
+    final bool expanded =
+        widget.highlightKeyword?.isNotEmpty == true ||
+        !_collapsed.contains(node.key);
     final double fontSize =
         _baseFontSize + outlineHeadingFontOffset(node.headingLevel);
 
@@ -254,11 +352,74 @@ class _SettingGraphOutlinePreviewState
       position = end;
     }
 
-    if (spans.isEmpty) return Text(text, style: baseStyle);
-    if (position < text.length) {
+    if (spans.isEmpty) {
+      spans.add(TextSpan(text: text, style: baseStyle));
+    } else if (position < text.length) {
       spans.add(TextSpan(text: text.substring(position), style: baseStyle));
     }
-    return Text.rich(TextSpan(style: baseStyle, children: spans));
+    return Text.rich(
+      TextSpan(
+        style: baseStyle,
+        children: _applyKeywordHighlight(spans, text),
+      ),
+    );
+  }
+
+  /// 在已有样式片段上叠加关键词高亮
+  List<TextSpan> _applyKeywordHighlight(List<TextSpan> spans, String text) {
+    final String? keyword = widget.highlightKeyword;
+    if (keyword == null || keyword.isEmpty) return spans;
+    final List<TextSelection> matches = <TextSelection>[];
+    int from = 0;
+    while (true) {
+      final int index = text.indexOf(keyword, from);
+      if (index < 0) break;
+      matches.add(
+        TextSelection(baseOffset: index, extentOffset: index + keyword.length),
+      );
+      from = index + keyword.length;
+    }
+    if (matches.isEmpty) return spans;
+    return FindMatchHighlighter.apply(
+      spans: spans,
+      matches: matches,
+      currentMatchIndex: -1,
+      matchColor: FindMatchHighlighter.getMatchColor(context),
+      currentMatchColor: FindMatchHighlighter.getCurrentMatchColor(context),
+    );
+  }
+
+  /// 给纯文本（备注、表格单元格）叠加关键词高亮
+  Widget _buildHighlightedText(
+    String text,
+    TextStyle style, {
+    int? maxLines,
+    TextAlign? textAlign,
+  }) {
+    final String? keyword = widget.highlightKeyword;
+    final List<TextSpan>? spans = keyword == null || keyword.isEmpty
+        ? null
+        : buildSettingGraphKeywordSpans(
+            text: text,
+            keyword: keyword,
+            style: style,
+            highlightColor: FindMatchHighlighter.getMatchColor(context),
+          );
+    if (spans == null) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+        textAlign: textAlign,
+        style: style,
+      );
+    }
+    return Text.rich(
+      TextSpan(style: style, children: spans),
+      maxLines: maxLines,
+      overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      textAlign: textAlign,
+    );
   }
 
   Widget _buildImage(SettingGraphOutlineNode node) {
@@ -320,10 +481,9 @@ class _SettingGraphOutlinePreviewState
                       horizontal: 5,
                       vertical: 3,
                     ),
-                    child: Text(
+                    child: _buildHighlightedText(
                       cell.text,
-                      textAlign: textAlign,
-                      style: defaultStyleResolver(
+                      defaultStyleResolver(
                         settingGraphTextStyle(
                           TextStyle(
                             height: 1.35,
@@ -337,6 +497,7 @@ class _SettingGraphOutlinePreviewState
                         ),
                         cell.flags,
                       ),
+                      textAlign: textAlign,
                     ),
                   ),
               ],

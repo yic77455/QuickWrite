@@ -2,9 +2,11 @@ import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 import 'setting_graph_node.dart';
+import 'setting_graph_search.dart';
 
 /// 让选中的注释卡片进入编辑的一次性请求
 ///
@@ -32,6 +34,7 @@ class SettingGraphCommentView extends StatefulWidget {
     required this.node,
     required this.controller,
     required this.editRequest,
+    this.searchHit,
   });
 
   final GraphNode node;
@@ -39,6 +42,9 @@ class SettingGraphCommentView extends StatefulWidget {
 
   /// 编辑器发出的编辑请求
   final SettingGraphCommentEditRequest editRequest;
+
+  /// 查找或全文搜索命中，用于高亮关键词
+  final SettingGraphSearchHit? searchHit;
 
   @override
   State<SettingGraphCommentView> createState() =>
@@ -230,20 +236,37 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   Widget _buildText(BuildContext context, _CommentPalette palette) {
     final String text = NodeComment.textOf(widget.node);
     final bool empty = text.isEmpty;
+    final TextStyle style = settingGraphTextStyle(
+      TextStyle(
+        color: empty ? palette.placeholder : palette.ink,
+        height: _lineHeight,
+      ),
+      fontSize: _fontSize,
+    );
+
+    final SettingGraphSearchHit? hit = widget.searchHit;
+    final List<TextSpan>? highlightSpans = !empty &&
+            hit != null &&
+            hit.field == SettingGraphSearchField.comment
+        ? buildSettingGraphKeywordSpans(
+            text: text,
+            keyword: hit.keyword,
+            style: style,
+            highlightColor: FindMatchHighlighter.getMatchColor(context),
+          )
+        : null;
+
+    final Widget child = highlightSpans != null
+        ? Text.rich(TextSpan(style: style, children: highlightSpans))
+        : Text(
+            empty ? NodeEditorLocalizations.of(context).commentHint : text,
+            style: style,
+          );
 
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerUp: _handlePointerUp,
-      child: Text(
-        empty ? NodeEditorLocalizations.of(context).commentHint : text,
-        style: settingGraphTextStyle(
-          TextStyle(
-            color: empty ? palette.placeholder : palette.ink,
-            height: _lineHeight,
-          ),
-          fontSize: _fontSize,
-        ),
-      ),
+      child: child,
     );
   }
 

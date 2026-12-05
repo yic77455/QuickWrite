@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/url_opener.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_node.dart';
 import 'package:quick_write/shared/widgets/markdown_extensions.dart';
@@ -14,12 +16,20 @@ class SettingGraphMarkdownPreview extends StatefulWidget {
     required this.source,
     required this.textColor,
     required this.hintColor,
+    this.highlightKeyword,
+    this.highlightOccurrence = 0,
     this.onTapSourceOffset,
   });
 
   final String source;
   final Color textColor;
   final Color hintColor;
+
+  /// 需要在预览文本中高亮的关键词
+  final String? highlightKeyword;
+
+  /// 当前命中是关键词的第几次出现
+  final int highlightOccurrence;
   final ValueChanged<int?>? onTapSourceOffset;
 
   @override
@@ -33,10 +43,21 @@ class SettingGraphMarkdownPreviewState
   String? _cachedSource;
   ThemeData? _cachedTheme;
 
+  /// 高亮关键词对应的预览局部矩形
+  List<Rect> _highlightRects = const [];
+
+  /// 当前命中那一次出现的矩形
+  List<Rect> _currentHighlightRects = const [];
+  String? _measuredKeyword;
+  bool _measureScheduled = false;
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    if (_cached != null &&
+    final String? keyword = widget.highlightKeyword;
+    final bool hasHighlight = keyword != null && keyword.isNotEmpty;
+    if (!hasHighlight &&
+        _cached != null &&
         _cachedSource == widget.source &&
         identical(_cachedTheme, theme)) {
       return _cached!;
@@ -65,16 +86,135 @@ class SettingGraphMarkdownPreviewState
       );
     }
 
-    final Widget result = GestureDetector(
+    Widget result = GestureDetector(
       onTapUp: (TapUpDetails details) {
         widget.onTapSourceOffset?.call(_sourceOffsetAt(details.localPosition));
       },
       child: content,
     );
-    _cached = result;
-    _cachedSource = widget.source;
-    _cachedTheme = theme;
+
+    if (hasHighlight) {
+      result = Stack(
+        children: [
+          result,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _SearchHighlightPainter(
+                  rects: _measuredKeyword == keyword
+                      ? _highlightRects
+                      : const [],
+                  currentRects: _measuredKeyword == keyword
+                      ? _currentHighlightRects
+                      : const [],
+                  color: FindMatchHighlighter.getMatchColor(context),
+                  currentColor: FindMatchHighlighter.getCurrentMatchColor(
+                    context,
+                  ).withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+      _scheduleMeasure();
+    }
+
+    if (!hasHighlight) {
+      _cached = result;
+      _cachedSource = widget.source;
+      _cachedTheme = theme;
+    }
     return result;
+  }
+
+  /// 当前命中在预览中的局部纵坐标，供滚动定位
+  double? highlightLocalY(int occurrence) {
+    final String? keyword = widget.highlightKeyword;
+    if (keyword == null || keyword.isEmpty) return null;
+    final List<List<Rect>> groups = _highlightGroupsOf(keyword);
+    if (groups.isEmpty) return null;
+    final List<Rect> rects = groups[occurrence.clamp(0, groups.length - 1)];
+    if (rects.isEmpty) return null;
+    return rects.first.top;
+  }
+
+  /// 布局完成后把关键词出现位置换算为预览内的矩形
+  void _scheduleMeasure() {
+    if (_measureScheduled) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      if (!mounted) return;
+      final String? current = widget.highlightKeyword;
+      if (current == null || current.isEmpty) {
+        if (_highlightRects.isNotEmpty) {
+          setState(() {
+            _highlightRects = const [];
+            _currentHighlightRects = const [];
+            _measuredKeyword = null;
+          });
+        }
+        return;
+      }
+      final List<List<Rect>> groups = _highlightGroupsOf(current);
+      final List<Rect> rects = <Rect>[for (final group in groups) ...group];
+      final List<Rect> currentRects = groups.isEmpty
+          ? const []
+          : groups[widget.highlightOccurrence.clamp(0, groups.length - 1)];
+      if (_measuredKeyword != current ||
+          !listEquals(rects, _highlightRects) ||
+          !listEquals(currentRects, _currentHighlightRects)) {
+        setState(() {
+          _highlightRects = rects;
+          _currentHighlightRects = currentRects;
+          _measuredKeyword = current;
+        });
+      }
+    });
+  }
+
+  /// 关键词每一次出现在预览中的局部矩形
+  List<List<Rect>> _highlightGroupsOf(String keyword) {
+    final RenderBox? render = context.findRenderObject() as RenderBox?;
+    if (render == null || !render.attached) return const [];
+    final List<List<Rect>> groups = <List<Rect>>[];
+    for (final RenderParagraph paragraph in _paragraphsOf(render)) {
+      final String text = paragraph.text.toPlainText(
+        includeSemanticsLabels: false,
+      );
+      int searchStart = 0;
+      while (true) {
+        final int index = text.indexOf(keyword, searchStart);
+        if (index < 0) break;
+        final List<Rect> rects = <Rect>[];
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: index, extentOffset: index + keyword.length),
+        );
+        for (final box in boxes) {
+          final Rect rect = MatrixUtils.transformRect(
+            paragraph.getTransformTo(render),
+            box.toRect(),
+          );
+          if (rect.width > 0.1) rects.add(rect);
+        }
+        if (rects.isNotEmpty) groups.add(rects);
+        searchStart = index + keyword.length;
+      }
+    }
+    return groups;
+  }
+
+  /// 收集预览中的所有文字段落
+  List<RenderParagraph> _paragraphsOf(RenderBox root) {
+    final List<RenderParagraph> paragraphs = <RenderParagraph>[];
+    void collect(RenderObject node) {
+      if (node is RenderParagraph) paragraphs.add(node);
+      node.visitChildren(collect);
+    }
+
+    collect(root);
+    return paragraphs;
   }
 
   /// 把预览里的点击位置换算回 Markdown 源码偏移
@@ -276,4 +416,44 @@ class _LeafMap {
   final int sourceEnd;
   final int flatStart;
   final int length;
+}
+
+/// 在预览文字上叠加查找命中高亮
+class _SearchHighlightPainter extends CustomPainter {
+  const _SearchHighlightPainter({
+    required this.rects,
+    required this.currentRects,
+    required this.color,
+    required this.currentColor,
+  });
+
+  final List<Rect> rects;
+  final List<Rect> currentRects;
+  final Color color;
+  final Color currentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    void draw(List<Rect> targets, Color paintColor) {
+      final Paint paint = Paint()
+        ..color = paintColor
+        ..style = PaintingStyle.fill;
+      for (final Rect rect in targets) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect.inflate(0.5), const Radius.circular(2)),
+          paint,
+        );
+      }
+    }
+
+    draw(rects, color);
+    draw(currentRects, currentColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SearchHighlightPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.currentColor != currentColor ||
+      !listEquals(oldDelegate.rects, rects) ||
+      !listEquals(oldDelegate.currentRects, currentRects);
 }

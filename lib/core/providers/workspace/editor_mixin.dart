@@ -394,6 +394,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 查找下一个匹配
   void findNext() {
+    // 内容刚载入或发生变化时匹配可能为空，先按当前文本重算一次
+    if (_findMatches.isEmpty) _performFind();
     if (_findMatches.isEmpty) return;
     _currentMatchIndex = _findNextMatchIndexFromCursor();
     _selectCurrentMatch();
@@ -402,6 +404,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   /// 查找上一个匹配
   void findPrevious() {
+    if (_findMatches.isEmpty) _performFind();
     if (_findMatches.isEmpty) return;
     _currentMatchIndex = _findPreviousMatchIndexFromCursor();
     _selectCurrentMatch();
@@ -714,9 +717,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           // 大纲文件为 Markdown 序列化文本，转为节点纯文本行后再匹配，
           // 使行内容与偏移量与大纲编辑器中的文本保持一致，便于跳转定位
           final lines = OutlineMarkdownCodec.parseContentLines(content);
-          final lineMeta = List<({String? nodeKey, String? label})>.filled(
+          final lineMeta = List<_SearchLineMeta>.filled(
             lines.length,
-            (nodeKey: null, label: null),
+            const _SearchLineMeta(),
             growable: true,
           );
           try {
@@ -767,7 +770,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   Future<void> _appendOutlineAttachmentLines(
     SettingItemModel item,
     List<String> lines,
-    List<({String? nodeKey, String? label})> meta,
+    List<_SearchLineMeta> meta,
   ) async {
     final notes = await OutlineCompanionStore.instance.readNotes(
       getSettingItemFilePath(item),
@@ -777,7 +780,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         final line = rawLine.replaceAll('\r', '').trim();
         if (line.isEmpty) continue;
         lines.add(line);
-        meta.add((nodeKey: entry.key, label: '备注'));
+        meta.add(_SearchLineMeta(nodeKey: entry.key, label: '备注'));
       }
       final table = entry.value.table;
       if (table == null) continue;
@@ -791,7 +794,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         final line = cells.join('  ');
         if (line.isEmpty) continue;
         lines.add(line);
-        meta.add((nodeKey: entry.key, label: '表格'));
+        meta.add(_SearchLineMeta(nodeKey: entry.key, label: '表格'));
       }
     }
   }
@@ -829,13 +832,27 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
 
     final lines = <String>[];
-    final lineMeta = <({String? nodeKey, String? label})>[];
+    final lineMeta = <_SearchLineMeta>[];
     for (final segment in content.segments) {
       for (final rawLine in segment.text.split('\n')) {
         final line = rawLine.replaceAll('\r', '').trim();
-        if (line.isEmpty) continue;
-        lines.add(line);
-        lineMeta.add((nodeKey: segment.nodeId, label: segment.field.label));
+        if (line.isNotEmpty) {
+          final match = SearchQueryParser.findFirstMatch(
+            rawLine,
+            keywords,
+            caseSensitive: _globalSearchCaseSensitive,
+          );
+          lines.add(line);
+          lineMeta.add(
+            _SearchLineMeta(
+              nodeKey: segment.nodeId,
+              label: segment.field.label,
+              keyword: match == null
+                  ? null
+                  : rawLine.substring(match.start, match.start + match.length),
+            ),
+          );
+        }
       }
     }
     if (lines.isEmpty) return null;
@@ -864,7 +881,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     required String title,
     required String groupName,
     required bool isOutline,
-    List<({String? nodeKey, String? label})>? lineMeta,
+    List<_SearchLineMeta>? lineMeta,
     bool isGraph = false,
   }) {
     if (content.isEmpty) return null;
@@ -903,6 +920,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
             startOffset: lineStartOffset,
             attachmentNodeKey: meta?.nodeKey,
             attachmentLabel: meta?.label,
+            attachmentKeyword: meta?.keyword,
           ),
         );
       }
@@ -1004,7 +1022,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     final nodeKey = matchLine.attachmentNodeKey;
     if (nodeKey != null) {
-      _revealAttachmentWhenReady(tab, nodeKey, 10);
+      _revealAttachmentWhenReady(tab, matchLine, 10);
       return;
     }
 
@@ -1046,23 +1064,39 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   }
 
   /// 在编辑器挂载并加载完成后定位命中节点（大纲备注/表格或图谱卡片）
+  ///
+  /// 图谱命中携带字段与关键词时，同时高亮卡片内的关键词。
   void _revealAttachmentWhenReady(
     EditorTab tab,
-    String nodeKey,
+    GlobalSearchMatchLine matchLine,
     int maxFrames,
   ) {
+    final String? nodeKey = matchLine.attachmentNodeKey;
+    if (nodeKey == null) return;
     final editorState = tab.editorKey.currentState;
     if (editorState is OutlineEditorState &&
         editorState.revealNodeByKey(nodeKey)) {
       return;
     }
-    if (editorState is SettingGraphEditorState &&
-        editorState.revealNode(nodeKey)) {
-      return;
+    if (editorState is SettingGraphEditorState) {
+      final String? keyword = matchLine.attachmentKeyword;
+      final SettingGraphSearchField? field = SettingGraphSearchField.fromLabel(
+        matchLine.attachmentLabel,
+      );
+      if (keyword != null && field != null) {
+        final hit = SettingGraphSearchHit(
+          nodeId: nodeKey,
+          field: field,
+          keyword: keyword,
+        );
+        if (editorState.revealSearchMatch(hit)) return;
+      } else if (editorState.revealNode(nodeKey)) {
+        return;
+      }
     }
     if (maxFrames <= 0 || !_openedTabs.contains(tab)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _revealAttachmentWhenReady(tab, nodeKey, maxFrames - 1);
+      _revealAttachmentWhenReady(tab, matchLine, maxFrames - 1);
     });
   }
 
@@ -2954,4 +2988,15 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     editHistoryNotifier.dispose();
     outlineViewModeNotifier.dispose();
   }
+}
+
+/// 全文搜索行的附加归属信息
+///
+/// 记录备注/表格所属节点，或图谱卡片命中的字段与原文。
+class _SearchLineMeta {
+  const _SearchLineMeta({this.nodeKey, this.label, this.keyword});
+
+  final String? nodeKey;
+  final String? label;
+  final String? keyword;
 }

@@ -116,6 +116,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   /// 快捷键侧边栏是否可见
   bool _isShortcutPanelVisible = false;
 
+  /// 当前查找或全文搜索的命中位置，供卡片高亮关键词
+  final ValueNotifier<SettingGraphSearchHit?> _searchHit =
+      ValueNotifier<SettingGraphSearchHit?>(null);
+
   /// 请求注释卡片进入编辑的信号
   final SettingGraphCommentEditRequest _commentEditRequest =
       SettingGraphCommentEditRequest();
@@ -158,6 +162,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     DragCursor.notifier.removeListener(_handleDragCursorChanged);
     _minimapController.dispose();
     _commentEditRequest.dispose();
+    _searchHit.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -335,6 +340,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   // ================= 载入与保存 =================
 
   Future<void> _loadGraph() async {
+    _searchHit.value = null;
     setState(() {
       _isLoading = true;
       _loadError = null;
@@ -624,25 +630,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
     switch (segment.field) {
       case SettingGraphSearchField.textContent:
-        final String oldText = settingGraphNodeContent(node);
-        if (start < 0 || end > oldText.length) return false;
+        // 直接替换 Markdown 源文本
         final String markdown = settingGraphNodeContentMarkdown(node);
-        final SettingGraphMarkdownTextMap? map =
-            buildSettingGraphMarkdownTextMap(markdown, plainText: oldText);
-        if (map == null) {
-          final String newText = oldText.replaceRange(start, end, replacement);
-          _controller.updateNode(
-            node.id,
-            (current) => settingGraphNodeWithPlainContent(current, newText),
-          );
-          return true;
-        }
-        final ({int start, int end}) range = map.sourceRange(start, end);
-        final String newMarkdown = markdown.replaceRange(
-          range.start,
-          range.end,
-          settingGraphEscapeMarkdown(replacement),
-        );
+        if (start < 0 || end > markdown.length || start > end) return false;
+        final String newMarkdown = markdown.replaceRange(start, end, replacement);
         final String newPlain = settingGraphMarkdownToPlainText(newMarkdown);
         _controller.updateNode(
           node.id,
@@ -669,8 +660,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   @override
-  void revealSearchNode(String nodeId) {
-    revealNode(nodeId);
+  bool revealSearchMatch(SettingGraphSearchHit hit) {
+    if (!revealNode(hit.nodeId)) return false;
+    _searchHit.value = hit;
+    return true;
   }
 
   @override
@@ -772,6 +765,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   void _beginNodeEdit() {
+    // 开始编辑后搜索高亮已无意义，避免留下过期位置
+    _searchHit.value = null;
     if (_nodeEditActive) return;
     _nodeEditActive = true;
     _controller.history.beginTransaction();
@@ -1789,34 +1784,42 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
             imageFileName,
           );
 
-    return SettingGraphNodeCard(
-      node: node,
-      state: state,
-      imageFilePath: imagePath,
-      sourcePreview: _sourcePreviews[node.id],
-      onTitleChanged: (title) => _updateNodeTitle(node, title),
-      onTextContentChanged: (markdown) => _updateTextContent(node, markdown),
-      onContentDoubleTap:
-          type == SettingGraphNodeType.text ||
-              type == SettingGraphNodeType.image
-          ? null
-          : () => unawaited(_handleNodeJump(node)),
-      onEditBegin: _beginNodeEdit,
-      onEditEnd: _endNodeEdit,
-      onUndo: () => _handleTextUndo(node.id),
-      onRedo: () => _handleTextRedo(node.id),
-      onRecordSnapshot: (before, after) =>
-          _textUndo.record(node.id, before: before, after: after),
-      restoreState: _textRestore[node.id],
-      historyVersion: _historyVersion,
+    return ValueListenableBuilder<SettingGraphSearchHit?>(
+      valueListenable: _searchHit,
+      builder: (context, hit, _) => SettingGraphNodeCard(
+        node: node,
+        state: state,
+        imageFilePath: imagePath,
+        sourcePreview: _sourcePreviews[node.id],
+        searchHit: hit?.nodeId == node.id ? hit : null,
+        onTitleChanged: (title) => _updateNodeTitle(node, title),
+        onTextContentChanged: (markdown) => _updateTextContent(node, markdown),
+        onContentDoubleTap:
+            type == SettingGraphNodeType.text ||
+                type == SettingGraphNodeType.image
+            ? null
+            : () => unawaited(_handleNodeJump(node)),
+        onEditBegin: _beginNodeEdit,
+        onEditEnd: _endNodeEdit,
+        onUndo: () => _handleTextUndo(node.id),
+        onRedo: () => _handleTextRedo(node.id),
+        onRecordSnapshot: (before, after) =>
+            _textUndo.record(node.id, before: before, after: after),
+        restoreState: _textRestore[node.id],
+        historyVersion: _historyVersion,
+      ),
     );
   }
 
   Widget _buildComment(BuildContext _, GraphNode node, NodeRenderState _) {
-    return SettingGraphCommentView(
-      node: node,
-      controller: _controller,
-      editRequest: _commentEditRequest,
+    return ValueListenableBuilder<SettingGraphSearchHit?>(
+      valueListenable: _searchHit,
+      builder: (context, hit, _) => SettingGraphCommentView(
+        node: node,
+        controller: _controller,
+        editRequest: _commentEditRequest,
+        searchHit: hit?.nodeId == node.id ? hit : null,
+      ),
     );
   }
 

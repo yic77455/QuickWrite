@@ -18,6 +18,67 @@ enum SettingGraphSearchField {
 
   /// 仅文本卡片与注释的内容可替换，标题与引入内容只查找
   bool get replaceable => this == textContent || this == comment;
+
+  /// 由结果标签反查字段，未知标签返回 null
+  static SettingGraphSearchField? fromLabel(String? label) {
+    for (final field in values) {
+      if (field.label == label) return field;
+    }
+    return null;
+  }
+}
+
+/// 图谱查找命中，[keyword] 为命中的原文，[occurrence] 为所属字段内第几次出现
+class SettingGraphSearchHit {
+  const SettingGraphSearchHit({
+    required this.nodeId,
+    required this.field,
+    required this.keyword,
+    this.occurrence = 0,
+  });
+
+  final String nodeId;
+  final SettingGraphSearchField field;
+  final String keyword;
+  final int occurrence;
+}
+
+/// 把 [keyword] 在 [text] 中的所有出现处加上高亮底色，未命中返回 null
+List<TextSpan>? buildSettingGraphKeywordSpans({
+  required String text,
+  required String keyword,
+  required TextStyle style,
+  required Color highlightColor,
+}) {
+  if (keyword.isEmpty) return null;
+  final List<int> indices = <int>[];
+  int searchStart = 0;
+  while (true) {
+    final int index = text.indexOf(keyword, searchStart);
+    if (index < 0) break;
+    indices.add(index);
+    searchStart = index + keyword.length;
+  }
+  if (indices.isEmpty) return null;
+
+  final List<TextSpan> spans = <TextSpan>[];
+  int cursor = 0;
+  for (final int index in indices) {
+    if (index > cursor) {
+      spans.add(TextSpan(text: text.substring(cursor, index)));
+    }
+    spans.add(
+      TextSpan(
+        text: keyword,
+        style: style.copyWith(backgroundColor: highlightColor),
+      ),
+    );
+    cursor = index + keyword.length;
+  }
+  if (cursor < text.length) {
+    spans.add(TextSpan(text: text.substring(cursor)));
+  }
+  return spans;
 }
 
 /// 图谱查找文本片段，[start] 为在拼接文本中的起始偏移
@@ -68,8 +129,10 @@ abstract class SettingGraphSearchHost {
     String replacement,
   );
 
-  /// 定位到包含匹配的卡片
-  void revealSearchNode(String nodeId);
+  /// 定位到命中所在的卡片并高亮关键词
+  ///
+  /// 返回 false 表示节点尚未加载完成，调用方可稍后重试。
+  bool revealSearchMatch(SettingGraphSearchHit hit);
 
   /// 批量替换时合并为一条撤销记录
   void beginSearchReplaceBatch();
@@ -146,8 +209,39 @@ class SettingGraphFindReplaceTarget implements FindReplaceTarget {
 
   @override
   void scrollToSelection() {
-    final segment = _content.segmentAt(_selection.start);
-    if (segment != null) host.revealSearchNode(segment.nodeId);
+    final content = _content;
+    final segment = content.segmentAt(_selection.start);
+    if (segment == null) return;
+    final int start = _selection.start.clamp(segment.start, segment.end);
+    final int end = _selection.end.clamp(start, segment.end);
+    final String keyword = content.text.substring(start, end);
+    final int localStart = start - segment.start;
+    host.revealSearchMatch(
+      SettingGraphSearchHit(
+        nodeId: segment.nodeId,
+        field: segment.field,
+        keyword: keyword,
+        occurrence: _countOccurrencesBefore(
+          segment.text,
+          keyword,
+          localStart,
+        ),
+      ),
+    );
+  }
+
+  /// 统计 [keyword] 在 [text] 的前 [limit] 个字符内出现多少次
+  static int _countOccurrencesBefore(String text, String keyword, int limit) {
+    if (keyword.isEmpty || limit <= 0) return 0;
+    int count = 0;
+    int from = 0;
+    while (true) {
+      final int index = text.indexOf(keyword, from);
+      if (index < 0 || index >= limit) break;
+      count++;
+      from = index + keyword.length;
+    }
+    return count;
   }
 
   @override
@@ -198,10 +292,11 @@ SettingGraphSearchContent buildSettingGraphSearchContent({
     final type = SettingGraphNodeType.fromValue(node.type);
     switch (type) {
       case SettingGraphNodeType.text:
+        // 直接按 Markdown 源文本查找与替换，不做纯文本投影
         add(
           node.id,
           SettingGraphSearchField.textContent,
-          settingGraphNodeContent(node),
+          settingGraphNodeContentMarkdown(node),
         );
         break;
       case SettingGraphNodeType.chapter:

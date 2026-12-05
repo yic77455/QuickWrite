@@ -207,14 +207,6 @@ GraphNode settingGraphNodeWithMarkdownContent(
   return node.copyWith(data: data);
 }
 
-/// 查找替换后按纯文本重建 Markdown 原文
-GraphNode settingGraphNodeWithPlainContent(GraphNode node, String plainText) =>
-    settingGraphNodeWithMarkdownContent(
-      node,
-      settingGraphEscapeMarkdown(plainText),
-      plainText,
-    );
-
 /// 转义会被 Markdown 解释为语法的字符
 String settingGraphEscapeMarkdown(String text) {
   final StringBuffer buffer = StringBuffer();
@@ -257,40 +249,6 @@ String settingGraphMarkdownToPlainText(String markdown) {
     buffer.write(node.textContent);
   }
   return buffer.toString();
-}
-
-/// Markdown 源与纯文本投影的偏移映射
-class SettingGraphMarkdownTextMap {
-  const SettingGraphMarkdownTextMap._(this._offsets);
-
-  /// 长度比纯文本多一，末尾为最后一个匹配字符之后的源偏移
-  final List<int> _offsets;
-
-  /// 纯文本 [start, end) 对应的 Markdown 源区间，不含区间后的标记字符
-  ({int start, int end}) sourceRange(int start, int end) {
-    final int from = _offsets[start];
-    final int to = end <= start ? from : _offsets[end - 1] + 1;
-    return (start: from, end: to < from ? from : to);
-  }
-}
-
-/// 建立纯文本到 Markdown 源的偏移映射，无法对齐时返回 null
-SettingGraphMarkdownTextMap? buildSettingGraphMarkdownTextMap(
-  String markdown, {
-  required String plainText,
-}) {
-  final List<int> offsets = List<int>.filled(plainText.length + 1, 0);
-  int source = 0;
-  for (int i = 0; i < plainText.length; i++) {
-    while (source < markdown.length && markdown[source] != plainText[i]) {
-      source++;
-    }
-    if (source >= markdown.length) return null;
-    offsets[i] = source;
-    source++;
-  }
-  offsets[plainText.length] = source;
-  return SettingGraphMarkdownTextMap._(offsets);
 }
 
 String _legacyContentToMarkdown(GraphNode node) {
