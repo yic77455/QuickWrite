@@ -2,9 +2,11 @@ import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_markdown_preview.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_node.dart';
+import 'package:quick_write/pages/workspace/editor/utils/outline_shortcut_keys.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
@@ -75,7 +77,7 @@ class SettingGraphTextUndoManager {
     if (stack == null || stack.isEmpty) return null;
     final SettingGraphTextUndoEntry entry = stack.removeLast();
     _redoStacks.putIfAbsent(key, () => []).add(entry);
-    return entry.before;
+    return _correctUndoCursor(entry);
   }
 
   SettingGraphTextSnapshot? redo(String key) {
@@ -83,7 +85,73 @@ class SettingGraphTextUndoManager {
     if (stack == null || stack.isEmpty) return null;
     final SettingGraphTextUndoEntry entry = stack.removeLast();
     _undoStacks.putIfAbsent(key, () => []).add(entry);
-    return entry.after;
+    return _correctRedoCursor(entry);
+  }
+
+  /// 撤销删除后光标落在恢复文字末尾，与大纲/正文编辑器一致
+  static SettingGraphTextSnapshot _correctUndoCursor(
+    SettingGraphTextUndoEntry entry,
+  ) {
+    final SettingGraphTextSnapshot before = entry.before;
+    final SettingGraphTextSnapshot after = entry.after;
+    if (before.selection.isCollapsed &&
+        after.text.length < before.text.length) {
+      final ({int prefix, int end}) range = _changedRange(
+        after.text,
+        before.text,
+      );
+      final int offset = range.end <= range.prefix ? range.prefix : range.end;
+      return SettingGraphTextSnapshot(
+        text: before.text,
+        selection: TextSelection.collapsed(offset: offset),
+      );
+    }
+    return before;
+  }
+
+  /// 恢复插入后光标落后于新增文字时推到末尾，避免停在文字前面
+  static SettingGraphTextSnapshot _correctRedoCursor(
+    SettingGraphTextUndoEntry entry,
+  ) {
+    final SettingGraphTextSnapshot before = entry.before;
+    final SettingGraphTextSnapshot after = entry.after;
+    final TextSelection selection = after.selection;
+    if (!selection.isCollapsed || after.text.length <= before.text.length) {
+      return after;
+    }
+    final ({int prefix, int end}) range = _changedRange(
+      before.text,
+      after.text,
+    );
+    final String inserted = after.text.substring(range.prefix, range.end);
+    if (inserted.isEmpty) return after;
+    if (inserted.trim().isEmpty &&
+        after.text.length == before.text.length + inserted.length) {
+      return after;
+    }
+    if (selection.baseOffset >= range.end) return after;
+    return SettingGraphTextSnapshot(
+      text: after.text,
+      selection: TextSelection.collapsed(offset: range.end),
+    );
+  }
+
+  static ({int prefix, int end}) _changedRange(String before, String after) {
+    final int limit = before.length < after.length
+        ? before.length
+        : after.length;
+    int prefix = 0;
+    while (prefix < limit &&
+        before.codeUnitAt(prefix) == after.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    int suffix = 0;
+    while (suffix < limit - prefix &&
+        before.codeUnitAt(before.length - suffix - 1) ==
+            after.codeUnitAt(after.length - suffix - 1)) {
+      suffix++;
+    }
+    return (prefix: prefix, end: after.length - suffix);
   }
 
   void clearAll() {
@@ -107,6 +175,7 @@ class SettingGraphTextContent extends StatefulWidget {
     required this.textColor,
     required this.hintColor,
     required this.scrollController,
+    this.contentPadding = EdgeInsets.zero,
     this.onChanged,
     this.onEditBegin,
     this.onEditEnd,
@@ -121,6 +190,7 @@ class SettingGraphTextContent extends StatefulWidget {
   final Color textColor;
   final Color hintColor;
   final ScrollController scrollController;
+  final EdgeInsetsGeometry contentPadding;
   final SettingGraphTextChanged? onChanged;
   final VoidCallback? onEditBegin;
   final VoidCallback? onEditEnd;
@@ -142,18 +212,22 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   late final TextEditingController _controller;
   final FocusNode _focusNode = FocusNode(debugLabel: 'SettingGraphText');
   final GlobalKey _editKey = GlobalKey();
+  final GlobalKey<SettingGraphMarkdownPreviewState> _previewKey =
+      GlobalKey<SettingGraphMarkdownPreviewState>();
   late String _lastText;
   late TextSelection _lastSelection;
   late SettingGraphTextSnapshot _lastSnapshot;
   bool _isEditing = false;
   bool _suppressChange = false;
+  int? _pendingPreviewSourceOffset;
+  bool _restorePreviewPending = false;
 
   @override
   void initState() {
     super.initState();
     _lastText = settingGraphNodeContentMarkdown(widget.node);
     _controller = TextEditingController(text: _lastText);
-    _lastSelection = TextSelection.collapsed(offset: _lastText.length);
+    _lastSelection = TextSelection.collapsed(offset: 0);
     _lastSnapshot = SettingGraphTextSnapshot(
       text: _lastText,
       selection: _lastSelection,
@@ -161,6 +235,7 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     _controller.addListener(_handleControllerChanged);
     _focusNode.onKeyEvent = _handleKeyEvent;
     _focusNode.addListener(_handleFocusChanged);
+    ContextMenu.showingListenable.addListener(_handleContextMenuChanged);
   }
 
   @override
@@ -181,7 +256,8 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
 
   @override
   void dispose() {
-    if (_focusNode.hasFocus) widget.onEditEnd?.call();
+    if (_isEditing) widget.onEditEnd?.call();
+    ContextMenu.showingListenable.removeListener(_handleContextMenuChanged);
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
     _controller.removeListener(_handleControllerChanged);
@@ -257,29 +333,46 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
       widget.onEditBegin?.call();
       return;
     }
+    // 右键菜单会把焦点从输入框移走，菜单关闭后再把焦点还回来
+    if (ContextMenu.showingListenable.value || ContextMenu.wasJustClosed()) {
+      return;
+    }
+    _exitEditing();
+  }
+
+  void _handleContextMenuChanged() {
+    if (ContextMenu.showingListenable.value) return;
+    if (_isEditing && mounted && !_focusNode.hasFocus) {
+      _focusNode.requestFocus();
+    }
+  }
+
+  void _exitEditing() {
+    if (!_isEditing) return;
+    _pendingPreviewSourceOffset = _controller.selection.isValid
+        ? _controller.selection.baseOffset
+        : _controller.text.length;
+    _restorePreviewPending = true;
     if (mounted) setState(() => _isEditing = false);
     widget.onEditEnd?.call();
   }
 
-  void _startEditing() {
-    if (_isEditing) return;
-    setState(() => _isEditing = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_focusNode.canRequestFocus) return;
-      _focusNode.requestFocus();
-      _controller.selection = TextSelection.collapsed(
-        offset: _controller.text.length,
-      );
-    });
+  void _finishEditing() {
+    if (!_isEditing) return;
+    _focusNode.unfocus();
+    if (_isEditing) _exitEditing();
   }
 
-  void _startEditingAt(int offset) {
+  void _startEditing() => _startEditingAt(null);
+
+  void _startEditingAt(int? offset) {
     if (_isEditing) return;
     setState(() => _isEditing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_focusNode.canRequestFocus) return;
       _focusNode.requestFocus();
-      final int caret = offset.clamp(0, _controller.text.length);
+      final int desired = offset ?? _lastSelection.baseOffset;
+      final int caret = desired.clamp(0, _controller.text.length);
       _controller.selection = TextSelection.collapsed(offset: caret);
       _lastSelection = _controller.selection;
       _lastSnapshot = SettingGraphTextSnapshot(
@@ -331,6 +424,10 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     final bool isAlt = keyboard.isAltPressed;
     final LogicalKeyboardKey key = event.logicalKey;
 
+    if (isCommand && key == LogicalKeyboardKey.enter) {
+      _finishEditing();
+      return KeyEventResult.handled;
+    }
     if (isCommand && !isAlt && key == LogicalKeyboardKey.keyZ) {
       if (keyboard.isShiftPressed) {
         widget.onRedo?.call();
@@ -374,8 +471,28 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
         _prefixLine('${'#' * level} ');
         return KeyEventResult.handled;
       }
+      // Alt+R/O/Y/G/C/B/P：插入字体颜色
+      final Color? foreground = OutlineShortcutKeys.foregroundColor(key);
+      if (foreground != null) {
+        _insertColorMarkup(color: foreground, isForeground: true);
+        return KeyEventResult.handled;
+      }
+    }
+    if (isCommand && isAlt) {
+      // Ctrl/Cmd+Alt+R/O/Y/G/C/B/P：插入字底颜色
+      final Color? background = OutlineShortcutKeys.backgroundColor(key);
+      if (background != null) {
+        _insertColorMarkup(color: background, isForeground: false);
+        return KeyEventResult.handled;
+      }
     }
     return KeyEventResult.ignored;
+  }
+
+  void _insertColorMarkup({required Color color, required bool isForeground}) {
+    final String hex = ColorUtils.toHex(color);
+    final String property = isForeground ? 'color' : 'background-color';
+    _insertMarkup('<span style="$property:$hex">', '</span>', '文字');
   }
 
   void _insertMarkup(String before, String after, String placeholder) {
@@ -419,12 +536,35 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   @override
   Widget build(BuildContext context) {
     if (!_isEditing) {
+      if (_restorePreviewPending) {
+        _restorePreviewPending = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final ScrollController scroll = widget.scrollController;
+          final int? sourceOffset = _pendingPreviewSourceOffset;
+          if (!scroll.hasClients || sourceOffset == null) return;
+          final double? localY = _previewKey.currentState
+              ?.localYForSourceOffset(sourceOffset);
+          if (localY == null) return;
+          final double top = widget.contentPadding
+              .resolve(Directionality.of(context))
+              .top;
+          final double target =
+              scroll.offset +
+              localY +
+              top -
+              scroll.position.viewportDimension / 2;
+          scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
+        });
+      }
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _startEditing,
         child: SingleChildScrollView(
           controller: widget.scrollController,
+          padding: widget.contentPadding,
           child: SettingGraphMarkdownPreview(
+            key: _previewKey,
             source: _lastText,
             textColor: widget.textColor,
             hintColor: widget.hintColor,
@@ -455,107 +595,22 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
           decoration: InputDecoration(
             isDense: true,
             filled: false,
-            contentPadding: EdgeInsets.zero,
+            contentPadding: widget.contentPadding,
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
             focusedBorder: InputBorder.none,
             disabledBorder: InputBorder.none,
             errorBorder: InputBorder.none,
             focusedErrorBorder: InputBorder.none,
-            hintText: '输入 Markdown',
+            hintText: '输入文本内容',
             hintStyle: settingGraphTextStyle(
               TextStyle(color: widget.hintColor),
               fontSize: _baseFontSize,
             ),
           ),
           onChanged: (_) => _handleTextChanged(),
-          contextMenuBuilder: (context, editableTextState) =>
-              _SettingGraphMarkdownMenu(
-                editableTextState: editableTextState,
-                editor: this,
-              ),
         ),
       ),
     );
   }
-
-  List<ContextMenuItem> _buildMenuItems(EditableTextState state) => [
-    ContextMenuItem(
-      labelText: '粗体',
-      icon: Icons.format_bold,
-      onTap: () => _insertMarkup('**', '**', '粗体'),
-    ),
-    ContextMenuItem(
-      labelText: '斜体',
-      icon: Icons.format_italic,
-      onTap: () => _insertMarkup('*', '*', '斜体'),
-    ),
-    ContextMenuItem(
-      labelText: '行内代码',
-      icon: Icons.code,
-      onTap: () => _insertMarkup('`', '`', '代码'),
-    ),
-    ContextMenuItem(
-      labelText: '链接',
-      icon: Icons.link,
-      onTap: () => _insertMarkup('[', '](https://)', '链接文字'),
-    ),
-    ContextMenuItem.divider(),
-    ContextMenuItem(
-      labelText: '剪切',
-      enabled: state.cutEnabled,
-      onTap: () => state.cutSelection(SelectionChangedCause.toolbar),
-    ),
-    ContextMenuItem(
-      labelText: '复制',
-      enabled: state.copyEnabled,
-      onTap: () => state.copySelection(SelectionChangedCause.toolbar),
-    ),
-    ContextMenuItem(
-      labelText: '粘贴',
-      enabled: state.pasteEnabled,
-      onTap: () => state.pasteText(SelectionChangedCause.toolbar),
-    ),
-    ContextMenuItem.divider(),
-    ContextMenuItem(
-      labelText: '全选',
-      enabled: state.selectAllEnabled,
-      onTap: () => state.selectAll(SelectionChangedCause.toolbar),
-    ),
-  ];
-}
-
-class _SettingGraphMarkdownMenu extends StatefulWidget {
-  const _SettingGraphMarkdownMenu({
-    required this.editableTextState,
-    required this.editor,
-  });
-
-  final EditableTextState editableTextState;
-  final _SettingGraphTextContentState editor;
-
-  @override
-  State<_SettingGraphMarkdownMenu> createState() =>
-      _SettingGraphMarkdownMenuState();
-}
-
-class _SettingGraphMarkdownMenuState extends State<_SettingGraphMarkdownMenu> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final EditableTextState state = widget.editableTextState;
-      ContextMenu.showMenuAt(
-        context: context,
-        position: state.contextMenuAnchors.primaryAnchor,
-        showIcons: true,
-        fontSize: 13,
-        menuItems: widget.editor._buildMenuItems(state),
-      );
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
 }

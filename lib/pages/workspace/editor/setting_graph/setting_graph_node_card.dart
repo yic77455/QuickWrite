@@ -528,22 +528,20 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         groupId: EditableText,
         child: _HoverScrollbar(
           controller: _contentScrollController,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
-            child: SettingGraphTextContent(
-              node: widget.node,
-              textColor: colorScheme.onSurfaceVariant,
-              hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-              scrollController: _contentScrollController,
-              onChanged: widget.onTextContentChanged,
-              onEditBegin: widget.onEditBegin,
-              onEditEnd: widget.onEditEnd,
-              onUndo: widget.onUndo,
-              onRedo: widget.onRedo,
-              onRecordSnapshot: widget.onRecordSnapshot,
-              restoreState: widget.restoreState,
-              historyVersion: widget.historyVersion,
-            ),
+          child: SettingGraphTextContent(
+            node: widget.node,
+            textColor: colorScheme.onSurfaceVariant,
+            hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+            scrollController: _contentScrollController,
+            contentPadding: const EdgeInsets.fromLTRB(12, 8, 8, 10),
+            onChanged: widget.onTextContentChanged,
+            onEditBegin: widget.onEditBegin,
+            onEditEnd: widget.onEditEnd,
+            onUndo: widget.onUndo,
+            onRedo: widget.onRedo,
+            onRecordSnapshot: widget.onRecordSnapshot,
+            restoreState: widget.restoreState,
+            historyVersion: widget.historyVersion,
           ),
         ),
       );
@@ -689,7 +687,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
       ),
     );
   }
-
 }
 
 /// 只读内容滚动区

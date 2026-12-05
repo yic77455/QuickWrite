@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:quick_write/core/services/update_service.dart';
 import 'package:quick_write/core/utils/android_native.dart';
 import 'package:quick_write/core/utils/file_explorer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/url_opener.dart';
-import 'package:quick_write/shared/widgets/release_notes_view.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 检查更新对话框
@@ -325,18 +325,7 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         // 更新说明
         if (result.releaseNotes.isNotEmpty) ...[
           const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(maxHeight: 160),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: SingleChildScrollView(
-              child: ReleaseNotesView(markdown: result.releaseNotes),
-            ),
-          ),
+          _buildReleaseNotes(context, result.releaseNotes),
         ],
         const SizedBox(height: 18),
 
@@ -375,6 +364,68 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
           ),
         ],
       ],
+    );
+  }
+
+  /// 更新说明：按 GitHub Release 正文的 Markdown 渲染
+  Widget _buildReleaseNotes(BuildContext context, String markdown) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final body = context.bodySmall ?? const TextStyle(fontSize: 12);
+    final heading = body.copyWith(fontWeight: FontWeight.w600);
+
+    final styleSheet = MarkdownStyleSheet.fromTheme(theme).copyWith(
+      p: body,
+      a: body.copyWith(
+        color: colorScheme.primary,
+        decoration: TextDecoration.underline,
+      ),
+      h1: heading.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+      h2: heading.copyWith(fontSize: 13),
+      h3: heading,
+      h4: heading,
+      h5: heading,
+      h6: heading,
+      em: body.copyWith(fontStyle: FontStyle.italic),
+      strong: body.copyWith(fontWeight: FontWeight.w600),
+      del: body.copyWith(decoration: TextDecoration.lineThrough),
+      code: body.copyWith(fontFamily: 'monospace', fontSize: 11),
+      listBullet: body,
+      blockSpacing: 6,
+      blockquote: body.copyWith(color: colorScheme.onSurfaceVariant),
+      blockquotePadding: const EdgeInsets.only(left: 8),
+      blockquoteDecoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: colorScheme.outlineVariant, width: 2),
+        ),
+      ),
+      tableHead: body.copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+      tableBody: body.copyWith(fontSize: 11),
+      tableBorder: TableBorder.all(
+        color: colorScheme.outlineVariant,
+        width: 0.5,
+      ),
+      tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    );
+
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxHeight: 160),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: SingleChildScrollView(
+        child: MarkdownBody(
+          data: markdown,
+          selectable: false,
+          styleSheet: styleSheet,
+          onTapLink: (_, href, _) {
+            if (href != null) UrlOpener.open(href);
+          },
+        ),
+      ),
     );
   }
 

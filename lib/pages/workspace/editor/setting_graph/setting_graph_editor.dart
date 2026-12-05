@@ -564,7 +564,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void _handleAddText([Offset? position]) {
     _addNode(
       type: SettingGraphNodeType.text,
-      title: '未命名文本',
+      title: 'Markdown',
       content: '',
       sourceLabel: '文本',
       position: position,
@@ -1662,7 +1662,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         const SizedBox(width: 6),
         EditorTopBarIconButton(
           icon: MaterialIcons.docs_add_on,
-          tooltip: '添加文本',
+          tooltip: '添加文本（Markdown）',
           onTap: _handleAddText,
         ),
         EditorTopBarIconButton(
