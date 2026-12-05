@@ -762,6 +762,15 @@ class SettingsService extends ChangeNotifier {
   /// 获取大纲编辑器默认字号（像素）
   double get defaultOutlineFontSize => AppSettings.defaults.outlineFontSize;
 
+  /// 获取设定图谱字体名称
+  String get settingGraphFontFamily => _settings.settingGraphFontFamily;
+
+  /// 获取设定图谱字体大小
+  double get settingGraphFontSize => _settings.settingGraphFontSize;
+
+  /// 获取设定图谱默认字号（像素）
+  double get defaultSettingGraphFontSize => AppSettings.defaults.settingGraphFontSize;
+
   // ================= 其他设置 =================
 
   /// 获取是否开启自动保存
@@ -906,6 +915,18 @@ class SettingsService extends ChangeNotifier {
     return updateSettings(newSettings);
   }
 
+  /// 更新设定图谱字体名称
+  Future<bool> updateSettingGraphFontFamily(String value) async {
+    final newSettings = _settings.copyWith(settingGraphFontFamily: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新设定图谱字体大小
+  Future<bool> updateSettingGraphFontSize(double value) async {
+    final newSettings = _settings.copyWith(settingGraphFontSize: value);
+    return updateSettings(newSettings);
+  }
+
   /// 校验字体设置引用的字体在本机是否可用
   ///
   /// 设置可能随云同步写入本机不存在的字体，届时将其恢复为默认字体，
@@ -923,6 +944,11 @@ class SettingsService extends ChangeNotifier {
     // 大纲编辑器字体：本机不存在时恢复为系统默认字体
     if (!fonts.isFontFamilyAvailable(newSettings.outlineFontFamily)) {
       newSettings = newSettings.copyWith(outlineFontFamily: defaultFont);
+    }
+
+    // 设定图谱字体：本机不存在时恢复为系统默认字体
+    if (!fonts.isFontFamilyAvailable(newSettings.settingGraphFontFamily)) {
+      newSettings = newSettings.copyWith(settingGraphFontFamily: defaultFont);
     }
 
     // 应用界面字体：本机不存在时清除，回退为跟随系统默认字体

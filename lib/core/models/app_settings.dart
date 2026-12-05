@@ -88,6 +88,14 @@ class AppSettings {
   /// 大纲编辑器字体大小（单位：像素）
   final double outlineFontSize;
 
+  // ================= 设定图谱字体设置 =================
+
+  /// 设定图谱字体名称
+  final String settingGraphFontFamily;
+
+  /// 设定图谱字体大小（单位：像素）
+  final double settingGraphFontSize;
+
   // ================= 布局设置（右侧边栏 - 布局设置面板）=================
   
   /// 是否显示章节标题
@@ -466,6 +474,9 @@ class AppSettings {
     // 大纲编辑器字体设置
     this.outlineFontFamily = 'Microsoft YaHei', // 大纲编辑器字体名称
     this.outlineFontSize = 16.0, // 大纲编辑器字体大小（单位：像素）
+    // 设定图谱字体设置
+    this.settingGraphFontFamily = 'Microsoft YaHei', // 设定图谱字体名称
+    this.settingGraphFontSize = 13.0, // 设定图谱正文字号（单位：像素）
     // 其他设置
     this.autoSaveEnabled = false, // 是否开启自动保存
     this.autoBackupEnabled = true, // 是否开启自动备份
@@ -622,6 +633,10 @@ class AppSettings {
       outlineFontFamily: fontJson['outlineFamily'] as String? ?? defaults.outlineFontFamily,
       outlineFontSize: (fontJson['outlineSize'] as num?)?.toDouble() ?? defaults.outlineFontSize,
 
+      // 设定图谱字体设置（编辑器）
+      settingGraphFontFamily: fontJson['graphFamily'] as String? ?? defaults.settingGraphFontFamily,
+      settingGraphFontSize: (fontJson['graphSize'] as num?)?.toDouble() ?? defaults.settingGraphFontSize,
+
       // 其他设置（编辑器）
       autoSaveEnabled: autoSaveJson['enabled'] as bool? ?? defaults.autoSaveEnabled,
       autoBackupEnabled: autoBackupJson['enabled'] as bool? ?? defaults.autoBackupEnabled,
@@ -717,6 +732,8 @@ class AppSettings {
           },
           'outlineFamily': outlineFontFamily,
           'outlineSize': outlineFontSize,
+          'graphFamily': settingGraphFontFamily,
+          'graphSize': settingGraphFontSize,
         },
         // 布局设置
         'layout': {
@@ -909,6 +926,9 @@ class AppSettings {
     // 大纲编辑器字体设置
     String? outlineFontFamily,
     double? outlineFontSize,
+    // 设定图谱字体设置
+    String? settingGraphFontFamily,
+    double? settingGraphFontSize,
     // 其他设置（右侧边栏 - 其他设置面板）
     bool? autoSaveEnabled,
     bool? autoBackupEnabled,
@@ -1021,6 +1041,9 @@ class AppSettings {
       // 大纲编辑器字体设置
       outlineFontFamily: outlineFontFamily ?? this.outlineFontFamily,
       outlineFontSize: outlineFontSize ?? this.outlineFontSize,
+      // 设定图谱字体设置
+      settingGraphFontFamily: settingGraphFontFamily ?? this.settingGraphFontFamily,
+      settingGraphFontSize: settingGraphFontSize ?? this.settingGraphFontSize,
       // 其他设置（右侧边栏 - 其他设置面板）
       autoSaveEnabled: autoSaveEnabled ?? this.autoSaveEnabled,
       autoBackupEnabled: autoBackupEnabled ?? this.autoBackupEnabled,
@@ -1082,7 +1105,7 @@ class AppSettings {
 
   @override
   String toString() {
-    return 'AppSettings(themeMode: $themeMode, appFontFamily: $appFontFamily, appFontScale: $appFontScale, openWorkspaceInNewWindow: $openWorkspaceInNewWindow, fontFamily: $fontFamily, fontSize: $fontSize, outlineFontFamily: $outlineFontFamily, outlineFontSize: $outlineFontSize)';
+    return 'AppSettings(themeMode: $themeMode, appFontFamily: $appFontFamily, appFontScale: $appFontScale, openWorkspaceInNewWindow: $openWorkspaceInNewWindow, fontFamily: $fontFamily, fontSize: $fontSize, outlineFontFamily: $outlineFontFamily, outlineFontSize: $outlineFontSize, settingGraphFontFamily: $settingGraphFontFamily, settingGraphFontSize: $settingGraphFontSize)';
   }
 
   @override
@@ -1162,6 +1185,8 @@ class AppSettings {
            // 大纲编辑器字体设置
            other.outlineFontFamily == outlineFontFamily &&
            other.outlineFontSize == outlineFontSize &&
+           other.settingGraphFontFamily == settingGraphFontFamily &&
+           other.settingGraphFontSize == settingGraphFontSize &&
            // 其他设置（右侧边栏 - 其他设置面板）
            other.autoSaveEnabled == autoSaveEnabled &&
            other.autoBackupEnabled == autoBackupEnabled &&
@@ -1282,6 +1307,9 @@ class AppSettings {
         // 大纲编辑器字体设置
         outlineFontFamily,
         outlineFontSize,
+        // 设定图谱字体设置
+        settingGraphFontFamily,
+        settingGraphFontSize,
       ),
       // 其他设置（右侧边栏 - 其他设置面板）与字数浮窗设置（移动端）
       Object.hash(

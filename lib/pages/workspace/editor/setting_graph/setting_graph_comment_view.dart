@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
+import 'setting_graph_node.dart';
 
 /// 让选中的注释卡片进入编辑的一次性请求
 ///
@@ -74,6 +75,19 @@ class _CommentPalette {
 
   static _CommentPalette forCanvas(Color background) =>
       background.computeLuminance() > 0.5 ? light : dark;
+
+  /// 自定义底色按明暗重算文字与描边，保证对比度
+  static _CommentPalette forColor(Color fill) {
+    final Color ink = fill.computeLuminance() > 0.5
+        ? const Color(0xFF1B1E24)
+        : const Color(0xFFF2F3F5);
+    return _CommentPalette(
+      fill: fill,
+      edge: ink.withValues(alpha: 0.3),
+      ink: ink,
+      placeholder: ink.withValues(alpha: 0.65),
+    );
+  }
 }
 
 class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
@@ -185,11 +199,12 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
   @override
   Widget build(BuildContext context) {
-    final _CommentPalette palette = _CommentPalette.forCanvas(
-      NodeEditorScope.of(context).theme.background,
-    );
+    final Color? customColor = settingGraphNodeCardColor(widget.node);
+    final _CommentPalette palette = customColor == null
+        ? _CommentPalette.forCanvas(NodeEditorScope.of(context).theme.background)
+        : _CommentPalette.forColor(customColor);
 
-    return NodeDragHandle(
+    Widget comment = NodeDragHandle(
       child: Material(
         color: palette.fill,
         shape: RoundedRectangleBorder(
@@ -207,6 +222,9 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
         ),
       ),
     );
+    final double opacity = settingGraphNodeOpacity(widget.node);
+    if (opacity < 1) comment = Opacity(opacity: opacity, child: comment);
+    return comment;
   }
 
   Widget _buildText(BuildContext context, _CommentPalette palette) {
@@ -218,10 +236,12 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
       onPointerUp: _handlePointerUp,
       child: Text(
         empty ? NodeEditorLocalizations.of(context).commentHint : text,
-        style: TextStyle(
-          color: empty ? palette.placeholder : palette.ink,
+        style: settingGraphTextStyle(
+          TextStyle(
+            color: empty ? palette.placeholder : palette.ink,
+            height: _lineHeight,
+          ),
           fontSize: _fontSize,
-          height: _lineHeight,
         ),
       ),
     );
@@ -238,10 +258,9 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
         maxLines: null,
         keyboardType: TextInputType.multiline,
         strictDoubleTap: true,
-        style: TextStyle(
-          color: palette.ink,
+        style: settingGraphTextStyle(
+          TextStyle(color: palette.ink, height: _lineHeight),
           fontSize: _fontSize,
-          height: _lineHeight,
         ),
         // 去掉主题自带的填充与边框，让输入区与遮板融为一体
         decoration: InputDecoration(
@@ -255,7 +274,10 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
           errorBorder: InputBorder.none,
           focusedErrorBorder: InputBorder.none,
           hintText: NodeEditorLocalizations.of(context).commentHint,
-          hintStyle: TextStyle(color: palette.placeholder, fontSize: _fontSize),
+          hintStyle: settingGraphTextStyle(
+            TextStyle(color: palette.placeholder),
+            fontSize: _fontSize,
+          ),
         ),
         onChanged: (value) =>
             widget.controller.setCommentText(widget.node.id, value),

@@ -674,10 +674,12 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
         textAlignVertical: TextAlignVertical.top,
         keyboardType: TextInputType.multiline,
         strictDoubleTap: true,
-        style: TextStyle(
-          color: widget.textColor,
+        style: settingGraphTextStyle(
+          TextStyle(
+            color: widget.textColor,
+            height: _lineHeight,
+          ),
           fontSize: outlineHeadingFontSize(_baseFontSize, _headingLevel),
-          height: _lineHeight,
         ),
         decoration: InputDecoration(
           isDense: true,
@@ -690,9 +692,9 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
           errorBorder: InputBorder.none,
           focusedErrorBorder: InputBorder.none,
           hintText: '输入文本内容',
-          hintStyle: TextStyle(
+          hintStyle: settingGraphTextStyle(
+            TextStyle(color: widget.hintColor),
             fontSize: _baseFontSize,
-            color: widget.hintColor,
           ),
         ),
         onChanged: _handleTextChanged,

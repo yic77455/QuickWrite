@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
+import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 
@@ -47,6 +48,21 @@ const List<NodePort> settingGraphPorts = [
 /// 卡片默认宽高
 const double settingGraphDefaultWidth = 268;
 const double settingGraphDefaultHeight = 180;
+
+/// 图谱文字使用独立的图谱字体设置，字号即卡片正文字号，其余文字按比例派生
+String get settingGraphFontFamily => SettingsService.instance.settingGraphFontFamily;
+
+double get settingGraphFontScale =>
+    SettingsService.instance.settingGraphFontSize /
+    SettingsService.instance.defaultSettingGraphFontSize;
+
+double settingGraphFontSize(double base) => base * settingGraphFontScale;
+
+TextStyle settingGraphTextStyle(TextStyle base, {double? fontSize}) =>
+    base.copyWith(
+      fontFamily: settingGraphFontFamily,
+      fontSize: settingGraphFontSize(fontSize ?? base.fontSize ?? 13),
+    );
 
 /// 卡片标题栏、分隔线与来源栏的固定高度
 const double settingGraphCardHeaderHeight = 46;

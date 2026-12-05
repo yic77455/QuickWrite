@@ -182,8 +182,13 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
     );
     if (layout == null) return;
 
-    // 当前标签页是否使用大纲编辑器，决定卡片作用于正文还是大纲
-    final bool isOutline = context.read<WorkspaceProvider>().currentTab?.usesOutlineEditor ?? false;
+    // 设定图谱使用独立字体设置，大纲与设定图谱只开放字体与字号
+    final EditorTab? tab = context.read<WorkspaceProvider>().currentTab;
+    final MobileFormatTarget formatTarget = tab?.type == EditorTabType.settingGraph
+        ? MobileFormatTarget.settingGraph
+        : (tab?.usesOutlineEditor ?? false)
+        ? MobileFormatTarget.outline
+        : MobileFormatTarget.chapter;
 
     setState(() => _isFormatCardOpen = true);
     await showGeneralDialog<void>(
@@ -196,7 +201,7 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
           Positioned(
             left: layout.left,
             top: layout.top,
-            child: MobileFormatCard(isOutline: isOutline, maxHeight: layout.maxHeight),
+            child: MobileFormatCard(target: formatTarget, maxHeight: layout.maxHeight),
           ),
         ],
       ),

@@ -15,6 +15,9 @@ import 'package:quick_write/pages/workspace/toolbar/widgets/chapter_title_format
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
+/// 字体格式区作用的编辑器
+enum _FormatTarget { chapter, outline, settingGraph }
+
 /// 工作台顶部工具栏
 ///
 /// 包含字体格式区、功能区、设置图标区三个部分
@@ -64,6 +67,12 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
     final bool isOutlineTab = currentTab != null &&
         (currentTab.type == EditorTabType.settings ||
             (currentTab.type == EditorTabType.backupPreview && currentTab.originalIsSetting));
+    // 设定图谱使用独立字体设置，大纲与设定图谱只开放字体与字号
+    final _FormatTarget formatTarget = currentTab?.type == EditorTabType.settingGraph
+        ? _FormatTarget.settingGraph
+        : isOutlineTab
+        ? _FormatTarget.outline
+        : _FormatTarget.chapter;
 
     // 使用与标题栏相同的背景色，视觉上一体
     return Container(
@@ -76,7 +85,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
         mainAxisSize: widget.compact ? MainAxisSize.min : MainAxisSize.max,
         children: [
           // 字体格式区
-          _buildFontFormatSection(context, isOutline: isOutlineTab),
+          _buildFontFormatSection(context, target: formatTarget),
 
           const SizedBox(width: 16),
 
@@ -120,10 +129,10 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
 
   /// 构建字体格式区（两行布局）
   ///
-  /// [isOutline] 为 true 时表示当前标签页是大纲编辑器，
-  /// 字体和字号下拉框读写大纲编辑器设置，
+  /// [target] 为大纲或设定图谱时，字体和字号下拉框读写对应字体设置，
   /// 颜色、加粗、斜体、下划线、更多格式按钮锁定为不可用状态
-  Widget _buildFontFormatSection(BuildContext context, {required bool isOutline}) {
+  Widget _buildFontFormatSection(BuildContext context, {required _FormatTarget target}) {
+    final bool limitedFormat = target != _FormatTarget.chapter;
     // 字体下拉框依赖系统字体枚举，移动端无法枚举字体，仅保留字号选择
     final showFontDropdown = PlatformCapabilities.supportsSystemFontEnumeration;
     // 两行统一宽度：字体下拉框(130) + 间距(8) + 字号下拉框(64) = 202，
@@ -140,11 +149,11 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
           children: [
             if (showFontDropdown) ...[
               // 字体选择下拉框
-              _buildFontDropdown(context, isOutline: isOutline),
+              _buildFontDropdown(context, target: target),
               const SizedBox(width: 8),
             ],
             // 字号选择下拉框
-            _buildFontSizeDropdown(context, isOutline: isOutline),
+            _buildFontSizeDropdown(context, target: target),
           ],
         ),
         const SizedBox(height: 6),
@@ -155,7 +164,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               // 颜色选择图标
-              _wrapDisabled(_buildColorButton(context), isOutline),
+              _wrapDisabled(_buildColorButton(context), limitedFormat),
               _wrapDisabled(
                 ToggleToolButton(
                   icon: Icons.format_bold_rounded,
@@ -165,7 +174,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
                     SettingsService.instance.updateIsBold(value);
                   },
                 ),
-                isOutline,
+                limitedFormat,
               ),
               _wrapDisabled(
                 ToggleToolButton(
@@ -176,7 +185,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
                     SettingsService.instance.updateIsItalic(value);
                   },
                 ),
-                isOutline,
+                limitedFormat,
               ),
               _wrapDisabled(
                 ToggleToolButton(
@@ -187,7 +196,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
                     SettingsService.instance.updateIsUnderline(value);
                   },
                 ),
-                isOutline,
+                limitedFormat,
               ),
               _wrapDisabled(
                 SmallToolbarButton(
@@ -198,7 +207,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
                   isMenuOpen: _isFormatCardOpen,
                   onPressed: _showFormatCard,
                 ),
-                isOutline,
+                limitedFormat,
               ),
             ],
           ),
@@ -231,35 +240,29 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
 
   /// 构建字体选择下拉框
   ///
-  /// [isOutline] 为 true 时读写大纲编辑器字体设置
   /// 顶部置顶一个"默认"选项，选择后恢复为系统默认字体
-  Widget _buildFontDropdown(BuildContext context, {required bool isOutline}) {
+  Widget _buildFontDropdown(BuildContext context, {required _FormatTarget target}) {
     // 在字体列表顶部插入"默认"选项，作为恢复默认字体的入口
     final fontItems = <DropdownItem>[
       DropdownItem(displayText: '默认', value: '__default_font__'),
       ..._fontList,
     ];
+    final settings = SettingsService.instance;
+    final String currentFamily = switch (target) {
+      _FormatTarget.chapter => settings.fontFamily,
+      _FormatTarget.outline => settings.outlineFontFamily,
+      _FormatTarget.settingGraph => settings.settingGraphFontFamily,
+    };
 
     return CustomDropdown(
       width: 130,
-      value: isOutline ? SettingsService.instance.outlineFontFamily : SettingsService.instance.fontFamily,
+      value: currentFamily,
       items: fontItems,
       onChanged: (value) {
-        if (value == '__default_font__') {
-          // 选择"默认"项：重置为系统默认字体
-          final defaultFont = SettingsService.instance.defaultFontFamily;
-          if (isOutline) {
-            SettingsService.instance.updateOutlineFontFamily(defaultFont);
-          } else {
-            SettingsService.instance.updateFontFamily(defaultFont);
-          }
-        } else {
-          if (isOutline) {
-            SettingsService.instance.updateOutlineFontFamily(value);
-          } else {
-            SettingsService.instance.updateFontFamily(value);
-          }
-        }
+        final font = value == '__default_font__'
+            ? settings.defaultFontFamily
+            : value;
+        _updateFontFamily(target, font);
         // 触发重建，使下拉框显示实际默认字体的名称而非"默认"
         setState(() {});
       },
@@ -268,12 +271,11 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
 
   /// 构建字号选择下拉框
   ///
-  /// [isOutline] 为 true 时读写大纲编辑器字号设置
   /// 顶部置顶一个"默认"选项，选择后恢复为默认字号
-  Widget _buildFontSizeDropdown(BuildContext context, {required bool isOutline}) {
+  Widget _buildFontSizeDropdown(BuildContext context, {required _FormatTarget target}) {
     // 生成字号列表，并在顶部插入"默认"选项
-    // 大纲编辑器最小字号为10，主编辑器最小字号为5，最大字号均为72
-    final minSize = isOutline ? 10 : 5;
+    // 大纲与图谱最小字号为10，主编辑器最小字号为5，最大字号均为72
+    final minSize = target == _FormatTarget.chapter ? 5 : 10;
     final fontSizeItems = <DropdownItem>[
       DropdownItem(displayText: '默认', value: '__default_size__'),
       ...List.generate(72 - minSize + 1, (index) {
@@ -281,33 +283,51 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
         return DropdownItem(displayText: size, value: size);
       }),
     ];
-    final currentSize = isOutline ? SettingsService.instance.outlineFontSize : SettingsService.instance.fontSize;
+    final settings = SettingsService.instance;
+    final double currentSize = switch (target) {
+      _FormatTarget.chapter => settings.fontSize,
+      _FormatTarget.outline => settings.outlineFontSize,
+      _FormatTarget.settingGraph => settings.settingGraphFontSize,
+    };
     return CustomDropdown(
       width: 64,
       value: currentSize.toStringAsFixed(0),
       items: fontSizeItems,
       onChanged: (value) {
-        if (value == '__default_size__') {
-          // 选择"默认"项：重置为默认字号
-          if (isOutline) {
-            SettingsService.instance.updateOutlineFontSize(SettingsService.instance.defaultOutlineFontSize);
-          } else {
-            SettingsService.instance.updateFontSize(SettingsService.instance.defaultFontSize);
-          }
-        } else {
-          final fontSize = double.tryParse(value);
-          if (fontSize != null) {
-            if (isOutline) {
-              SettingsService.instance.updateOutlineFontSize(fontSize);
-            } else {
-              SettingsService.instance.updateFontSize(fontSize);
-            }
-          }
-        }
+        final double size = value == '__default_size__'
+            ? switch (target) {
+                _FormatTarget.chapter => settings.defaultFontSize,
+                _FormatTarget.outline => settings.defaultOutlineFontSize,
+                _FormatTarget.settingGraph =>
+                  settings.defaultSettingGraphFontSize,
+              }
+            : (double.tryParse(value) ?? 0);
+        if (size <= 0) return;
+        _updateFontSize(target, size);
         // 触发重建，使下拉框显示实际默认字号而非"默认"
         setState(() {});
       },
     );
+  }
+
+  /// 写入当前编辑器对应的字体名称
+  Future<bool> _updateFontFamily(_FormatTarget target, String value) {
+    final settings = SettingsService.instance;
+    return switch (target) {
+      _FormatTarget.chapter => settings.updateFontFamily(value),
+      _FormatTarget.outline => settings.updateOutlineFontFamily(value),
+      _FormatTarget.settingGraph => settings.updateSettingGraphFontFamily(value),
+    };
+  }
+
+  /// 写入当前编辑器对应的字号
+  Future<bool> _updateFontSize(_FormatTarget target, double value) {
+    final settings = SettingsService.instance;
+    return switch (target) {
+      _FormatTarget.chapter => settings.updateFontSize(value),
+      _FormatTarget.outline => settings.updateOutlineFontSize(value),
+      _FormatTarget.settingGraph => settings.updateSettingGraphFontSize(value),
+    };
   }
 
   /// 构建颜色选择按钮

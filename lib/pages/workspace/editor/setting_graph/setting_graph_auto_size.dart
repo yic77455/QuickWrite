@@ -107,19 +107,19 @@ Size _measure(String text, TextStyle style, {double? maxWidth}) {
   return size;
 }
 
-TextStyle _outlineStyle(int headingLevel) => TextStyle(
+TextStyle _outlineStyle(int headingLevel) => settingGraphTextStyle(
+  TextStyle(height: _previewLineHeight),
   fontSize: _previewFontSize + outlineHeadingFontOffset(headingLevel),
-  height: _previewLineHeight,
 );
 
-const TextStyle _noteStyle = TextStyle(
+TextStyle get _noteStyle => settingGraphTextStyle(
+  const TextStyle(height: _noteLineHeight),
   fontSize: _noteFontSize,
-  height: _noteLineHeight,
 );
 
-TextStyle _cellStyle(int headingLevel) => TextStyle(
+TextStyle _cellStyle(int headingLevel) => settingGraphTextStyle(
+  const TextStyle(height: 1.35),
   fontSize: _noteFontSize + outlineHeadingFontOffset(headingLevel),
-  height: 1.35,
 );
 
 double _nodesHeight(
@@ -170,7 +170,7 @@ double _attachmentsHeight(SettingGraphOutlineNode node, double maxWidth) {
       maxWidth: maxWidth,
     ).height;
     height +=
-        math.min(noteHeight, _noteFontSize * _noteLineHeight * _noteMaxLines) +
+        math.min(noteHeight, _noteStyle.fontSize! * _noteLineHeight * _noteMaxLines) +
         4;
   }
   if (node.table != null) height += _tableHeight(node.table!, maxWidth);

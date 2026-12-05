@@ -4,6 +4,7 @@ import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart';
+import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 
 /// 图谱卡片中的大纲节点预览
@@ -66,9 +67,11 @@ class _SettingGraphOutlinePreviewState
         child: Center(
           child: Text(
             '该节点没有子节点',
-            style: TextStyle(
+            style: settingGraphTextStyle(
+              TextStyle(
+                color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
               fontSize: 12,
-              color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
             ),
           ),
         ),
@@ -100,10 +103,12 @@ class _SettingGraphOutlinePreviewState
           node.note,
           maxLines: _noteMaxLines,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
+          style: settingGraphTextStyle(
+            TextStyle(
+              height: 1.45,
+              color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
+            ),
             fontSize: 11.5,
-            height: 1.45,
-            color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
           ),
         ),
         const SizedBox(height: 4),
@@ -216,10 +221,12 @@ class _SettingGraphOutlinePreviewState
   }
 
   Widget _buildRichText(SettingGraphOutlineNode node, double fontSize) {
-    final TextStyle baseStyle = TextStyle(
+    final TextStyle baseStyle = settingGraphTextStyle(
+      TextStyle(
+        height: _lineHeight,
+        color: widget.colorScheme.onSurface.withValues(alpha: 0.92),
+      ),
       fontSize: fontSize,
-      height: _lineHeight,
-      color: widget.colorScheme.onSurface.withValues(alpha: 0.92),
     );
     final List<TextStyleRange> ranges = List<TextStyleRange>.of(
       node.styleRanges,
@@ -317,14 +324,16 @@ class _SettingGraphOutlinePreviewState
                       cell.text,
                       textAlign: textAlign,
                       style: defaultStyleResolver(
-                        TextStyle(
+                        settingGraphTextStyle(
+                          TextStyle(
+                            height: 1.35,
+                            color: widget.colorScheme.onSurface.withValues(
+                              alpha: 0.9,
+                            ),
+                          ),
                           fontSize:
                               11.5 +
                               outlineHeadingFontOffset(cell.headingLevel),
-                          height: 1.35,
-                          color: widget.colorScheme.onSurface.withValues(
-                            alpha: 0.9,
-                          ),
                         ),
                         cell.flags,
                       ),

@@ -378,9 +378,11 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               ),
               child: Text(
                 type.label,
-                style: context.labelSmall?.copyWith(
-                  color: accent,
-                  fontWeight: FontWeight.w500,
+                style: settingGraphTextStyle(
+                  (context.labelSmall ?? const TextStyle()).copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ),
@@ -399,9 +401,11 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           controller: _titleController,
           focusNode: _titleFocusNode,
           maxLines: 1,
-          style: context.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-            color: Theme.of(context).colorScheme.onSurface,
+          style: settingGraphTextStyle(
+            (context.titleSmall ?? const TextStyle()).copyWith(
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
           ),
           decoration: _silentDecoration(context, hintText: '未命名'),
           onSubmitted: (_) => _titleFocusNode.unfocus(),
@@ -410,12 +414,12 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     }
 
     final String title = settingGraphNodeTitle(widget.node);
-    final TextStyle style =
-        context.titleSmall?.copyWith(
-          fontWeight: FontWeight.w600,
-          color: Theme.of(context).colorScheme.onSurface,
-        ) ??
-        const TextStyle();
+    final TextStyle style = settingGraphTextStyle(
+      (context.titleSmall ?? const TextStyle()).copyWith(
+        fontWeight: FontWeight.w600,
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
+    );
 
     Widget titleWidget = Text(
       title,
@@ -503,9 +507,11 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       child: Text(
         content.isEmpty ? '（空内容）' : content,
-        style: context.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          height: 1.55,
+        style: settingGraphTextStyle(
+          (context.bodySmall ?? const TextStyle()).copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            height: 1.55,
+          ),
         ),
       ),
     );
@@ -539,10 +545,12 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
       errorBorder: InputBorder.none,
       focusedErrorBorder: InputBorder.none,
       hintText: hintText,
-      hintStyle: context.bodySmall?.copyWith(
-        color: Theme.of(
-          context,
-        ).colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+      hintStyle: settingGraphTextStyle(
+        (context.bodySmall ?? const TextStyle()).copyWith(
+          color: Theme.of(
+            context,
+          ).colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+        ),
       ),
     );
   }
@@ -597,8 +605,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: context.labelSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+              style: settingGraphTextStyle(
+                (context.labelSmall ?? const TextStyle()).copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ),

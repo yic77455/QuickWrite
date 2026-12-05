@@ -7,12 +7,15 @@ import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
+/// 移动端格式卡片作用的编辑器
+enum MobileFormatTarget { chapter, outline, settingGraph }
+
 /// 移动端格式设置卡片
 ///
 /// 由顶部操作栏的格式入口在操作栏下方弹出，每个设置项独占一行，
 /// 正文提供字体、字号、样式（字体颜色、加粗、斜体、下划线），
 /// 标题提供字号、对齐方式与颜色。样式与颜色按钮复用桌面端工具栏的按钮组件。
-/// 当前标签页为大纲编辑器时，仅字体与字号作用于大纲，其余设置项不可用
+/// 当前标签页为大纲或设定图谱时，仅字体与字号作用于对应字体设置，其余设置项不可用
 class MobileFormatCard extends StatefulWidget {
   /// 卡片最大宽度
   static const double maxWidth = SettingsCard.maxWidth;
@@ -20,8 +23,8 @@ class MobileFormatCard extends StatefulWidget {
   /// 卡片与屏幕左右边缘的最小留白
   static const double screenMargin = SettingsCard.screenMargin;
 
-  /// 当前标签页是否为大纲编辑器
-  final bool isOutline;
+  /// 字体与字号作用的编辑器
+  final MobileFormatTarget target;
 
   /// 卡片的最大高度
   ///
@@ -29,7 +32,7 @@ class MobileFormatCard extends StatefulWidget {
   /// 避免横屏等纵向空间紧张的场景下设置项被截断
   final double maxHeight;
 
-  const MobileFormatCard({super.key, required this.isOutline, required this.maxHeight});
+  const MobileFormatCard({super.key, required this.target, required this.maxHeight});
 
   @override
   State<MobileFormatCard> createState() => _MobileFormatCardState();
@@ -102,26 +105,37 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
     );
   }
 
-  /// 按大纲编辑器的可用性包装设置项
+  /// 当前标签页是否只支持字体与字号
+  bool get _limitedFormat => widget.target != MobileFormatTarget.chapter;
+
+  /// 按受限标签页的可用性包装设置项
   ///
-  /// 大纲编辑器下仅字体与字号生效，其余设置项拦截点击并降低不透明度
+  /// 大纲与设定图谱下仅字体与字号生效，其余设置项拦截点击并降低不透明度
   Widget _wrapDisabled(Widget child) {
-    if (!widget.isOutline) return child;
+    if (!_limitedFormat) return child;
     return IgnorePointer(
       child: Opacity(opacity: 0.38, child: child),
     );
   }
 
-  /// 当前生效的字体（大纲编辑器读取大纲字体）
+  /// 当前生效的字体
   String get _currentFontFamily {
     final settings = SettingsService.instance;
-    return widget.isOutline ? settings.outlineFontFamily : settings.fontFamily;
+    return switch (widget.target) {
+      MobileFormatTarget.chapter => settings.fontFamily,
+      MobileFormatTarget.outline => settings.outlineFontFamily,
+      MobileFormatTarget.settingGraph => settings.settingGraphFontFamily,
+    };
   }
 
-  /// 当前生效的字号（大纲编辑器读取大纲字号）
+  /// 当前生效的字号
   String get _currentFontSize {
     final settings = SettingsService.instance;
-    final double size = widget.isOutline ? settings.outlineFontSize : settings.fontSize;
+    final double size = switch (widget.target) {
+      MobileFormatTarget.chapter => settings.fontSize,
+      MobileFormatTarget.outline => settings.outlineFontSize,
+      MobileFormatTarget.settingGraph => settings.settingGraphFontSize,
+    };
     return size.toStringAsFixed(0);
   }
 
@@ -151,7 +165,7 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
       width: _dropdownWidth,
       height: 36,
       value: _currentFontSize,
-      items: _buildSizeItems(minSize: widget.isOutline ? 10 : 5),
+      items: _buildSizeItems(minSize: _limitedFormat ? 10 : 5),
       onChanged: _onFontSizeChanged,
     );
   }
@@ -199,26 +213,43 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
       await _pickFontFile();
       return;
     }
-    final settings = SettingsService.instance;
-    if (widget.isOutline) {
-      await settings.updateOutlineFontFamily(value);
-    } else {
-      await settings.updateFontFamily(value);
-    }
+    await _updateFontFamily(value);
   }
 
   /// 处理正文字号选择
   Future<void> _onFontSizeChanged(String value) async {
     final settings = SettingsService.instance;
     final double size = value == _defaultSizeValue
-        ? (widget.isOutline ? settings.defaultOutlineFontSize : settings.defaultFontSize)
+        ? switch (widget.target) {
+            MobileFormatTarget.chapter => settings.defaultFontSize,
+            MobileFormatTarget.outline => settings.defaultOutlineFontSize,
+            MobileFormatTarget.settingGraph =>
+              settings.defaultSettingGraphFontSize,
+          }
         : (double.tryParse(value) ?? 0);
     if (size <= 0) return;
-    if (widget.isOutline) {
-      await settings.updateOutlineFontSize(size);
-    } else {
-      await settings.updateFontSize(size);
-    }
+    await _updateFontSize(size);
+  }
+
+  /// 写入当前编辑器对应的字体名称
+  Future<bool> _updateFontFamily(String value) {
+    final settings = SettingsService.instance;
+    return switch (widget.target) {
+      MobileFormatTarget.chapter => settings.updateFontFamily(value),
+      MobileFormatTarget.outline => settings.updateOutlineFontFamily(value),
+      MobileFormatTarget.settingGraph =>
+        settings.updateSettingGraphFontFamily(value),
+    };
+  }
+
+  /// 写入当前编辑器对应的字号
+  Future<bool> _updateFontSize(double value) {
+    final settings = SettingsService.instance;
+    return switch (widget.target) {
+      MobileFormatTarget.chapter => settings.updateFontSize(value),
+      MobileFormatTarget.outline => settings.updateOutlineFontSize(value),
+      MobileFormatTarget.settingGraph => settings.updateSettingGraphFontSize(value),
+    };
   }
 
   /// 处理标题字号选择
@@ -258,12 +289,7 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
       return;
     }
 
-    final settings = SettingsService.instance;
-    if (widget.isOutline) {
-      await settings.updateOutlineFontFamily(info.fontFamily);
-    } else {
-      await settings.updateFontFamily(info.fontFamily);
-    }
+    await _updateFontFamily(info.fontFamily);
   }
 
   /// 构建正文样式按钮行（字体颜色、加粗、斜体、下划线）

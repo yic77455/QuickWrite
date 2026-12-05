@@ -467,10 +467,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     switch (result.type) {
       case SettingGraphNodeType.chapter:
         // 与正文卡片一致的行高
-        final TextStyle style =
-            (Theme.of(context).textTheme.bodySmall ??
-                    const TextStyle(fontSize: 12))
-                .copyWith(height: 1.55);
+        final TextStyle style = settingGraphTextStyle(
+          (Theme.of(context).textTheme.bodySmall ?? const TextStyle())
+              .copyWith(height: 1.55),
+        );
         return settingGraphAutoSizeForText(style, result.content);
       case SettingGraphNodeType.setting:
       case SettingGraphNodeType.outline:
