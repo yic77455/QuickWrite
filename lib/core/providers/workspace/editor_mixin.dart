@@ -39,6 +39,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 向后定位首个匹配项，而不是每次都被拉回文件开头。
   int? _findAnchorOffset;
 
+  /// 编辑触发的查找结果刷新防抖定时器
+  Timer? _findRefreshTimer;
+
   // ================= 全文搜索状态 =================
 
   /// 全文搜索关键词
@@ -271,6 +274,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 关闭查找替换栏
   void closeFindReplace() {
     _isFindReplaceVisible = false;
+    _findRefreshTimer?.cancel();
     _clearFindMatches();
     _findAnchorOffset = null;
     // 关闭后将焦点归还给编辑器
@@ -284,15 +288,25 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 用于标签页切换/打开等场景；false 时保留并校准索引，
   /// 用于文本内容变化（输入、粘贴、撤销等）
   void refreshFindIfVisible({bool resetIndex = false}) {
-    if (!_isFindReplaceVisible || _findText.isEmpty) return;
+    if (!_isFindReplaceVisible || _findText.isEmpty) {
+      _findRefreshTimer?.cancel();
+      return;
+    }
     if (resetIndex) {
       // 标签页切换或内容重新加载后，以当前光标位置重新确定查找起点
       _captureFindAnchor();
       _performFind();
-    } else {
-      _rebuildMatches();
+      notifyListeners();
+      return;
     }
-    notifyListeners();
+    // 输入与画布拖动会高频触发，合并为停止后的一次重建，
+    // 避免每帧全量搜索文本导致画布掉帧
+    _findRefreshTimer?.cancel();
+    _findRefreshTimer = Timer(const Duration(milliseconds: 200), () {
+      if (_isDisposed || !_isFindReplaceVisible || _findText.isEmpty) return;
+      _rebuildMatches();
+      notifyListeners();
+    });
   }
 
   /// 切换查找替换栏显示/隐藏
@@ -579,6 +593,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 用于用户主动触发查找（输入关键词、切换标签页等），
   /// 会将 _currentMatchIndex 重置为 -1
   void _performFind() {
+    // 已立即重算，作废尚未执行的防抖刷新
+    _findRefreshTimer?.cancel();
     _findMatches.clear();
     _currentMatchIndex = -1;
 
@@ -2970,6 +2986,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   void disposeEditorResources() {
     // 取消自动保存定时器
     _autoSaveTimer?.cancel();
+    // 取消查找结果刷新定时器
+    _findRefreshTimer?.cancel();
 
     // 释放码字会话追踪器（内部会 flush 剩余字数与时长）
     _sessionTracker?.dispose();

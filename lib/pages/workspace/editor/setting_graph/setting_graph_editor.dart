@@ -94,6 +94,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   /// 上一次上报的节点数，避免拖动时反复通知状态栏
   int _lastNodeCount = -1;
 
+  /// 上一次处理通知时的图谱修订号，用于识别真正的内容变化
+  int _lastContentRevision = -1;
+
   /// 图谱节点 ID → 引用的大纲内容
   final Map<String, SettingGraphOutlineNode> _sourcePreviews = {};
 
@@ -408,6 +411,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   /// 图谱有未保存修改时通知工作台
   void _handleGraphChanged() {
     _notifyNodeCount();
+    // 相机平移、缩放与选中态变化不改变修订号，不属于内容变化；
+    // 忽略它们可避免拖动画布时反复触发查找刷新与自动保存而掉帧
+    final int revision = _controller.revision;
+    if (revision == _lastContentRevision) return;
+    _lastContentRevision = revision;
     if (_suppressDirty || _isLoading) return;
     if (_controller.project.isDirty) widget.onContentChanged?.call();
   }

@@ -224,41 +224,44 @@ class FindReplaceBarState extends State<FindReplaceBar> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Container(
-      // 移动端铺满屏幕宽度，桌面端使用固定宽度
-      width: PlatformCapabilities.isMobile ? double.infinity : 390,
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLowest,
-        border: Border(
-          left: BorderSide(color: colorScheme.surface, width: 4),
-          bottom: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.5), width: 1),
-          right: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.5), width: 1),
+    // 独立重绘边界：浮窗的光标闪烁与悬停动画不波及下方画布
+    return RepaintBoundary(
+      child: Container(
+        // 移动端铺满屏幕宽度，桌面端使用固定宽度
+        width: PlatformCapabilities.isMobile ? double.infinity : 390,
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerLowest,
+          border: Border(
+            left: BorderSide(color: colorScheme.surface, width: 4),
+            bottom: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.5), width: 1),
+            right: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.5), width: 1),
+          ),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 4, offset: const Offset(2, 2))],
         ),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 4, offset: const Offset(2, 2))],
-      ),
-      child: CallbackShortcuts(
-        bindings: {
-          // Escape：关闭查找替换栏
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            widget.onClose?.call();
+        child: CallbackShortcuts(
+          bindings: {
+            // Escape：关闭查找替换栏
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              widget.onClose?.call();
+            },
+            // Ctrl+H：切换替换区域展开/收起（Windows 习惯）
+            const SingleActivator(LogicalKeyboardKey.keyH, control: true): () {
+              _toggleReplace();
+            },
+            // Cmd+Option+F：切换替换区域展开/收起（macOS 习惯）
+            const SingleActivator(LogicalKeyboardKey.keyF, meta: true, alt: true): () {
+              _toggleReplace();
+            },
           },
-          // Ctrl+H：切换替换区域展开/收起（Windows 习惯）
-          const SingleActivator(LogicalKeyboardKey.keyH, control: true): () {
-            _toggleReplace();
-          },
-          // Cmd+Option+F：切换替换区域展开/收起（macOS 习惯）
-          const SingleActivator(LogicalKeyboardKey.keyF, meta: true, alt: true): () {
-            _toggleReplace();
-          },
-        },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 查找行
-            _buildFindRow(context, colorScheme),
-            // 替换行（可展开/收起）
-            if (_showReplace) _buildReplaceRow(context, colorScheme),
-          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 查找行
+              _buildFindRow(context, colorScheme),
+              // 替换行（可展开/收起）
+              if (_showReplace) _buildReplaceRow(context, colorScheme),
+            ],
+          ),
         ),
       ),
     );
