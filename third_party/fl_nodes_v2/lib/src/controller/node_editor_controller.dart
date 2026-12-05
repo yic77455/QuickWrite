@@ -762,6 +762,26 @@ class NodeEditorController extends ChangeNotifier {
     );
   }
 
+  /// Swaps a wire's endpoints, reversing the drawn direction and its route.
+  void reverseConnection(String id) {
+    final connection = _graph.connections[id];
+    if (connection == null) return;
+    _mutate(
+      _graph.putConnection(
+        connection.copyWith(
+          from: connection.to,
+          to: connection.from,
+          waypoints: connection.waypoints.reversed.toList(growable: false),
+        ),
+      ),
+      GraphEdit(
+        kind: GraphEditKind.routeConnection,
+        nodeIds: <String>{connection.from.nodeId, connection.to.nodeId},
+        connectionIds: <String>{id},
+      ),
+    );
+  }
+
   // ------------------------------------------------------------- routing
 
   /// Replaces a connection's [NodeConnection.waypoints] wholesale.

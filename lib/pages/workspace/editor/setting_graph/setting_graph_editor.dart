@@ -602,7 +602,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
           onTap: () => _removePort(port),
         ),
       ],
-      _ => _toContextItems(defaults),
+      NodeMenuConnectionTarget(:final connection) =>
+        _connectionMenuItems(defaults, connection),
     };
 
     ContextMenu.showMenuAt(
@@ -615,6 +616,43 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       onDismissed: _endOpacityEdit,
       menuItems: items,
     );
+  }
+
+  /// 连线右键菜单：定位收进子菜单，并提供方向切换
+  List<ContextMenuItem> _connectionMenuItems(
+    List<NodeMenuEntry> defaults,
+    NodeConnection connection,
+  ) {
+    final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
+    final NodeMenuEntry? source = byId[NodeMenuEntryId.goToSource];
+    final NodeMenuEntry? destination = byId[NodeMenuEntryId.goToDestination];
+    return [
+      if (source != null || destination != null)
+        ContextMenuItem(
+          labelText: '定位',
+          icon: Icons.my_location_outlined,
+          children: [
+            if (source != null) _toContextItem(source.copyWith(label: '起点')),
+            if (destination != null)
+              _toContextItem(destination.copyWith(label: '终点')),
+          ],
+        ),
+      ContextMenuItem(
+        labelText: '反向',
+        icon: Icons.swap_horiz_outlined,
+        onTap: () => _controller.reverseConnection(connection.id),
+      ),
+      const ContextMenuItem.divider(),
+      if (byId[NodeMenuEntryId.removeWaypoint] != null)
+        _toContextItem(byId[NodeMenuEntryId.removeWaypoint]!)
+      else if (byId[NodeMenuEntryId.addWaypointHere] != null)
+        _toContextItem(byId[NodeMenuEntryId.addWaypointHere]!),
+      if (byId[NodeMenuEntryId.clearWaypoints] != null)
+        _toContextItem(byId[NodeMenuEntryId.clearWaypoints]!),
+      const ContextMenuItem.divider(),
+      if (byId[NodeMenuEntryId.deleteLink] != null)
+        _toContextItem(byId[NodeMenuEntryId.deleteLink]!),
+    ];
   }
 
   /// 编组颜色名，与 NodeGroup.palette 同序
