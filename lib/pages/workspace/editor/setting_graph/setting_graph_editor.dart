@@ -82,6 +82,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   /// 是否处于节点内联编辑事务中
   bool _nodeEditActive = false;
 
+  /// 是否处于透明度拉条事务中
+  bool _opacityEditActive = false;
+
   /// 上一次上报的节点数，避免拖动时反复通知状态栏
   int _lastNodeCount = -1;
 
@@ -609,6 +612,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       fontSize: 13,
       // 菜单外右键可穿透到画布，直接唤出新的菜单
       consumeOutsideClicks: false,
+      onDismissed: _endOpacityEdit,
       menuItems: items,
     );
   }
@@ -841,16 +845,19 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 
   /// 透明度子菜单，仅含拉条
   ContextMenuItem _nodeOpacityMenuItem(GraphNode node) {
+    final String nodeId = node.id;
     return ContextMenuItem(
       labelText: '透明度',
       icon: Icons.opacity_outlined,
       children: [
         ContextMenuItem(
           label: _SettingGraphOpacitySlider(
-            value: settingGraphNodeOpacity(node),
-            onChanged: (value) => _setNodeOpacity(node.id, value),
-            onChangeStart: _controller.history.beginTransaction,
-            onChangeEnd: _controller.history.commitTransaction,
+            readValue: () => settingGraphNodeOpacity(
+              _controller.graph.nodes[nodeId] ?? node,
+            ),
+            onChanged: (value) => _setNodeOpacity(nodeId, value),
+            onChangeStart: _beginOpacityEdit,
+            onChangeEnd: _endOpacityEdit,
           ),
           labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           highlightOnHover: false,
@@ -865,6 +872,18 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
       nodeId,
       (current) => settingGraphNodeWithCardColor(current, color),
     );
+  }
+
+  void _beginOpacityEdit() {
+    if (_opacityEditActive) return;
+    _opacityEditActive = true;
+    _controller.history.beginTransaction();
+  }
+
+  void _endOpacityEdit() {
+    if (!_opacityEditActive) return;
+    _opacityEditActive = false;
+    _controller.history.commitTransaction();
   }
 
   void _setNodeOpacity(String nodeId, double value) {
@@ -1742,13 +1761,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
 /// 右键子菜单中的卡片透明度拉条
 class _SettingGraphOpacitySlider extends StatefulWidget {
   const _SettingGraphOpacitySlider({
-    required this.value,
+    required this.readValue,
     required this.onChanged,
     required this.onChangeStart,
     required this.onChangeEnd,
   });
 
-  final double value;
+  /// 实时读取节点透明度，避免子菜单重开时回退到旧值
+  final double Function() readValue;
   final ValueChanged<double> onChanged;
   final VoidCallback onChangeStart;
   final VoidCallback onChangeEnd;
@@ -1759,10 +1779,18 @@ class _SettingGraphOpacitySlider extends StatefulWidget {
 }
 
 class _SettingGraphOpacitySliderState extends State<_SettingGraphOpacitySlider> {
-  late double _value = widget.value;
+  late double _value = widget.readValue();
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(covariant _SettingGraphOpacitySlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging) _value = widget.readValue();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!_dragging) _value = widget.readValue();
     final ColorScheme colors = Theme.of(context).colorScheme;
     return SliderTheme(
       data: SliderThemeData(
@@ -1785,8 +1813,14 @@ class _SettingGraphOpacitySliderState extends State<_SettingGraphOpacitySlider> 
             setState(() => _value = value);
             widget.onChanged(value);
           },
-          onChangeStart: (_) => widget.onChangeStart(),
-          onChangeEnd: (_) => widget.onChangeEnd(),
+          onChangeStart: (_) {
+            _dragging = true;
+            widget.onChangeStart();
+          },
+          onChangeEnd: (_) {
+            _dragging = false;
+            widget.onChangeEnd();
+          },
         ),
       ),
     );

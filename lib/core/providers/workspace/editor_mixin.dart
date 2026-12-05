@@ -972,8 +972,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   ) {
     final editorState = tab.editorKey.currentState;
     if (editorState is OutlineEditorState &&
-        editorState.revealNodeByKey(nodeKey))
+        editorState.revealNodeByKey(nodeKey)) {
       return;
+    }
     if (maxFrames <= 0 || !_openedTabs.contains(tab)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _revealAttachmentWhenReady(tab, nodeKey, maxFrames - 1);
@@ -1552,8 +1553,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         }
         searchStart = index + anchor.length;
       }
-      if (bestStart != null)
+      if (bestStart != null) {
         return (start: bestStart, end: bestStart + anchor.length);
+      }
     }
 
     // 段落被局部修改导致文本无法精确匹配时，按相似度寻找最接近的段落
