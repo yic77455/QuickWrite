@@ -200,6 +200,76 @@ GraphNode settingGraphNodeWithChromeHidden(GraphNode node, bool hidden) {
   return node.copyWith(data: data);
 }
 
+/// 各类型卡片的强调色
+Color settingGraphNodeAccent(SettingGraphNodeType type) => switch (type) {
+  SettingGraphNodeType.setting => const Color(0xFF5B8DEF),
+  SettingGraphNodeType.outline => const Color(0xFF2FAE7A),
+  SettingGraphNodeType.chapter => const Color(0xFFE08A3C),
+  SettingGraphNodeType.text => const Color(0xFF8A7BEF),
+  SettingGraphNodeType.image => const Color(0xFFD264A8),
+};
+
+/// 卡片默认底色：未自定义颜色时按类型轻微着色
+Color settingGraphNodeDefaultCardColor(
+  SettingGraphNodeType type,
+  ColorScheme colorScheme,
+) {
+  final Color accent = settingGraphNodeAccent(type);
+  final double alpha = switch (type) {
+    SettingGraphNodeType.text => 0.1,
+    SettingGraphNodeType.setting ||
+    SettingGraphNodeType.outline ||
+    SettingGraphNodeType.chapter => 0.035,
+    SettingGraphNodeType.image => 0,
+  };
+  return Color.alphaBlend(
+    accent.withValues(alpha: alpha),
+    colorScheme.surface,
+  );
+}
+
+/// 卡片预设底色：低饱和、深色文字反差充足，适合承载正文内容
+const List<({Color color, String name})> settingGraphCardColorPresets = [
+  (color: Color(0xFFA65454), name: '红色'),
+  (color: Color(0xFF966940), name: '橙色'),
+  (color: Color(0xFF857536), name: '黄色'),
+  (color: Color(0xFF4F7A60), name: '绿色'),
+  (color: Color(0xFF46787A), name: '青色'),
+  (color: Color(0xFF5073A0), name: '蓝色'),
+  (color: Color(0xFF715F92), name: '紫色'),
+  (color: Color(0xFF666D74), name: '灰色'),
+];
+
+/// 卡片最低透明度
+const double settingGraphNodeMinOpacity = 0.2;
+
+/// 卡片自定义底色，null 表示使用类型默认色
+Color? settingGraphNodeCardColor(GraphNode node) {
+  final String? hex = node.field<String>('cardColor');
+  return hex == null ? null : ColorUtils.tryParseHex(hex);
+}
+
+/// 设置卡片自定义底色，null 表示恢复默认色
+GraphNode settingGraphNodeWithCardColor(GraphNode node, Color? color) {
+  final Map<String, Object?> data = Map<String, Object?>.of(node.data);
+  if (color == null) {
+    data.remove('cardColor');
+  } else {
+    data['cardColor'] = ColorUtils.toHex(color);
+  }
+  return node.copyWith(data: data);
+}
+
+/// 卡片透明度，默认完全不透明
+double settingGraphNodeOpacity(GraphNode node) =>
+    (node.field<double>('cardOpacity') ?? 1)
+        .clamp(settingGraphNodeMinOpacity, 1.0)
+        .toDouble();
+
+/// 设置卡片透明度
+GraphNode settingGraphNodeWithOpacity(GraphNode node, double opacity) => node
+    .withData({'cardOpacity': opacity.clamp(settingGraphNodeMinOpacity, 1.0)});
+
 /// 文本卡片的标题级别（0=正文）
 int settingGraphNodeContentHeadingLevel(GraphNode node) =>
     node.fieldOr('contentHeadingLevel', 0);

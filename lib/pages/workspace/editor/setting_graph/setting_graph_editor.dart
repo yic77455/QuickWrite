@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/app_settings.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
+import 'package:quick_write/core/services/cache_services/custom_color_cache_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
@@ -21,6 +22,8 @@ import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/editor_shortcut_panel.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_color_swatch_menu.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_auto_size.dart';
 import 'setting_graph_comment_view.dart';
@@ -582,9 +585,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     );
     final Color error = Theme.of(context).colorScheme.error;
     final List<ContextMenuItem> items = switch (effectiveTarget) {
-      NodeMenuNodeTarget(:final node) => _toContextItems(
-        _nodeMenuEntries(defaults, node),
-      ),
+      NodeMenuNodeTarget(:final node) => _nodeMenuItems(defaults, node),
       NodeMenuGroupTarget(:final group) => _groupMenuEntries(defaults, group),
       NodeMenuCanvasTarget(:final scenePosition) => _toContextItems(
         _canvasMenuEntries(defaults, scenePosition),
@@ -773,29 +774,104 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
     };
   }
 
-  List<NodeMenuEntry> _nodeMenuEntries(
+  List<ContextMenuItem> _nodeMenuItems(
     List<NodeMenuEntry> defaults,
     GraphNode node,
   ) {
     final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
     return [
-      if (byId[NodeMenuEntryId.group] != null) byId[NodeMenuEntryId.group]!,
-      NodeMenuEntry(
-        label: '添加锚点',
-        icon: Icons.add_link_rounded,
-        children: [
-          for (final option in _portSideOptions)
-            NodeMenuEntry(
-              label: option.label,
-              onSelected: () => _addPort(node, option.side),
-            ),
-        ],
+      if (byId[NodeMenuEntryId.group] != null)
+        _toContextItem(byId[NodeMenuEntryId.group]!),
+      _nodeColorMenuItem(node),
+      _nodeOpacityMenuItem(node),
+      _toContextItem(
+        NodeMenuEntry(
+          label: '添加锚点',
+          icon: Icons.add_link_rounded,
+          children: [
+            for (final option in _portSideOptions)
+              NodeMenuEntry(
+                label: option.label,
+                onSelected: () => _addPort(node, option.side),
+              ),
+          ],
+        ),
       ),
-      const NodeMenuEntry.separator(),
-      if (byId[NodeMenuEntryId.cut] != null) byId[NodeMenuEntryId.cut]!,
-      if (byId[NodeMenuEntryId.copy] != null) byId[NodeMenuEntryId.copy]!,
-      if (byId[NodeMenuEntryId.delete] != null) byId[NodeMenuEntryId.delete]!,
+      const ContextMenuItem.divider(),
+      ..._toContextItems([
+        if (byId[NodeMenuEntryId.cut] != null) byId[NodeMenuEntryId.cut]!,
+        if (byId[NodeMenuEntryId.copy] != null) byId[NodeMenuEntryId.copy]!,
+        if (byId[NodeMenuEntryId.delete] != null) byId[NodeMenuEntryId.delete]!,
+      ]),
     ];
+  }
+
+  ContextMenuItem _toContextItem(NodeMenuEntry entry) =>
+      _toContextItems([entry]).single;
+
+  /// 卡片颜色子菜单，色块面板与大纲编辑器一致
+  ContextMenuItem _nodeColorMenuItem(GraphNode node) {
+    final Color? current = settingGraphNodeCardColor(node);
+    return ContextMenuItem(
+      labelText: '卡片颜色',
+      iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+        Icons.format_color_fill,
+        color,
+        current ??
+            settingGraphNodeAccent(SettingGraphNodeType.fromValue(node.type)),
+      ),
+      children: [
+        ContextMenuItem(
+          label: OutlineColorSwatchMenu(
+            scene: CustomColorCacheService.sceneSettingGraphCard,
+            presetSwatches: settingGraphCardColorPresets,
+            pickerInitialColor: current ?? Theme.of(context).colorScheme.surface,
+            currentColor: current,
+            enabled: true,
+            pickerTitle: '自定义卡片颜色',
+            onSelected: (color) => _setNodeCardColor(node.id, color),
+          ),
+          labelPadding: outlineColorSwatchPadding,
+          highlightOnHover: false,
+          enabled: false,
+        ),
+      ],
+    );
+  }
+
+  /// 透明度子菜单，仅含拉条
+  ContextMenuItem _nodeOpacityMenuItem(GraphNode node) {
+    return ContextMenuItem(
+      labelText: '透明度',
+      icon: Icons.opacity_outlined,
+      children: [
+        ContextMenuItem(
+          label: _SettingGraphOpacitySlider(
+            value: settingGraphNodeOpacity(node),
+            onChanged: (value) => _setNodeOpacity(node.id, value),
+            onChangeStart: _controller.history.beginTransaction,
+            onChangeEnd: _controller.history.commitTransaction,
+          ),
+          labelPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          highlightOnHover: false,
+          enabled: false,
+        ),
+      ],
+    );
+  }
+
+  void _setNodeCardColor(String nodeId, Color? color) {
+    _controller.updateNode(
+      nodeId,
+      (current) => settingGraphNodeWithCardColor(current, color),
+    );
+  }
+
+  void _setNodeOpacity(String nodeId, double value) {
+    _controller.updateNode(
+      nodeId,
+      (current) => settingGraphNodeWithOpacity(current, value),
+    );
   }
 
   List<ContextMenuItem> _groupMenuEntries(
@@ -1660,5 +1736,59 @@ class SettingGraphEditorState extends State<SettingGraphEditor> {
   void _fitToContent() {
     if (_viewportSize.isEmpty) return;
     _controller.camera.fitToContent(_viewportSize);
+  }
+}
+
+/// 右键子菜单中的卡片透明度拉条
+class _SettingGraphOpacitySlider extends StatefulWidget {
+  const _SettingGraphOpacitySlider({
+    required this.value,
+    required this.onChanged,
+    required this.onChangeStart,
+    required this.onChangeEnd,
+  });
+
+  final double value;
+  final ValueChanged<double> onChanged;
+  final VoidCallback onChangeStart;
+  final VoidCallback onChangeEnd;
+
+  @override
+  State<_SettingGraphOpacitySlider> createState() =>
+      _SettingGraphOpacitySliderState();
+}
+
+class _SettingGraphOpacitySliderState extends State<_SettingGraphOpacitySlider> {
+  late double _value = widget.value;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return SliderTheme(
+      data: SliderThemeData(
+        trackHeight: 3,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+        activeTrackColor: colors.primary,
+        inactiveTrackColor: colors.surfaceContainerHighest,
+        thumbColor: colors.primary,
+        overlayColor: colors.primary.withValues(alpha: 0.12),
+      ),
+      child: SizedBox(
+        width: 180,
+        child: Slider(
+          value: _value,
+          min: settingGraphNodeMinOpacity,
+          max: 1,
+          divisions: 16,
+          onChanged: (value) {
+            setState(() => _value = value);
+            widget.onChanged(value);
+          },
+          onChangeStart: (_) => widget.onChangeStart(),
+          onChangeEnd: (_) => widget.onChangeEnd(),
+        ),
+      ),
+    );
   }
 }

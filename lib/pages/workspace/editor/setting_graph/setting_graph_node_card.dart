@@ -172,11 +172,13 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final SettingGraphNodeType type = SettingGraphNodeType.fromValue(
       widget.node.type,
     );
-    final Color accent = _accentOf(type);
+    final Color accent = settingGraphNodeAccent(type);
     final bool highlighted =
         widget.state.isSelected || widget.state.isConnectionTarget;
     final bool chromeHidden = settingGraphNodeChromeHidden(widget.node);
     final String sourceLabel = settingGraphNodeSourceLabel(widget.node);
+    final Color? customColor = settingGraphNodeCardColor(widget.node);
+    final double opacity = settingGraphNodeOpacity(widget.node);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -187,59 +189,82 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                   ? constraints.minHeight
                   : fallback);
 
-        Widget body = _buildBody(context, type, accent);
-        if (widget.onContentDoubleTap != null) {
-          body = Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: _handleContentPointerDown,
-            onPointerUp: _handleContentPointerUp,
-            child: body,
+        Widget card = Builder(
+          builder: (cardContext) {
+            final ColorScheme scheme = Theme.of(cardContext).colorScheme;
+            Widget body = _buildBody(cardContext, type, accent);
+            if (widget.onContentDoubleTap != null) {
+              body = Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: _handleContentPointerDown,
+                onPointerUp: _handleContentPointerUp,
+                child: body,
+              );
+            }
+
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: _cardColor(type, scheme, customColor),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: highlighted
+                      ? scheme.primary
+                      : widget.state.isHovered
+                      ? accent.withValues(alpha: 0.55)
+                      : type == SettingGraphNodeType.text
+                      ? accent.withValues(alpha: 0.28)
+                      : scheme.outlineVariant.withValues(alpha: 0.65),
+                  width: highlighted ? 1.6 : 1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: widget.state.isDragging ? 0.18 : 0.07,
+                    ),
+                    blurRadius: widget.state.isDragging ? 22 : 10,
+                    offset: Offset(0, widget.state.isDragging ? 10 : 3),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!chromeHidden) ...[
+                    _buildHeader(cardContext, type, accent),
+                    Divider(
+                      height: settingGraphCardDividerHeight,
+                      color: scheme.outlineVariant.withValues(alpha: 0.45),
+                    ),
+                  ],
+                  Expanded(child: body),
+                  if (!chromeHidden && sourceLabel.isNotEmpty)
+                    _buildSource(cardContext, accent, sourceLabel),
+                ],
+              ),
+            );
+          },
+        );
+
+        if (customColor != null) {
+          final Color onColor = customColor.computeLuminance() > 0.5
+              ? const Color(0xFF1F1F1F)
+              : Colors.white;
+          card = Theme(
+            data: Theme.of(context).copyWith(
+              colorScheme: colorScheme.copyWith(
+                surface: customColor,
+                onSurface: onColor,
+                onSurfaceVariant: onColor.withValues(alpha: 0.75),
+                outlineVariant: onColor.withValues(alpha: 0.25),
+              ),
+            ),
+            child: card,
           );
         }
-
-        final Widget card = AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: _cardColor(type, colorScheme),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: highlighted
-                  ? colorScheme.primary
-                  : widget.state.isHovered
-                  ? accent.withValues(alpha: 0.55)
-                  : type == SettingGraphNodeType.text
-                  ? accent.withValues(alpha: 0.28)
-                  : colorScheme.outlineVariant.withValues(alpha: 0.65),
-              width: highlighted ? 1.6 : 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: widget.state.isDragging ? 0.18 : 0.07,
-                ),
-                blurRadius: widget.state.isDragging ? 22 : 10,
-                offset: Offset(0, widget.state.isDragging ? 10 : 3),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!chromeHidden) ...[
-                _buildHeader(context, type, accent),
-                Divider(
-                  height: settingGraphCardDividerHeight,
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.45),
-                ),
-              ],
-              Expanded(child: body),
-              if (!chromeHidden && sourceLabel.isNotEmpty)
-                _buildSource(context, accent, sourceLabel),
-            ],
-          ),
-        );
+        if (opacity < 1) card = Opacity(opacity: opacity, child: card);
 
         return SizedBox(height: height, child: card);
       },
@@ -322,7 +347,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           controller: _titleController,
           focusNode: _titleFocusNode,
           maxLines: 1,
-          style: context.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          style: context.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
           decoration: _silentDecoration(context, hintText: '未命名'),
           onSubmitted: (_) => _titleFocusNode.unfocus(),
         ),
@@ -426,20 +454,14 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
-  /// 卡片底色：文本卡片用更明显的紫色调，内容卡片按类型轻微着色
-  static Color _cardColor(SettingGraphNodeType type, ColorScheme colorScheme) {
-    final Color accent = _accentOf(type);
-    final double alpha = switch (type) {
-      SettingGraphNodeType.text => 0.1,
-      SettingGraphNodeType.setting ||
-      SettingGraphNodeType.outline ||
-      SettingGraphNodeType.chapter => 0.035,
-      SettingGraphNodeType.image => 0,
-    };
-    return Color.alphaBlend(
-      accent.withValues(alpha: alpha),
-      colorScheme.surface,
-    );
+  /// 卡片底色：自定义色优先，其余按类型轻微着色
+  static Color _cardColor(
+    SettingGraphNodeType type,
+    ColorScheme colorScheme,
+    Color? customColor,
+  ) {
+    if (customColor != null) return customColor;
+    return settingGraphNodeDefaultCardColor(type, colorScheme);
   }
 
   /// 无边框、无背景的内联输入样式
@@ -528,15 +550,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
-  static Color _accentOf(SettingGraphNodeType type) {
-    return switch (type) {
-      SettingGraphNodeType.setting => const Color(0xFF5B8DEF),
-      SettingGraphNodeType.outline => const Color(0xFF2FAE7A),
-      SettingGraphNodeType.chapter => const Color(0xFFE08A3C),
-      SettingGraphNodeType.text => const Color(0xFF8A7BEF),
-      SettingGraphNodeType.image => const Color(0xFFD264A8),
-    };
-  }
 }
 
 /// 只读内容滚动区
