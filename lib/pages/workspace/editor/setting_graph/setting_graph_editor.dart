@@ -2028,7 +2028,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '双击设定/节点/正文卡片跳转 · 右键管理连接点 · Alt+拖拽端口移动',
+            '双击卡片跳转 · 右键管理锚点与连接线 · 按住 Alt 拖拽锚点移动 · H 隐藏卡片标题与底部区域',
             style: context.labelSmall?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
