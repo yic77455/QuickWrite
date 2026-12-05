@@ -413,6 +413,39 @@ Color settingGraphNodeDefaultCardColor(
   return Color.alphaBlend(accent.withValues(alpha: alpha), colorScheme.surface);
 }
 
+/// 卡片强调色与底色的最低对比度
+const double _cardAccentContrast = 4;
+
+/// 卡片强调色：保留底色色相，向对比度更高的方向调整明暗，保证图标与标签清晰
+Color settingGraphCardAccent(SettingGraphNodeType type, Color? customColor) {
+  if (customColor == null) return settingGraphNodeAccent(type);
+  final HSLColor hsl = HSLColor.fromColor(customColor);
+  final double cardLuminance = customColor.computeLuminance();
+  final bool lighten = cardLuminance < 0.18;
+  final double saturation = hsl.saturation < 0.1
+      ? hsl.saturation
+      : (hsl.saturation * 1.5 + 0.25).clamp(0.3, 0.85).toDouble();
+  final double target = lighten
+      ? (cardLuminance + 0.05) * _cardAccentContrast - 0.05
+      : (cardLuminance + 0.05) / _cardAccentContrast - 0.05;
+  double low = lighten ? hsl.lightness : 0.15;
+  double high = lighten ? 0.9 : hsl.lightness;
+  for (int i = 0; i < 12; i++) {
+    final double mid = (low + high) / 2;
+    final double luminance = hsl
+        .withSaturation(saturation)
+        .withLightness(mid)
+        .toColor()
+        .computeLuminance();
+    if (luminance < target) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return hsl.withSaturation(saturation).withLightness((low + high) / 2).toColor();
+}
+
 /// 卡片预设底色：低饱和浅色，适合作为背景承载正文
 const List<({Color color, String name})> settingGraphCardColorPresets = [
   (color: Color(0xFFE9E5E0), name: '暖灰'),
@@ -433,6 +466,12 @@ Color? settingGraphNodeCardColor(GraphNode node) {
   final String? hex = node.field<String>('cardColor');
   return hex == null ? null : ColorUtils.tryParseHex(hex);
 }
+
+/// 卡片右下角缩放手柄的配色，与卡片强调色一致
+Color settingGraphNodeResizeGripColor(GraphNode node) => settingGraphCardAccent(
+  SettingGraphNodeType.fromValue(node.type),
+  settingGraphNodeCardColor(node),
+);
 
 /// 设置卡片自定义底色，null 表示恢复默认色
 GraphNode settingGraphNodeWithCardColor(GraphNode node, Color? color) {

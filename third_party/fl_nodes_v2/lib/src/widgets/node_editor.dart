@@ -88,6 +88,7 @@ class NodeEditor extends StatefulWidget {
     this.dragCursor = SystemMouseCursors.grabbing,
     this.canvasDragBehavior = CanvasDragBehavior.marquee,
     this.useHostDragHandles = false,
+    this.resizeGripColor,
     this.enableKeyboardShortcuts = true,
     this.autofocus = true,
     this.zoomSensitivity = 0.0022,
@@ -140,6 +141,11 @@ class NodeEditor extends StatefulWidget {
   /// Let [NodeDragHandle] regions inside node bodies decide where a drag
   /// starts; without it the whole card is draggable.
   final bool useHostDragHandles;
+
+  /// Colour of each node's resize grip, or the theme's selection colour when
+  /// null. Called per repaint, so keep it to a lookup and pass the same
+  /// function each build.
+  final Color Function(GraphNode node)? resizeGripColor;
 
   /// Delete, undo/redo, select-all, escape and arrow-key nudging.
   final bool enableKeyboardShortcuts;
@@ -3035,6 +3041,7 @@ class _NodeSlot {
   bool _hasDoubleTap = false;
   bool _hasSecondaryTap = false;
   bool _useHostDragHandles = false;
+  Color Function(GraphNode)? _resizeGripColor;
   MouseCursor? _draggingCursor;
   Widget? _view;
 
@@ -3097,6 +3104,7 @@ class _NodeSlot {
         editor.widget.onContextMenu != null ||
         editor.widget.contextMenus != null;
     final draggingCursor = editor.widget.dragCursor;
+    final resizeGripColor = editor.widget.resizeGripColor;
 
     final cached = _view;
     if (cached != null &&
@@ -3114,6 +3122,7 @@ class _NodeSlot {
         identical(_connected, connected) &&
         _hasDoubleTap == hasDoubleTap &&
         _hasSecondaryTap == hasSecondaryTap &&
+        identical(_resizeGripColor, resizeGripColor) &&
         _useHostDragHandles == editor.widget.useHostDragHandles) {
       return cached;
     }
@@ -3127,6 +3136,7 @@ class _NodeSlot {
     _builder = builder;
     _hasDoubleTap = hasDoubleTap;
     _hasSecondaryTap = hasSecondaryTap;
+    _resizeGripColor = resizeGripColor;
     _useHostDragHandles = editor.widget.useHostDragHandles;
     _draggingCursor = draggingCursor;
 
@@ -3141,6 +3151,7 @@ class _NodeSlot {
         isConnectionTarget: isTarget,
         connectedPorts: connected,
         useHostDragHandles: editor.widget.useHostDragHandles,
+        resizeGripColor: resizeGripColor,
         onContentSized: _onContentSized,
         onTap: _onTap,
         onDoubleTap: hasDoubleTap ? _onDoubleTap : null,

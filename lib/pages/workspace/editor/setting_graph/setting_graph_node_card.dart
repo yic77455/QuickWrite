@@ -20,9 +20,6 @@ import 'setting_graph_text_editor.dart';
 /// 隐藏标题栏时保留的拖动条高度
 const double settingGraphDragGripHeight = 18;
 
-/// 自定义卡片强调色与底色的最低对比度
-const double _cardAccentContrast = 4;
-
 /// 设定图谱节点卡片
 class SettingGraphNodeCard extends StatefulWidget {
   const SettingGraphNodeCard({
@@ -311,7 +308,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             final Color cardColor =
                 customColor ??
                 settingGraphNodeDefaultCardColor(type, colorScheme);
-            final Color accent = _cardAccent(type, customColor);
+            final Color accent = settingGraphCardAccent(type, customColor);
             final Color borderColor = highlighted
                 ? scheme.primary
                 : widget.state.isHovered
@@ -364,10 +361,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               decoration: BoxDecoration(
                 color: cardColor,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: borderColor,
-                  width: highlighted ? 1.6 : 1,
-                ),
+                // 线宽保持恒定，选中只换颜色，卡片内容不因边框变粗而位移
+                border: Border.all(color: borderColor, width: 1),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(
@@ -727,39 +722,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               ),
             ),
     );
-  }
-
-  /// 卡片强调色：保留底色色相，向对比度更高的方向调整明暗，保证图标与标签清晰
-  static Color _cardAccent(SettingGraphNodeType type, Color? customColor) {
-    if (customColor == null) return settingGraphNodeAccent(type);
-    final HSLColor hsl = HSLColor.fromColor(customColor);
-    final double cardLuminance = customColor.computeLuminance();
-    final bool lighten = cardLuminance < 0.18;
-    final double saturation = hsl.saturation < 0.1
-        ? hsl.saturation
-        : (hsl.saturation * 1.5 + 0.25).clamp(0.3, 0.85).toDouble();
-    final double target = lighten
-        ? (cardLuminance + 0.05) * _cardAccentContrast - 0.05
-        : (cardLuminance + 0.05) / _cardAccentContrast - 0.05;
-    double low = lighten ? hsl.lightness : 0.15;
-    double high = lighten ? 0.9 : hsl.lightness;
-    for (int i = 0; i < 12; i++) {
-      final double mid = (low + high) / 2;
-      final double luminance = hsl
-          .withSaturation(saturation)
-          .withLightness(mid)
-          .toColor()
-          .computeLuminance();
-      if (luminance < target) {
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
-    return hsl
-        .withSaturation(saturation)
-        .withLightness((low + high) / 2)
-        .toColor();
   }
 
   /// 无边框、无背景的内联输入样式

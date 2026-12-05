@@ -1764,6 +1764,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               // 拖动热区由卡片自身标出，文本区不参与拖动
               useHostDragHandles: true,
               dragCursor: _dragCursor,
+              // 缩放手柄跟随卡片强调色
+              resizeGripColor: settingGraphNodeResizeGripColor,
               // 右下角留给缩放控件，导航面板移到右上角
               minimap: settings.settingGraphMinimapEnabled
                   ? const MinimapConfig(
@@ -1890,6 +1892,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       portHoverColor: colorScheme.primary,
       portBorderColor: background,
       selectionColor: colorScheme.primary,
+      // 选框留在卡片外侧并保持缝隙，圆角随外扩同步放大以与卡片同心
+      selectionInset: 3,
+      selectionRadius: const Radius.circular(15),
       marqueeColor: colorScheme.primary,
     );
   }

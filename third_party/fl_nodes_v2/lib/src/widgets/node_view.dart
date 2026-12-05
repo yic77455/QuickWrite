@@ -220,6 +220,7 @@ class NodeView extends StatefulWidget {
     this.draggingCursor = SystemMouseCursors.grabbing,
     this.resizable = false,
     this.useHostDragHandles = false,
+    this.resizeGripColor,
     this.onResizeStart,
     this.onResizeUpdate,
     this.onResizeEnd,
@@ -229,6 +230,9 @@ class NodeView extends StatefulWidget {
   /// the minimap's grip, drawn the same so a person who has found one knows
   /// the other.
   static const double resizeGripSize = CornerGrip.size;
+
+  /// How far the grip sits from the bottom-right corner.
+  static const double resizeGripInset = 2;
 
   final GraphNode node;
   final NodeEditorTheme theme;
@@ -264,6 +268,9 @@ class NodeView extends StatefulWidget {
 
   /// Let the host's [NodeDragHandle] regions decide where a drag starts.
   final bool useHostDragHandles;
+
+  /// Colour of the resize grip, or the theme's selection colour when null.
+  final Color Function(GraphNode node)? resizeGripColor;
 
   /// The resize gesture, reported in global pixels the way a drag is.
   ///
@@ -305,8 +312,12 @@ class _NodeViewState extends State<NodeView> {
     if (!_resizable) return false;
     final height = _boxHeight;
     if (height == null) return false;
-    return localPosition.dx >= widget.node.width - NodeView.resizeGripSize &&
-        localPosition.dy >= height - NodeView.resizeGripSize;
+    return localPosition.dx >=
+            widget.node.width -
+                NodeView.resizeGripInset -
+                NodeView.resizeGripSize &&
+        localPosition.dy >=
+            height - NodeView.resizeGripInset - NodeView.resizeGripSize;
   }
 
   void _onContentSized(Size size) {
@@ -395,7 +406,11 @@ class _NodeViewState extends State<NodeView> {
       cursor: SystemMouseCursors.resizeUpLeftDownRight,
       hitTestBehavior: HitTestBehavior.translucent,
       child: state.isHovered || state.isSelected
-          ? CornerGrip(color: widget.theme.selectionColor)
+          ? CornerGrip(
+              color:
+                  widget.resizeGripColor?.call(widget.node) ??
+                  widget.theme.selectionColor,
+            )
           : const SizedBox.square(dimension: NodeView.resizeGripSize),
     );
     if (!widget.useHostDragHandles) return grip;
@@ -488,8 +503,8 @@ class _NodeViewState extends State<NodeView> {
                   // card is noise, a mark on the one under the pointer is a
                   // hint.
                   Positioned(
-                    right: 0,
-                    bottom: 0,
+                    right: NodeView.resizeGripInset,
+                    bottom: NodeView.resizeGripInset,
                     child: _buildResizeGrip(state),
                   ),
                 ],
