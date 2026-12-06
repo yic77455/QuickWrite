@@ -14,7 +14,6 @@ import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_outline_preview.dart';
-import 'setting_graph_perf_log.dart';
 import 'setting_graph_search.dart';
 import 'setting_graph_text_editor.dart';
 
@@ -106,11 +105,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   @override
   void initState() {
     super.initState();
-    SettingGraphPerfLog.event(
-      'card+ ${widget.node.type} ${widget.node.id} '
-      'preview=${widget.sourcePreview != null} '
-      'md=${widget.node.field<String>('contentMarkdown')?.length ?? 0}',
-    );
     _titleFocusNode.addListener(_handleTitleFocusChanged);
     _scheduleScrollToHit();
   }
@@ -203,9 +197,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
 
   @override
   void dispose() {
-    SettingGraphPerfLog.event(
-      'card- ${widget.node.type} ${widget.node.id}',
-    );
     if (_titleFocusNode.hasFocus) widget.onEditEnd?.call();
     _titleFocusNode.removeListener(_handleTitleFocusChanged);
     _titleController.dispose();
@@ -857,12 +848,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         cacheWidth: _imageDecodeWidth(context),
         width: double.infinity,
         fit: BoxFit.contain,
-        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-          if (frame == 0 && !wasSynchronouslyLoaded) {
-            SettingGraphPerfLog.event('image+ $path');
-          }
-          return child;
-        },
         errorBuilder: (context, error, stackTrace) => Center(
           child: Icon(
             Icons.broken_image_outlined,

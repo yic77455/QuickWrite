@@ -1,6 +1,7 @@
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/widgets.dart';
 import 'package:quick_write/core/utils/find_replace_target.dart';
+import 'package:quick_write/shared/markdown/markdown_search_mask.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 
@@ -237,11 +238,7 @@ class SettingGraphFindReplaceTarget implements FindReplaceTarget {
         nodeId: segment.nodeId,
         field: segment.field,
         keyword: keyword,
-        occurrence: _countOccurrencesBefore(
-          segment.text,
-          keyword,
-          localStart,
-        ),
+        occurrence: _countOccurrencesBefore(segment.text, keyword, localStart),
       ),
       SettingGraphSearchHitSource.findReplace,
     );
@@ -309,11 +306,12 @@ SettingGraphSearchContent buildSettingGraphSearchContent({
     final type = SettingGraphNodeType.fromValue(node.type);
     switch (type) {
       case SettingGraphNodeType.text:
-        // 直接按 Markdown 源文本查找与替换，不做纯文本投影
+        // 查找文本只保留可见文字，语法用零宽空格占位，偏移仍与源码一致
+        final String markdown = settingGraphNodeContentMarkdown(node);
         add(
           node.id,
           SettingGraphSearchField.textContent,
-          settingGraphNodeContentMarkdown(node),
+          maskMarkdownSyntaxForSearch(markdown),
         );
         break;
       case SettingGraphNodeType.chapter:

@@ -36,7 +36,6 @@ import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
 import 'setting_graph_node_sketch.dart';
-import 'setting_graph_perf_log.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_search.dart';
 import 'setting_graph_settings_card.dart';
@@ -189,7 +188,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   @override
   void initState() {
     super.initState();
-    SettingGraphPerfLog.attach();
     _controller = NodeEditorController(definitions: settingGraphDefinitions);
     _controller.snapToGrid = SettingsService.instance.settingGraphSnapToGrid;
     _minimapController = MinimapController();
@@ -220,7 +218,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   @override
   void dispose() {
-    SettingGraphPerfLog.detach();
     for (final GuideHandle handle in _guideHandles) {
       handle.dismiss();
     }

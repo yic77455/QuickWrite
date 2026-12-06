@@ -51,6 +51,11 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
   String? _measuredKeyword;
   bool _measureScheduled = false;
 
+  List<List<Rect>>? _cachedGroups;
+  String? _cachedGroupsKeyword;
+  double? _cachedGroupsWidth;
+  int _cachedGroupsRunCount = -1;
+
   List<MarkdownTextRun> get _runs => _result?.runs ?? const <MarkdownTextRun>[];
 
   @override
@@ -80,28 +85,30 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
 
     if (hasHighlight) _scheduleMeasure(keyword);
     // 高亮垫在文字下方；无高亮时保持同一结构，避免 GlobalKey 换位
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: _HighlightPainter(
-                rects: hasHighlight && _measuredKeyword == keyword
-                    ? _highlightRects
-                    : const <Rect>[],
-                currentRects: hasHighlight && _measuredKeyword == keyword
-                    ? _currentHighlightRects
-                    : const <Rect>[],
-                color: FindMatchHighlighter.getMatchColor(context),
-                currentColor: FindMatchHighlighter.getCurrentMatchColor(
-                  context,
-                ).withValues(alpha: 0.5),
+    return RepaintBoundary(
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _HighlightPainter(
+                  rects: hasHighlight && _measuredKeyword == keyword
+                      ? _highlightRects
+                      : const <Rect>[],
+                  currentRects: hasHighlight && _measuredKeyword == keyword
+                      ? _currentHighlightRects
+                      : const <Rect>[],
+                  color: FindMatchHighlighter.getMatchColor(context),
+                  currentColor: FindMatchHighlighter.getCurrentMatchColor(
+                    context,
+                  ).withValues(alpha: 0.5),
+                ),
               ),
             ),
           ),
-        ),
-        content,
-      ],
+          content,
+        ],
+      ),
     );
   }
 
@@ -163,6 +170,10 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
     }
 
     _disposeRecognizers();
+    _cachedGroups = null;
+    _cachedGroupsKeyword = null;
+    _cachedGroupsWidth = null;
+    _cachedGroupsRunCount = -1;
     if (_nodes == null || _nodesSource != widget.source) {
       _nodes = parseQwMarkdown(widget.source);
       _nodesSource = widget.source;
@@ -292,8 +303,18 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
     final RenderBox? root = context.findRenderObject() as RenderBox?;
     if (root == null || !root.attached) return const <List<Rect>>[];
 
+    final List<MarkdownTextRun> runs = _runs;
+    final double width = root.size.width;
+    final List<List<Rect>>? cached = _cachedGroups;
+    if (cached != null &&
+        _cachedGroupsKeyword == keyword &&
+        _cachedGroupsWidth == width &&
+        _cachedGroupsRunCount == runs.length) {
+      return cached;
+    }
+
     final List<List<Rect>> groups = <List<Rect>>[];
-    for (final MarkdownTextRun run in _runs) {
+    for (final MarkdownTextRun run in runs) {
       final RenderParagraph? paragraph = _paragraphOf(run);
       if (paragraph == null || !paragraph.attached) continue;
       final String text = run.text;
@@ -318,6 +339,10 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
         searchStart = index + keyword.length;
       }
     }
+    _cachedGroups = groups;
+    _cachedGroupsKeyword = keyword;
+    _cachedGroupsWidth = width;
+    _cachedGroupsRunCount = runs.length;
     return groups;
   }
 }
@@ -695,7 +720,7 @@ class _MarkdownRenderer {
     return _DetailsBlock(
       summary: summary,
       style: style,
-      child: Column(
+      buildChild: () => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: _buildGroupedChildren(inner),
@@ -1143,6 +1168,7 @@ class _MarkdownRenderer {
         child: Image.network(
           src,
           fit: BoxFit.contain,
+          cacheWidth: 640,
           errorBuilder:
               (BuildContext context, Object error, StackTrace? stack) {
                 return Text(
@@ -1569,12 +1595,12 @@ class _DetailsBlock extends StatefulWidget {
   const _DetailsBlock({
     required this.summary,
     required this.style,
-    required this.child,
+    required this.buildChild,
   });
 
   final String summary;
   final QwMarkdownStyle style;
-  final Widget child;
+  final Widget Function() buildChild;
 
   @override
   State<_DetailsBlock> createState() => _DetailsBlockState();
@@ -1582,12 +1608,14 @@ class _DetailsBlock extends StatefulWidget {
 
 class _DetailsBlockState extends State<_DetailsBlock> {
   bool _open = false;
+  Widget? _child;
 
   @override
   Widget build(BuildContext context) {
     final Color color =
         widget.style.bullet.color ??
         Theme.of(context).colorScheme.onSurfaceVariant;
+    if (_open) _child ??= widget.buildChild();
     return Padding(
       padding: EdgeInsets.only(bottom: widget.style.blockSpacing),
       child: Column(
@@ -1617,7 +1645,7 @@ class _DetailsBlockState extends State<_DetailsBlock> {
           if (_open)
             Padding(
               padding: const EdgeInsets.only(left: 4, top: 4),
-              child: widget.child,
+              child: _child,
             ),
         ],
       ),
