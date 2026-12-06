@@ -49,6 +49,8 @@ class SettingGraphNodeCard extends StatefulWidget {
     this.editable = true,
     this.editInDialog = false,
     this.onEditInDialog,
+    this.previewScrollOffset,
+    this.previewScrollVersion = 0,
     this.onUnlock,
   });
 
@@ -83,8 +85,14 @@ class SettingGraphNodeCard extends StatefulWidget {
   /// 为 true 时文本内容改为弹窗编辑
   final bool editInDialog;
 
-  /// 请求在弹窗中编辑文本内容
-  final VoidCallback? onEditInDialog;
+  /// 请求在弹窗中编辑文本内容，参数为点击处的源码偏移
+  final ValueChanged<int>? onEditInDialog;
+
+  /// 弹窗编辑结束后要回显的源码偏移
+  final int? previewScrollOffset;
+
+  /// 预览态定位请求版本号，递增即触发一次定位
+  final int previewScrollVersion;
 
   /// 点击卡片右上角的小锁解除锁定
   final VoidCallback? onUnlock;
@@ -110,6 +118,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   SettingGraphSearchHit? _bodyHit;
   bool _bodyEditable = true;
   bool _bodyEditInDialog = false;
+  int? _bodyPreviewScrollOffset;
+  int _bodyPreviewScrollVersion = 0;
   ColorScheme? _bodyScheme;
   int _bodyHistoryVersion = 0;
   SettingGraphTextSnapshot? _bodyRestore;
@@ -808,6 +818,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         identical(_bodyHit, widget.searchHit) &&
         _bodyEditable == widget.editable &&
         _bodyEditInDialog == widget.editInDialog &&
+        _bodyPreviewScrollOffset == widget.previewScrollOffset &&
+        _bodyPreviewScrollVersion == widget.previewScrollVersion &&
         _bodyScheme == scheme &&
         _bodyHistoryVersion == widget.historyVersion &&
         identical(_bodyRestore, widget.restoreState)) {
@@ -818,6 +830,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     _bodyHit = widget.searchHit;
     _bodyEditable = widget.editable;
     _bodyEditInDialog = widget.editInDialog;
+    _bodyPreviewScrollOffset = widget.previewScrollOffset;
+    _bodyPreviewScrollVersion = widget.previewScrollVersion;
     _bodyScheme = scheme;
     _bodyHistoryVersion = widget.historyVersion;
     _bodyRestore = widget.restoreState;
@@ -860,6 +874,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             editable: widget.editable,
             editInDialog: widget.editInDialog,
             onEditInDialog: widget.onEditInDialog,
+            previewScrollOffset: widget.previewScrollOffset,
+            previewScrollVersion: widget.previewScrollVersion,
           ),
         ),
       );

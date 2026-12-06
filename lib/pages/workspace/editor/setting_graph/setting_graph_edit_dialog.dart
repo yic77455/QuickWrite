@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/clean_scroll.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'setting_graph_text_editor.dart';
 
@@ -11,6 +12,8 @@ Future<void> showSettingGraphEditDialog({
   required ValueChanged<String> onChanged,
   String hintText = '输入文本内容',
   bool markdown = true,
+  int? initialOffset,
+  ValueChanged<int>? onClosed,
 }) {
   return showDialogBase<void>(
     context: context,
@@ -22,6 +25,8 @@ Future<void> showSettingGraphEditDialog({
       initialText: initialText,
       hintText: hintText,
       markdown: markdown,
+      initialOffset: initialOffset,
+      onClosed: onClosed,
       onChanged: onChanged,
     ),
   );
@@ -32,12 +37,20 @@ class _SettingGraphEditDialogContent extends StatefulWidget {
     required this.initialText,
     required this.hintText,
     required this.markdown,
+    required this.initialOffset,
+    required this.onClosed,
     required this.onChanged,
   });
 
   final String initialText;
   final String hintText;
   final bool markdown;
+
+  /// 打开时光标所在的源码偏移，为空时定位到开头
+  final int? initialOffset;
+
+  /// 关闭时回传光标偏移，供预览态定位
+  final ValueChanged<int>? onClosed;
   final ValueChanged<String> onChanged;
 
   @override
@@ -52,6 +65,7 @@ class _SettingGraphEditDialogContentState
   late final TextEditingController _controller;
   final FocusNode _focusNode = FocusNode(debugLabel: 'SettingGraphEditDialog');
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _editKey = GlobalKey();
   final SettingGraphTextUndoManager _undoManager =
       SettingGraphTextUndoManager();
   late SettingGraphTextSnapshot _snapshot;
@@ -60,10 +74,12 @@ class _SettingGraphEditDialogContentState
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.initialText);
-    final TextSelection selection = TextSelection.collapsed(
-      offset: widget.initialText.length,
+    final int caret = (widget.initialOffset ?? 0).clamp(
+      0,
+      widget.initialText.length,
     );
+    _controller = TextEditingController(text: widget.initialText);
+    final TextSelection selection = TextSelection.collapsed(offset: caret);
     _controller.selection = selection;
     _snapshot = SettingGraphTextSnapshot(
       text: widget.initialText,
@@ -71,10 +87,29 @@ class _SettingGraphEditDialogContentState
     );
     _controller.addListener(_handleControllerChanged);
     _focusNode.onKeyEvent = _handleKeyEvent;
+    if (widget.initialOffset != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        // 等输入框完成聚焦与布局后再把光标所在行移到视口中间
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          centerSettingGraphCaret(
+            editKey: _editKey,
+            scroll: _scrollController,
+            caret: caret,
+          );
+        });
+      });
+    }
   }
 
   @override
   void dispose() {
+    final TextSelection selection = _controller.selection;
+    final int caret = selection.isValid
+        ? selection.extentOffset
+        : _controller.text.length;
+    widget.onClosed?.call(caret);
     _scrollController.dispose();
     _focusNode.dispose();
     _controller.removeListener(_handleControllerChanged);
@@ -153,14 +188,18 @@ class _SettingGraphEditDialogContentState
     return Padding(
       // 右侧只留出滚动条区域，文本宽度与无滚动条时一致
       padding: const EdgeInsets.fromLTRB(20, 4, 4, 20),
-      child: MediaQuery(
-        // 不继承安全区，滚动条轨道才能贴满上下
-        data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero),
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        removeBottom: true,
+        removeLeft: true,
+        removeRight: true,
         child: Scrollbar(
           controller: _scrollController,
-          thickness: 5,
-          radius: const Radius.circular(3),
-          // 屏蔽输入框自带的滚动条与边界发光，只保留这里的滚动条
+          thickness: editorScrollbarThickness,
+          radius: Radius.circular(editorScrollbarThickness / 2),
+          // 移动端默认把滚动条当作纯指示器，显式开启拖动交互
+          interactive: PlatformCapabilities.isMobile ? true : null,
           child: ScrollConfiguration(
             behavior: CleanEditorScrollBehavior(),
             child: Row(
@@ -168,6 +207,7 @@ class _SettingGraphEditDialogContentState
               children: [
                 Expanded(
                   child: SettingGraphEditField(
+                    editKey: _editKey,
                     controller: _controller,
                     focusNode: _focusNode,
                     scrollController: _scrollController,

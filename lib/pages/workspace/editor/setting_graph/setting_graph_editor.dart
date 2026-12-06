@@ -305,6 +305,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   /// 待下发的文本恢复状态
   final Map<String, SettingGraphTextSnapshot> _textRestore = {};
 
+  /// 弹窗编辑结束后待回显的预览位置
+  final Map<String, int> _previewScrollOffsets = {};
+
+  /// 预览定位请求版本号，递增即触发卡片重新定位
+  int _previewScrollVersion = 0;
+
   /// 历史变化后递增，强制卡片内输入框同步节点数据
   int _historyVersion = 0;
 
@@ -729,7 +735,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   /// 打开文本卡片的弹窗编辑，关闭后统一提交为一条历史记录
-  Future<void> _openTextEditDialog(GraphNode node) async {
+  Future<void> _openTextEditDialog(GraphNode node, int sourceOffset) async {
     if (_editDialogOpen || _isBatchSelectionMode) return;
     _editDialogOpen = true;
     _controller.selection.selectNode(node.id);
@@ -739,6 +745,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         context: context,
         title: '编辑文本',
         initialText: settingGraphNodeContentMarkdown(node),
+        initialOffset: sourceOffset,
+        onClosed: (caret) => _requestPreviewScroll(node.id, caret),
         onChanged: (markdown) {
           final GraphNode? current = _controller.graph.nodes[node.id];
           if (current != null) _updateTextContent(current, markdown);
@@ -748,6 +756,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       _editDialogOpen = false;
       _endNodeEdit();
     }
+  }
+
+  /// 弹窗关闭后让卡片预览定位到结束编辑时的光标处
+  void _requestPreviewScroll(String nodeId, int offset) {
+    if (!mounted) return;
+    _previewScrollOffsets[nodeId] = offset;
+    _previewScrollVersion++;
+    setState(() {});
   }
 
   /// 打开注释的弹窗编辑
@@ -2868,7 +2884,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         editInDialog:
             PlatformCapabilities.isMobile &&
             SettingsService.instance.settingGraphEditInDialog,
-        onEditInDialog: () => unawaited(_openTextEditDialog(node)),
+        onEditInDialog: (offset) => unawaited(_openTextEditDialog(node, offset)),
+        previewScrollOffset: _previewScrollOffsets[node.id],
+        previewScrollVersion: _previewScrollVersion,
         onUnlock: () => _setNodesLocked(<String>[node.id], false),
       ),
     );

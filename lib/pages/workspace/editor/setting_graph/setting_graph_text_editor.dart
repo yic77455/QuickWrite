@@ -402,6 +402,39 @@ class SettingGraphEditField extends StatelessWidget {
   }
 }
 
+/// 让 [caret] 所在行尽量落在滚动视口中间
+void centerSettingGraphCaret({
+  required GlobalKey editKey,
+  required ScrollController scroll,
+  required int caret,
+}) {
+  if (!scroll.hasClients) return;
+  final BuildContext? editContext = editKey.currentContext;
+  if (editContext == null) return;
+  final RenderBox? root = editContext.findRenderObject() as RenderBox?;
+  if (root == null) return;
+  final RenderEditable? editable = findSettingGraphRenderEditable(root);
+  if (editable == null) return;
+
+  final Rect caretRect = editable.getLocalRectForCaret(
+    TextPosition(offset: caret),
+  );
+  // getLocalRectForCaret 已含绘制偏移，需补回当前滚动量才是内容坐标
+  final double viewport = scroll.position.viewportDimension;
+  final double target = scroll.offset + caretRect.center.dy - viewport / 2;
+  scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
+}
+
+/// 在控件子树中查找文本渲染对象
+RenderEditable? findSettingGraphRenderEditable(RenderObject node) {
+  if (node is RenderEditable) return node;
+  RenderEditable? found;
+  node.visitChildren((RenderObject child) {
+    found ??= findSettingGraphRenderEditable(child);
+  });
+  return found;
+}
+
 /// 文本卡片：编辑态显示 Markdown 原文，非编辑态显示带样式的预览
 class SettingGraphTextContent extends StatefulWidget {
   const SettingGraphTextContent({
@@ -423,6 +456,8 @@ class SettingGraphTextContent extends StatefulWidget {
     this.editable = true,
     this.editInDialog = false,
     this.onEditInDialog,
+    this.previewScrollOffset,
+    this.previewScrollVersion = 0,
   });
 
   final GraphNode node;
@@ -449,8 +484,14 @@ class SettingGraphTextContent extends StatefulWidget {
   /// 为 true 时不进入内联编辑，所有编辑入口改为弹窗
   final bool editInDialog;
 
-  /// 请求在弹窗中编辑内容
-  final VoidCallback? onEditInDialog;
+  /// 请求在弹窗中编辑内容，参数为预览态点击处的源码偏移
+  final ValueChanged<int>? onEditInDialog;
+
+  /// 弹窗编辑结束后要回显的源码偏移
+  final int? previewScrollOffset;
+
+  /// 预览态定位请求版本号，递增即触发一次定位
+  final int previewScrollVersion;
 
   @override
   State<SettingGraphTextContent> createState() =>
@@ -500,6 +541,15 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   @override
   void didUpdateWidget(covariant SettingGraphTextContent oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.previewScrollVersion != oldWidget.previewScrollVersion) {
+      final int? offset = widget.previewScrollOffset;
+      if (offset != null && !_isEditing) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _isEditing) return;
+          _scrollToSourceOffset(offset);
+        });
+      }
+    }
     final bool hitChanged = !identical(widget.searchHit, oldWidget.searchHit);
     final SettingGraphTextSnapshot? restore = widget.restoreState;
     if (restore != null && !identical(restore, oldWidget.restoreState)) {
@@ -635,7 +685,11 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   void _startEditingAt(int? offset) {
     if (!widget.editable || _isEditing) return;
     if (widget.editInDialog) {
-      widget.onEditInDialog?.call();
+      final int caret = (offset ?? _lastSelection.baseOffset).clamp(
+        0,
+        _controller.text.length,
+      );
+      widget.onEditInDialog?.call(caret);
       return;
     }
     setState(() => _isEditing = true);
@@ -658,32 +712,11 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
 
   /// 让光标所在行尽量落在视口中间
   void _centerCaretInViewport(int caret) {
-    final ScrollController scroll = widget.scrollController;
-    if (!scroll.hasClients) return;
-    final BuildContext? editContext = _editKey.currentContext;
-    if (editContext == null) return;
-    final RenderBox? root = editContext.findRenderObject() as RenderBox?;
-    if (root == null) return;
-    final RenderEditable? editable = _findRenderEditable(root);
-    if (editable == null) return;
-
-    final Rect caretRect = editable.getLocalRectForCaret(
-      TextPosition(offset: caret),
+    centerSettingGraphCaret(
+      editKey: _editKey,
+      scroll: widget.scrollController,
+      caret: caret,
     );
-    // getLocalRectForCaret 已含绘制偏移，需补回当前滚动量才是内容坐标
-    final double viewport = scroll.position.viewportDimension;
-    final double target = scroll.offset + caretRect.center.dy - viewport / 2;
-    final double max = scroll.position.maxScrollExtent;
-    scroll.jumpTo(target.clamp(0.0, max));
-  }
-
-  RenderEditable? _findRenderEditable(RenderObject node) {
-    if (node is RenderEditable) return node;
-    RenderEditable? found;
-    node.visitChildren((RenderObject child) {
-      found ??= _findRenderEditable(child);
-    });
-    return found;
   }
 
   /// 在预览文本中高亮关键词，并滚动到首次出现处
