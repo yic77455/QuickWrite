@@ -696,9 +696,25 @@ class NodeEditorState extends State<NodeEditor>
     if (_viewport.scale < _theme.portMinScale) return null;
     final double radius =
         widget.portHitRadius != null
-            ? widget.portHitRadius! / _viewport.scale
+            ? _touchPortHitRadius() / _viewport.scale
             : _theme.portHitRadius;
     return _controller.layout.portAt(scenePoint, radius: radius);
+  }
+
+  /// 触摸热区的屏幕半径：缩放越小台阶越小，但不小于锚点实际绘制的大小。
+  double _touchPortHitRadius() {
+    final double base = widget.portHitRadius!;
+    final double scale = _viewport.scale;
+    final double factor = scale >= 1.0
+        ? 1.0
+        : scale >= 0.75
+        ? 0.85
+        : scale >= 0.55
+        ? 0.7
+        : scale >= 0.4
+        ? 0.55
+        : 0.45;
+    return math.max(base * factor, _theme.portRadius * scale);
   }
 
   GraphNode? _nodeAt(Offset scenePoint) =>
@@ -1773,6 +1789,11 @@ class NodeEditorState extends State<NodeEditor>
   void _handleTouchMove(PointerMoveEvent event) {
     if (!_touches.containsKey(event.pointer)) return;
     _touches[event.pointer] = event.localPosition;
+    // 长按移动锚点由原始触摸事件驱动：卡片内的子控件可能吞掉拖动识别器
+    if (_movingPort != null && event.pointer == _movingPortPointer) {
+      _dragTo(event.localPosition);
+      return;
+    }
     _updatePortLongPress(event.localPosition);
     final pinch = _pinch;
     if (pinch == null) return;
@@ -2932,18 +2953,21 @@ class NodeEditorState extends State<NodeEditor>
     if (drawn.isNotEmpty) _nodesMounted = true;
 
     final visible = viewport.visibleSceneRect(size);
-    return ClipRect(
-      child: OverflowBox(
-        alignment: Alignment.topLeft,
-        maxWidth: double.infinity,
-        maxHeight: double.infinity,
-        child: Transform.scale(
-          scale: viewport.scale,
+    return NodePortHoverScope(
+      hovered: _hoveredPort != null,
+      child: ClipRect(
+        child: OverflowBox(
           alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: visible.width,
-            height: visible.height,
-            child: Stack(clipBehavior: Clip.none, children: children),
+          maxWidth: double.infinity,
+          maxHeight: double.infinity,
+          child: Transform.scale(
+            scale: viewport.scale,
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: visible.width,
+              height: visible.height,
+              child: Stack(clipBehavior: Clip.none, children: children),
+            ),
           ),
         ),
       ),

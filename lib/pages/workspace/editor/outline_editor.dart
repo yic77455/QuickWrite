@@ -304,6 +304,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 位于底边距之下，随内容一起参与滚动，定位列表末尾节点时需从可滚动范围中扣除。
   double _bottomHintReserved = 0;
 
+  /// 底部提示胶囊的实测高度
+  double _bottomHintMeasuredHeight = 0;
+
   // ================= 选区状态 =================
 
   /// 当前选中的节点ID集合（多节点选区）
@@ -522,9 +525,6 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 值从 1 收敛到 0 表示子节点收进圆点，从 0 增长到 1 表示子节点从圆点展开；
   /// 动画结束后移除对应控制器，节点重新按展开状态直接渲染
   final Map<String, AnimationController> _foldAnimations = {};
-
-  /// 底部快捷键提示的高度（为滚动列表预留底部内边距，避免末节点被浮动提示遮挡）
-  double _bottomHintHeight = 0;
 
   /// 是否正在唤起右键菜单（防止 focusNode 获得焦点时清除选区）
   bool _isContextMenuOpening = false;
@@ -9518,22 +9518,24 @@ class OutlineEditorState extends State<OutlineEditor>
                     },
                   ),
                 // 底部快捷键提示：仅桌面端且设置中开启时显示
-                // 移动端没有物理键盘，隐藏提示，底部预留高度保持为 0
                 if (!PlatformCapabilities.isMobile && SettingsService.instance.outlineBottomHintEnabled)
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: MeasureSize(
-                      onSizeChanged: (size) {
-                        if (mounted && size.height != _bottomHintHeight) {
-                          setState(() => _bottomHintHeight = size.height);
-                        }
-                      },
-                      child: OutlineEditorBottomHint(
-                        colorScheme: colorScheme,
-                        // 点击关闭按钮时关闭快捷键提示，与设置面板中的开关保持同步
-                        onClose: () => SettingsService.instance.updateOutlineBottomHintEnabled(false),
-                      ),
-                    ),
+                  EditorBottomHintOverlay(
+                    colorScheme: colorScheme,
+                    // 点击关闭按钮时关闭快捷键提示，与设置面板中的开关保持同步
+                    onClose: () => SettingsService.instance.updateOutlineBottomHintEnabled(false),
+                    onHeightChanged: (height) {
+                      if (mounted && height > 0 && height != _bottomHintMeasuredHeight) {
+                        setState(() => _bottomHintMeasuredHeight = height);
+                      }
+                    },
+                    hints: const [
+                      '{Enter}新建同级',
+                      '{Tab}缩进',
+                      '{Shift+Tab}反缩进',
+                      '{Ctrl+Enter}完成',
+                      '{↑↓}切换节点',
+                      '{Ctrl+A}全选',
+                    ],
                   ),
                 _buildShortcutPanel(colorScheme, editorAreaColor),
               ],
@@ -9706,9 +9708,11 @@ class OutlineEditorState extends State<OutlineEditor>
     final double bottomPadding = marginBasisHeight * (settings.outlineBottomMargin / 100);
     // 记录底边距，供聚焦、定位节点时作为底部安全间距使用
     _bottomContentPadding = bottomPadding;
-    // 底部快捷键提示的预留高度：提示关闭或移动端不显示时不预留
+    // 浮动提示胶囊的避让高度：换行后按实测高度增加，提示关闭时不预留
     final double bottomHintHeight = (!PlatformCapabilities.isMobile && settings.outlineBottomHintEnabled)
-        ? _bottomHintHeight
+        ? (_bottomHintMeasuredHeight > 0
+            ? EditorBottomHint.reservedHeightFor(_bottomHintMeasuredHeight)
+            : EditorBottomHint.reservedHeight)
         : 0.0;
     // 记录进入滚动内容的底部预留高度，供列表末尾节点的定位使用
     _bottomHintReserved = bottomHintHeight;

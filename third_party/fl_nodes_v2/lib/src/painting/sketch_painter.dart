@@ -204,14 +204,17 @@ class SketchPainter extends CustomPainter {
     // and each has to stay visible however far out the canvas is.
     for (final (node, sketch) in outlined) {
       final box = node.position & sketch.size;
+      final radius =
+          theme.selectionRadiusFor?.call(node) ?? theme.selectionRadius;
       if (sketch.sketch.halo case final Color halo) {
-        _ring(canvas, box, halo, gap: 2, width: 3);
+        _ring(canvas, box, halo, radius: radius, gap: 2, width: 3);
       }
       if (selected.contains(node.id)) {
         _ring(
           canvas,
           box,
           theme.selectionColor,
+          radius: radius,
           gap: theme.selectionInset,
           width: theme.selectionWidth,
         );
@@ -220,6 +223,7 @@ class SketchPainter extends CustomPainter {
           canvas,
           box,
           theme.pendingConnectionColor,
+          radius: radius,
           gap: theme.selectionInset,
           width: theme.selectionWidth,
         );
@@ -276,13 +280,14 @@ class SketchPainter extends CustomPainter {
     Canvas canvas,
     Rect box,
     Color color, {
+    required Radius radius,
     required double gap,
     required double width,
   }) {
     final stroke = math.max(width, 1.5 / scale);
     final out = math.max(gap, 1.5 / scale) + stroke / 2;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(box.inflate(out), theme.selectionRadius),
+      RRect.fromRectAndRadius(box.inflate(out), radius),
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../geometry/connection_path.dart' show ConnectionStyle;
+import '../model/graph_node.dart' show GraphNode;
 import '../model/node_port.dart' show PortKind;
 import '../painting/port_shape.dart' show PortShape;
 
@@ -45,6 +46,7 @@ class NodeEditorTheme {
     this.waypointHitRadius = 9,
     this.selectionWidth = 2,
     this.selectionRadius = const Radius.circular(10),
+    this.selectionRadiusFor,
     this.selectionInset = 3,
     this.minScale = 0.15,
     this.maxScale = 3.0,
@@ -210,6 +212,10 @@ class NodeEditorTheme {
   final double selectionWidth;
   final Radius selectionRadius;
 
+  /// 按节点取选框圆角，null 时统一用 [selectionRadius]；供圆角各异的节点
+  /// （如注释卡片）让选框与卡片同心。
+  final Radius Function(GraphNode node)? selectionRadiusFor;
+
   /// How far the selection outline sits outside the node's bounds.
   final double selectionInset;
 
@@ -283,6 +289,7 @@ class NodeEditorTheme {
     Color? selectionColor,
     double? selectionWidth,
     Radius? selectionRadius,
+    Radius Function(GraphNode node)? selectionRadiusFor,
     Color? scrimColor,
     double? scrimOpacity,
     double? emphasisInset,
@@ -338,6 +345,7 @@ class NodeEditorTheme {
       selectionColor: selectionColor ?? this.selectionColor,
       selectionWidth: selectionWidth ?? this.selectionWidth,
       selectionRadius: selectionRadius ?? this.selectionRadius,
+      selectionRadiusFor: selectionRadiusFor ?? this.selectionRadiusFor,
       scrimColor: scrimColor ?? this.scrimColor,
       scrimOpacity: scrimOpacity ?? this.scrimOpacity,
       emphasisInset: emphasisInset ?? this.emphasisInset,
@@ -387,6 +395,7 @@ class NodeEditorTheme {
     selectionColor,
     selectionWidth,
     selectionRadius,
+    selectionRadiusFor,
     scrimColor,
     scrimOpacity,
     emphasisInset,

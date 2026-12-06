@@ -14,6 +14,7 @@ import 'package:quick_write/pages/workspace/editor/utils/outline_text_style.dart
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/shared/widgets/toolbar_button.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
 /// 右键菜单中格式按钮行的紧凑内边距。
@@ -544,104 +545,185 @@ class OutlineTopicTitleLabel extends StatelessWidget {
   }
 }
 
-/// 大纲编辑器底部快捷键提示
+/// 编辑区底部浮动快捷键提示胶囊
 ///
-/// 展示常用快捷键及其功能说明；鼠标悬停在提示面板上时，面板右上角显示关闭按钮
-class OutlineEditorBottomHint extends StatefulWidget {
-  /// 颜色方案
-  final ColorScheme colorScheme;
+/// 大纲、思维导图与设定图谱共用；{按键} 会渲染为键帽，悬停时显示关闭按钮。
+class EditorBottomHint extends StatefulWidget {
+  /// 胶囊距容器底边的距离
+  static const double bottomSpacing = 18;
 
-  /// 关闭提示回调
+  /// 胶囊与缩放控件之间的间距
+  static const double zoomGap = 4;
+
+  /// 未测量前的默认避让高度
+  static const double reservedHeight = 56;
+
+  /// 按实际胶囊高度计算避让高度
+  static double reservedHeightFor(double capsuleHeight) =>
+      capsuleHeight + bottomSpacing + zoomGap;
+
+  final ColorScheme colorScheme;
   final VoidCallback onClose;
 
-  /// 提示条目，字符串中的 {按键} 会渲染为按键徽标；为空时使用大纲默认提示
-  final List<String>? hints;
+  /// 提示条目，字符串中的 {按键} 渲染为键帽
+  final List<String> hints;
 
-  const OutlineEditorBottomHint({
+  /// 胶囊高度变化回调，供编辑器更新底部避让
+  final ValueChanged<double>? onHeightChanged;
+
+  const EditorBottomHint({
     super.key,
     required this.colorScheme,
     required this.onClose,
-    this.hints,
+    required this.hints,
+    this.onHeightChanged,
   });
 
   @override
-  State<OutlineEditorBottomHint> createState() => _OutlineEditorBottomHintState();
+  State<EditorBottomHint> createState() => _EditorBottomHintState();
 }
 
-class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
-  /// 鼠标是否位于提示面板内
+/// 将提示胶囊放到 Stack 底部并水平居中
+class EditorBottomHintOverlay extends StatelessWidget {
+  final ColorScheme colorScheme;
+  final VoidCallback onClose;
+  final List<String> hints;
+  final ValueChanged<double>? onHeightChanged;
+
+  const EditorBottomHintOverlay({
+    super.key,
+    required this.colorScheme,
+    required this.onClose,
+    required this.hints,
+    this.onHeightChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Padding(
+        padding: const EdgeInsets.only(
+          left: 16,
+          right: 16,
+          bottom: EditorBottomHint.bottomSpacing,
+        ),
+        child: EditorBottomHint(
+          colorScheme: colorScheme,
+          onClose: onClose,
+          hints: hints,
+          onHeightChanged: onHeightChanged,
+        ),
+      ),
+    );
+  }
+}
+
+class _EditorBottomHintState extends State<EditorBottomHint> {
   bool _isHovered = false;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = widget.colorScheme;
-    final List<String> hints = widget.hints ?? const [
-      '{Enter}新建同级',
-      '{Tab}缩进',
-      '{Shift+Tab}反缩进',
-      '{Ctrl+Enter}完成',
-      '{↑↓}切换节点',
-      '{Ctrl+A}全选',
-    ];
+    final hints = widget.hints;
 
-    return MouseRegion(
-      // 面板拦截鼠标事件，避免点击提示面板时误触下方的编辑器
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      // 关闭按钮叠放在提示面板之上，使其贴合面板右上角
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerLow,
-              border: Border(top: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.3))),
+    final Widget closeButton = IgnorePointer(
+      ignoring: !_isHovered,
+      child: AnimatedOpacity(
+        opacity: _isHovered ? 0.8 : 0.0,
+        duration: const Duration(milliseconds: 120),
+        child: _buildCloseButton(),
+      ),
+    );
+
+    return MeasureSize(
+      onSizeChanged: (size) => widget.onHeightChanged?.call(size.height),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _isHovered = true),
+        onExit: (_) => setState(() => _isHovered = false),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 7, 10, 7),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.45)),
+          boxShadow: [
+            BoxShadow(
+              color: colorScheme.shadow.withValues(alpha: 0.08),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
-            child: Wrap(
-              spacing: 16,
-              runSpacing: 4,
-              children: [
-                for (final hint in hints) _buildShortcutHint(hint, colorScheme),
-              ],
-            ),
+          ],
           ),
-          // 关闭按钮：仅悬停时显示并响应点击，叠放在面板右上角
-          Positioned(
-            top: 3,
-            right: 4,
-            child: IgnorePointer(
-              ignoring: !_isHovered,
-              child: AnimatedOpacity(
-                opacity: _isHovered ? 0.8 : 0.0,
-                duration: const Duration(milliseconds: 120),
-                child: _buildCloseButton(),
-              ),
-            ),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 6,
+            children: [
+              for (int i = 0; i < hints.length; i++)
+                _buildHintItem(
+                  hints[i],
+                  index: i,
+                  colorScheme: colorScheme,
+                  trailing: i == hints.length - 1 ? closeButton : null,
+                ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  /// 构建面板右上角的关闭按钮：半透明圆形底衬 + 关闭图标
+  Widget _buildHintItem(
+    String desc, {
+    required int index,
+    required ColorScheme colorScheme,
+    Widget? trailing,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        if (index > 0) _buildSeparator(colorScheme),
+        _buildShortcutHint(desc, colorScheme),
+        if (trailing != null) ...[
+          const SizedBox(width: 6),
+          trailing,
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSeparator(ColorScheme colorScheme) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Container(
+        width: 3,
+        height: 3,
+        decoration: BoxDecoration(
+          color: colorScheme.outlineVariant,
+          shape: BoxShape.circle,
+        ),
+      ),
+    );
+  }
+
   Widget _buildCloseButton() {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onClose,
       child: Container(
-        width: 20,
-        height: 20,
+        width: 16,
+        height: 16,
         decoration: BoxDecoration(
           color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.12),
           shape: BoxShape.circle,
         ),
-        child: Icon(Icons.close_rounded, size: 14, color: widget.colorScheme.onSurfaceVariant),
+        child: Icon(Icons.close_rounded, size: 12, color: widget.colorScheme.onSurfaceVariant),
       ),
     );
   }
 
-  /// 构建单个快捷键提示，字符串中的 {按键} 会渲染为按键徽标
   Widget _buildShortcutHint(String desc, ColorScheme colorScheme) {
     final List<Widget> children = [];
     final RegExp marker = RegExp(r'\{([^}]+)\}');
@@ -651,7 +733,6 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
         children.add(_buildHintText(desc.substring(cursor, match.start), colorScheme));
       }
       children.add(_buildKeyBadge(formatShortcutKeys(match.group(1)!), colorScheme));
-      // 开头的按键与后面的说明之间留出间距
       if (match.start == 0 && match.end < desc.length) {
         children.add(const SizedBox(width: 4));
       }
@@ -667,26 +748,263 @@ class _OutlineEditorBottomHintState extends State<OutlineEditorBottomHint> {
     );
   }
 
-  /// 构建提示中的说明文字
   Widget _buildHintText(String text, ColorScheme colorScheme) {
     return Text(
       text,
-      style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7)),
+      style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.75)),
     );
   }
 
-  /// 构建按键徽标
   Widget _buildKeyBadge(String key, ColorScheme colorScheme) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(3),
-        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.7)),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withValues(alpha: 0.12),
+            blurRadius: 1,
+            offset: const Offset(0, 1),
+          ),
+        ],
       ),
       child: Text(
         key,
-        style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant, fontFamily: 'monospace'),
+        style: TextStyle(
+          fontSize: 11,
+          height: 1.1,
+          fontWeight: FontWeight.w600,
+          fontFamily: 'monospace',
+          color: colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
+/// 画布右下浮层的布局参数
+///
+/// 所有间距与避让计算集中在此，组件内部只负责自身外观与交互。
+class CanvasControlLayout {
+  /// 无底部栏时缩放控件距容器底边的距离
+  static const double edgeInset = 16;
+
+  /// 桌面端距右侧距离
+  static const double desktopRightInset = 24;
+
+  /// 移动端距右侧距离
+  static const double mobileRightInset = 10;
+
+  /// 缩放控件高度
+  static const double zoomHeight = 42;
+
+  /// 粘贴按钮与缩放控件的间距
+  static const double pasteGap = 12;
+
+  /// 移动端一级快捷栏占用的底部高度
+  static const double mobileBarOccupancy = 62;
+
+  /// 移动端二级面板占用的底部高度：一级栏 + 面板 42 + 间距 8
+  static const double mobilePanelOccupancy = mobileBarOccupancy + 50;
+
+  /// 解析当前底部占用高度；桌面与移动端的条件在此统一，避免两边判定不一致
+  static double occupancy({
+    required bool isMobile,
+    required bool showDesktopHint,
+    required double desktopHintOccupancy,
+    required bool secondaryPanelVisible,
+    required bool mobileBarVisible,
+  }) {
+    if (isMobile) {
+      if (secondaryPanelVisible) return mobilePanelOccupancy;
+      if (mobileBarVisible) return mobileBarOccupancy;
+      return 0;
+    }
+    return showDesktopHint ? desktopHintOccupancy : 0;
+  }
+
+  /// 缩放控件的 bottom 偏移
+  static double zoomBottom(double occupancy) =>
+      occupancy > 0 ? occupancy : edgeInset;
+
+  /// 粘贴按钮的 bottom 偏移
+  static double pasteBottom(double zoomBottom) =>
+      zoomBottom + zoomHeight + pasteGap;
+}
+
+/// 画布缩放控件：分段胶囊容器 + 圆形悬停底色 + 按压缩放
+class CanvasZoomControls extends StatelessWidget {
+  final ColorScheme colorScheme;
+  final VoidCallback onZoomOut;
+  final VoidCallback onZoomIn;
+  final VoidCallback onReset;
+  final VoidCallback onFit;
+
+  const CanvasZoomControls({
+    super.key,
+    required this.colorScheme,
+    required this.onZoomOut,
+    required this.onZoomIn,
+    required this.onReset,
+    required this.onFit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: CanvasControlLayout.zoomHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.4)),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withValues(alpha: 0.08),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildButton(Icons.remove_rounded, '缩小', onZoomOut),
+          _buildButton(Icons.add_rounded, '放大', onZoomIn),
+          _buildDivider(),
+          _buildButton(MaterialIcons.view_real_size, '原始比例', onReset),
+          _buildButton(Icons.center_focus_strong_outlined, '适应画布', onFit),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildButton(IconData icon, String tooltip, VoidCallback onTap) {
+    bool hovered = false;
+    return StatefulBuilder(
+      builder: (context, setState) => MouseRegion(
+        onEnter: (_) => setState(() => hovered = true),
+        onExit: (_) => setState(() => hovered = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: hovered ? colorScheme.onSurface.withValues(alpha: 0.07) : Colors.transparent,
+            shape: BoxShape.circle,
+          ),
+          child: PressScaleIconButton(
+            icon: icon,
+            tooltip: tooltip,
+            onPressed: onTap,
+            size: 34,
+            iconSize: 18,
+            pressedScale: 0.9,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDivider() {
+    return Container(
+      width: 1,
+      height: 16,
+      margin: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(1),
+      ),
+    );
+  }
+}
+
+/// 画布右下浮层栈：统一缩放控件与粘贴按钮的位置、对齐和间距
+class CanvasControlStack extends StatelessWidget {
+  final ColorScheme colorScheme;
+  final double bottomOccupancy;
+  final bool pasteVisible;
+  final VoidCallback? onPaste;
+  final String pasteTooltip;
+  final VoidCallback onZoomOut;
+  final VoidCallback onZoomIn;
+  final VoidCallback onReset;
+  final VoidCallback onFit;
+
+  const CanvasControlStack({
+    super.key,
+    required this.colorScheme,
+    required this.bottomOccupancy,
+    required this.pasteVisible,
+    required this.onPaste,
+    required this.pasteTooltip,
+    required this.onZoomOut,
+    required this.onZoomIn,
+    required this.onReset,
+    required this.onFit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final double rightInset = PlatformCapabilities.isMobile
+        ? CanvasControlLayout.mobileRightInset
+        : CanvasControlLayout.desktopRightInset;
+    final double zoomBottom = CanvasControlLayout.zoomBottom(bottomOccupancy);
+
+    return Stack(
+      children: [
+        if (pasteVisible && onPaste != null)
+          Positioned(
+            right: rightInset,
+            bottom: CanvasControlLayout.pasteBottom(zoomBottom),
+            child: _buildPasteButton(),
+          ),
+        Positioned(
+          right: rightInset,
+          bottom: zoomBottom,
+          child: CanvasZoomControls(
+            colorScheme: colorScheme,
+            onZoomOut: onZoomOut,
+            onZoomIn: onZoomIn,
+            onReset: onReset,
+            onFit: onFit,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPasteButton() {
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.95),
+        shape: BoxShape.circle,
+        border: Border.all(color: colorScheme.outlineVariant.withValues(alpha: 0.4)),
+        boxShadow: [
+          BoxShadow(
+            color: colorScheme.shadow.withValues(alpha: 0.08),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Tooltip(
+        message: pasteTooltip,
+        child: InkWell(
+          onTap: onPaste,
+          canRequestFocus: false,
+          customBorder: const CircleBorder(),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Icon(
+              Icons.paste_rounded,
+              size: 18,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }

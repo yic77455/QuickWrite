@@ -37,7 +37,7 @@ enum OutlineToolbarPanel {
   /// 插入：关键词、关联、备注、图片、表格
   insert,
 
-  /// 主题：导图选中主题后的同级、子主题、进入与删除
+  /// 主题：导图选中主题后的同级、子主题、进入、复制与删除
   topic,
 
   /// 表格单元格：整表对齐方式
@@ -463,7 +463,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   /// 构建主工具栏
   ///
   /// 左侧为二级面板入口（可横向滚动），右侧为节点层级调整按钮；
-  /// 导图模式下右侧改为「主题」入口，承载同级、子主题、进入与删除；
+  /// 导图模式下右侧改为「主题」入口，承载同级、子主题、进入、复制与删除；
   /// 批量选择模式下隐藏快捷输入与主题入口，追加复制与删除，操作对象为选中的节点。
   Widget _buildMainBar(
     BuildContext context,
@@ -981,7 +981,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     );
   }
 
-  /// 构建导图主题操作面板：添加同级、添加子主题、进入主题、删除主题
+  /// 构建导图主题操作面板：添加同级、添加子主题、进入主题、复制主题、删除主题
   Widget _buildTopicPanel(BuildContext context, OutlineEditorState state) {
     final bool editable = state.canModifyMindMapTopic;
     final bool single = state.mindMapSelectedId != null;
@@ -991,6 +991,14 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
       MobileToolbarPanelRow(
         distributed: false,
         trailing: [
+          _buildActionButton(
+            icon: Icons.copy_rounded,
+            tooltip: '复制主题',
+            onPressed: () {
+              state.copySelectedNodes();
+              SnackBarService.showSuccess(context, '复制成功');
+            },
+          ),
           _buildActionButton(
             icon: Icons.delete_outline_rounded,
             tooltip: '删除主题',

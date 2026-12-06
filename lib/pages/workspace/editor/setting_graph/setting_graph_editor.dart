@@ -27,6 +27,7 @@ import 'package:quick_write/pages/workspace/editor/widgets/editor_shortcut_panel
 import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_color_swatch_menu.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_auto_size.dart';
 import 'setting_graph_comment_view.dart';
@@ -146,6 +147,21 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   final GlobalKey _settingsButtonKey = GlobalKey();
   bool _isSettingsCardVisible = false;
 
+  // 一次性引导：画布内的透明定位区，卡片处于草图模式时也能定位
+  final GlobalKey _guideCardKey = GlobalKey();
+  final GlobalKey _guideHeaderKey = GlobalKey();
+  final GlobalKey _guidePortKey = GlobalKey();
+  final GlobalKey _importGuideCardKey = GlobalKey();
+  Rect? _cardGuideRect;
+  Rect? _headerGuideRect;
+  Rect? _portGuideRect;
+  Rect? _importGuideRect;
+  bool _guideCardHasHeader = false;
+  bool _baseGuidesPrepared = false;
+  bool _importGuidePrepared = false;
+  bool _preparingGuides = false;
+  final List<GuideHandle> _guideHandles = <GuideHandle>[];
+
   /// 低缩放下的卡片草图配置，按主题与字号缓存，避免每帧重建导致草图失效
   NodeSketches? _sketches;
   (ColorScheme, String, double)? _sketchesKey;
@@ -205,6 +221,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   @override
   void dispose() {
     SettingGraphPerfLog.detach();
+    for (final GuideHandle handle in _guideHandles) {
+      handle.dismiss();
+    }
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.history.onJump = null;
     _controller.removeListener(_handleGraphChanged);
@@ -469,8 +488,212 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final int revision = _controller.revision;
     if (revision == _lastContentRevision) return;
     _lastContentRevision = revision;
+    _scheduleGuidesIfNeeded();
     if (_suppressDirty || _isLoading) return;
     if (_controller.project.isDirty) widget.onContentChanged?.call();
+  }
+
+  // ================= 一次性引导 =================
+
+  /// 画布上出现卡片（或引入内容卡片）后准备对应引导
+  void _scheduleGuidesIfNeeded() {
+    if (_isLoading || _loadError != null || _preparingGuides) return;
+    final Iterable<GraphNode> nodes = _controller.graph.nodes.values;
+    final bool needBase = !_baseGuidesPrepared &&
+        nodes.any((node) => node.type != NodeComment.type);
+    final bool needImport = PlatformCapabilities.isMobile &&
+        !_importGuidePrepared &&
+        nodes.any(_isImportedCard);
+    if (!needBase && !needImport) return;
+
+    _preparingGuides = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        _preparingGuides = false;
+        return;
+      }
+      if (_canvasKey.currentContext?.findRenderObject() is! RenderBox) {
+        _preparingGuides = false;
+        return;
+      }
+      final GraphNode? guideCard = needBase ? _pickGuideCard() : null;
+      final GraphNode? importCard = needImport ? _pickImportedCard() : null;
+      if ((needBase && guideCard == null) ||
+          (needImport && importCard == null)) {
+        _preparingGuides = false;
+        return;
+      }
+      final Rect? cardRect =
+          guideCard == null ? null : _guideRectForCard(guideCard);
+      final Rect? portRect =
+          guideCard == null ? null : _guideRectForPort(guideCard);
+      final Rect? importRect =
+          importCard == null ? null : _guideRectForCard(importCard);
+      if ((needBase && (cardRect == null || portRect == null)) ||
+          (needImport && importRect == null)) {
+        _preparingGuides = false;
+        return;
+      }
+      setState(() {
+        if (guideCard != null) {
+          _cardGuideRect = cardRect;
+          _headerGuideRect = _guideRectForHeader(guideCard);
+          _portGuideRect = portRect;
+          _guideCardHasHeader = _cardHasHeader(guideCard);
+        }
+        if (importRect != null) _importGuideRect = importRect;
+      });
+      // 等透明定位区完成布局后再入队，避免气泡找不到目标
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          _preparingGuides = false;
+          return;
+        }
+        if (needBase) {
+          _baseGuidesPrepared = true;
+          _showBaseGuides();
+        }
+        if (needImport) {
+          _importGuidePrepared = true;
+          _showImportGuide();
+        }
+        _preparingGuides = false;
+      });
+    });
+  }
+
+  GraphNode? _pickVisibleCard(Iterable<GraphNode> candidates) {
+    final Rect visible =
+        _controller.camera.viewport.visibleSceneRect(_viewportSize);
+    for (final GraphNode node in candidates) {
+      final Rect rect = node.position & _controller.layout.anchorSizeOf(node);
+      if (rect.overlaps(visible)) return node;
+    }
+    return null;
+  }
+
+  GraphNode? _pickGuideCard() {
+    final List<GraphNode> cards = _controller.graph.nodes.values
+        .where((node) => node.type != NodeComment.type)
+        .toList();
+    if (cards.isEmpty) return null;
+    GraphNode? picked = _pickVisibleCard(cards) ?? cards.first;
+    if (PlatformCapabilities.isMobile && !_cardHasHeader(picked)) {
+      picked = _pickVisibleCard(cards.where(_cardHasHeader)) ?? picked;
+    }
+    return picked;
+  }
+
+  GraphNode? _pickImportedCard() {
+    final List<GraphNode> cards =
+        _controller.graph.nodes.values.where(_isImportedCard).toList();
+    if (cards.isEmpty) return null;
+    return _pickVisibleCard(cards) ?? cards.first;
+  }
+
+  bool _cardHasHeader(GraphNode node) =>
+      !settingGraphNodeChromeHidden(node) &&
+      settingGraphNodeCardStyle(node) != SettingGraphCardStyle.minimal;
+
+  bool _isImportedCard(GraphNode node) {
+    final SettingGraphNodeType type = SettingGraphNodeType.fromValue(node.type);
+    if (type == SettingGraphNodeType.text ||
+        type == SettingGraphNodeType.image) {
+      return false;
+    }
+    return settingGraphNodeSourceId(node).isNotEmpty;
+  }
+
+  /// 引导定位区都用画布局部坐标计算，卡片处于草图模式时同样可用
+  Rect _guideRectForCard(GraphNode node) =>
+      _controller.camera.viewport.sceneRectToScreen(
+        node.position & _controller.layout.anchorSizeOf(node),
+      );
+
+  Rect _guideRectForHeader(GraphNode node) {
+    final Rect card = node.position & _controller.layout.anchorSizeOf(node);
+    final double height = _cardHasHeader(node)
+        ? settingGraphCardHeaderHeight + settingGraphCardDividerHeight
+        : settingGraphDragGripHeight;
+    return _controller.camera.viewport.sceneRectToScreen(
+      Rect.fromLTWH(card.left, card.top, card.width, height),
+    );
+  }
+
+  Rect? _guideRectForPort(GraphNode node) {
+    final Offset? scene = _controller.layout.portPosition(
+      PortRef(node.id, settingGraphOutputPort),
+    );
+    if (scene == null) return null;
+    final Offset center = _controller.camera.viewport.toScreen(scene);
+    return Rect.fromCircle(center: center, radius: 14);
+  }
+
+  Widget _guideTarget(GlobalKey key, Rect rect) => Positioned.fromRect(
+        rect: rect,
+        child: KeyedSubtree(key: key, child: const SizedBox.expand()),
+      );
+
+  void _showBaseGuides() {
+    final List<({String id, GlobalKey key, String message})> steps =
+        PlatformCapabilities.isMobile
+            ? [
+                (
+                  id: 'mobile_setting_graph_drag_card',
+                  key: _guideCardHasHeader ? _guideHeaderKey : _guideCardKey,
+                  message: _guideCardHasHeader
+                      ? '按住标题栏可以拖动卡片。'
+                      : '按住卡片顶部的拖动条可以拖动卡片。',
+                ),
+                (
+                  id: 'mobile_setting_graph_connect_ports',
+                  key: _guidePortKey,
+                  message: '拖动锚点到另一张卡片的锚点，即可将两张卡片连线。',
+                ),
+                (
+                  id: 'mobile_setting_graph_move_port',
+                  key: _guidePortKey,
+                  message: '长按锚点可以移动锚点的位置。',
+                ),
+              ]
+            : [
+                (
+                  id: 'desktop_setting_graph_double_click',
+                  key: _guideCardKey,
+                  message: '双击卡片可进入编辑，或跳转到对应的内容。',
+                ),
+                (
+                  id: 'desktop_setting_graph_alt_port',
+                  key: _guidePortKey,
+                  message: '按住 Alt 拖动锚点，可以移动锚点位置。',
+                ),
+                (
+                  id: 'desktop_setting_graph_h_chrome',
+                  key: _guideHeaderKey,
+                  message: '选中卡片后按 H，可隐藏标题栏和底边栏。',
+                ),
+              ];
+    for (final ({String id, GlobalKey key, String message}) step in steps) {
+      final GuideHandle? handle = AppGuide.showOnce(
+        context: context,
+        id: step.id,
+        targetKey: step.key,
+        message: step.message,
+        title: '设定图谱',
+      );
+      if (handle != null) _guideHandles.add(handle);
+    }
+  }
+
+  void _showImportGuide() {
+    final GuideHandle? handle = AppGuide.showOnce(
+      context: context,
+      id: 'mobile_setting_graph_imported_jump',
+      targetKey: _importGuideCardKey,
+      message: '双击卡片内容区域，可跳转到对应的内容。',
+      title: '设定图谱',
+    );
+    if (handle != null) _guideHandles.add(handle);
   }
 
   /// 节点数变化时通知工作台，用于底部状态栏展示
@@ -503,6 +726,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _commentEditingId = null;
     _notifySelectionChanged();
   }
+
+  /// 底部提示胶囊的实测高度
+  double _bottomHintMeasuredHeight = 0;
 
   /// 非输入态胶囊是否占据画布底部
   bool get _graphCapsuleVisible =>
@@ -2323,6 +2549,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           _viewportSize = size;
           _scheduleInitialFit();
         }
+        _scheduleGuidesIfNeeded();
 
         return Stack(
           fit: StackFit.expand,
@@ -2393,6 +2620,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                   ? (_) => clearSelectedPort()
                   : null,
             ),
+            if (_cardGuideRect != null)
+              _guideTarget(_guideCardKey, _cardGuideRect!),
+            if (_headerGuideRect != null)
+              _guideTarget(_guideHeaderKey, _headerGuideRect!),
+            if (_portGuideRect != null)
+              _guideTarget(_guidePortKey, _portGuideRect!),
+            if (_importGuideRect != null)
+              _guideTarget(_importGuideCardKey, _importGuideRect!),
             // 顶部操作栏投在画布上的渐隐阴影
             const Positioned(
               top: 0,
@@ -2411,7 +2646,21 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                 !PlatformCapabilities.isMobile &&
                 _controller.graph.nodes.isNotEmpty &&
                 settings.settingGraphBottomHintEnabled)
-              Positioned(left: 14, bottom: 14, child: _buildUsageHint(context)),
+              EditorBottomHintOverlay(
+                colorScheme: colorScheme,
+                onClose: () => settings.updateSettingGraphBottomHintEnabled(false),
+                onHeightChanged: (height) {
+                  if (mounted && height > 0 && height != _bottomHintMeasuredHeight) {
+                    setState(() => _bottomHintMeasuredHeight = height);
+                  }
+                },
+                hints: const [
+                  '{双击}卡片编辑或跳转',
+                  '{右键}管理锚点与连接线',
+                  '{Alt}拖拽锚点移动',
+                  '{H}隐藏卡片标题与底边',
+                ],
+              ),
             // 快捷键侧边栏占据右侧时隐藏右下角浮层，避免重叠
             if (!_isLoading && _loadError == null && !_isShortcutPanelVisible)
               Positioned.fill(
@@ -2421,25 +2670,32 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                     _secondaryPanelVisible,
                   ]),
                   builder: (context, _) {
-                    // 胶囊或二级面板出现时，缩放与粘贴浮层顺位上移
-                    final bool hasPanel = PlatformCapabilities.isMobile &&
-                        _secondaryPanelVisible.value;
-                    final double zoomBottom = hasPanel
-                        ? 122
-                        : (_graphCapsuleVisible ? 72 : 16);
-                    return Stack(
-                      children: [
-                        Positioned(
-                          right: 16,
-                          bottom: zoomBottom,
-                          child: _buildZoomControls(context),
-                        ),
-                        Positioned(
-                          right: 16,
-                          bottom: zoomBottom + 46,
-                          child: _buildPasteButton(context),
-                        ),
-                      ],
+                    final bool isMobile = PlatformCapabilities.isMobile;
+                    final double occupancy = CanvasControlLayout.occupancy(
+                      isMobile: isMobile,
+                      showDesktopHint:
+                          !isMobile && settings.settingGraphBottomHintEnabled,
+                      desktopHintOccupancy: _bottomHintMeasuredHeight > 0
+                          ? EditorBottomHint.reservedHeightFor(
+                              _bottomHintMeasuredHeight)
+                          : EditorBottomHint.reservedHeight,
+                      secondaryPanelVisible:
+                          isMobile && _secondaryPanelVisible.value,
+                      mobileBarVisible: _graphCapsuleVisible,
+                    );
+                    return ValueListenableBuilder<int>(
+                      valueListenable: _controller.clipboard.changes,
+                      builder: (context, _, _) => CanvasControlStack(
+                        colorScheme: colorScheme,
+                        bottomOccupancy: occupancy,
+                        pasteVisible: isMobile && _controller.clipboard.canPaste,
+                        onPaste: _pasteFromClipboard,
+                        pasteTooltip: '粘贴',
+                        onZoomOut: () => _zoomBy(1 / 1.2),
+                        onZoomIn: () => _zoomBy(1.2),
+                        onReset: _resetToOriginalScale,
+                        onFit: _fitToContent,
+                      ),
                     );
                   },
                 ),
@@ -2530,8 +2786,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (cached != null && _sketchesKey == key) return cached;
     _sketchesKey = key;
     return _sketches = NodeSketches(
-      // 该缩放以下文字已难以辨读，改由草图批量绘制
-      below: 0.40,
+      // 该缩放以下文字已难以辨读，改由草图批量绘制；移动端更晚切换
+      below: PlatformCapabilities.isMobile ? 0.25 : 0.40,
       // 不做抖动过渡：过渡区间会同时构建卡片并叠加草图，既难看又更卡
       dither: 0,
       // 每帧最多建 2 张实卡，其余先用草图顶上：单帧构建成本可控，不会整屏一起卡
@@ -2569,9 +2825,15 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       // 选框留在卡片外侧并保持缝隙，圆角随外扩同步放大以与卡片同心
       selectionInset: 3,
       selectionRadius: const Radius.circular(15),
+      selectionRadiusFor: _selectionRadiusFor,
       marqueeColor: colorScheme.primary,
     );
   }
+
+  /// 注释卡片圆角为 8、普通卡片为 12，选框圆角各外扩 3 才能同心
+  static Radius _selectionRadiusFor(GraphNode node) => Radius.circular(
+    NodeComment.isComment(node) ? 11 : 15,
+  );
 
   Widget _buildLoadingOverlay(BuildContext context) {
     return ColoredBox(
@@ -2693,99 +2955,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
-  Widget _buildUsageHint(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.only(left: 10, right: 4, top: 2, bottom: 2),
-      decoration: BoxDecoration(
-        color: colorScheme.surface.withValues(alpha: 0.85),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '双击卡片编辑或跳转 · 右键管理锚点与连接线 · 按住 Alt 拖拽锚点移动 · 按下 H 隐藏卡片标题与底边',
-            style: context.labelSmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: 4),
-          Tooltip(
-            message: '关闭提示',
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => SettingsService.instance
-                    .updateSettingGraphBottomHintEnabled(false),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 13,
-                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 右下角缩放控件，样式参考思维导图
-  /// 右下角浮动粘贴按钮，剪贴板中有卡片时显示
-  Widget _buildPasteButton(BuildContext context) {
-    return ValueListenableBuilder<int>(
-      valueListenable: _controller.clipboard.changes,
-      builder: (context, _, _) {
-        if (!PlatformCapabilities.isMobile ||
-            !_controller.clipboard.canPaste) {
-          return const SizedBox.shrink();
-        }
-        final ColorScheme colorScheme = Theme.of(context).colorScheme;
-        return Container(
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.12),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Tooltip(
-            message: '粘贴',
-            child: InkWell(
-              onTap: _pasteFromClipboard,
-              canRequestFocus: false,
-              customBorder: const CircleBorder(),
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(
-                  Icons.paste_rounded,
-                  size: 18,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   void _pasteFromClipboard() {
     _controller.clipboard.paste(
       scenePosition: PlatformCapabilities.isMobile
@@ -2793,109 +2962,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           : null,
     );
     _notifySelectionChanged();
-  }
-
-  Widget _buildZoomControls(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildZoomButton(
-              context,
-              Icons.remove_rounded,
-              '缩小',
-              () => _zoomBy(1 / 1.2),
-            ),
-            _buildZoomButton(
-              context,
-              Icons.add_rounded,
-              '放大',
-              () => _zoomBy(1.2),
-            ),
-            _buildZoomButton(
-              context,
-              MaterialIcons.view_real_size,
-              '原始比例',
-              _resetToOriginalScale,
-            ),
-            _buildZoomButton(
-              context,
-              Icons.center_focus_strong_outlined,
-              '适应画布',
-              _fitToContent,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildZoomButton(
-    BuildContext context,
-    IconData icon,
-    String tooltip,
-    VoidCallback onTap,
-  ) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    bool hovered = false;
-    bool pressed = false;
-    return StatefulBuilder(
-      builder: (context, setState) => Tooltip(
-        message: tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          onTapDown: (_) => setState(() => pressed = true),
-          onTapUp: (_) => setState(() => pressed = false),
-          onTapCancel: () => setState(() => pressed = false),
-          child: MouseRegion(
-            onEnter: (_) => setState(() => hovered = true),
-            onExit: (_) => setState(() => hovered = false),
-            // 热区保持 32px，视觉外框内缩为 26px
-            child: SizedBox(
-              width: 32,
-              height: 32,
-              child: Center(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 100),
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: colorScheme.onSurface.withValues(
-                      alpha: pressed ? 0.12 : (hovered ? 0.08 : 0),
-                    ),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 18,
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   void _zoomBy(double factor) {

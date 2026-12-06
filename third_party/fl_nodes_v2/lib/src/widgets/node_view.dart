@@ -25,6 +25,28 @@ const Set<PointerDeviceKind> canvasDragDevices = <PointerDeviceKind>{
   PointerDeviceKind.unknown,
 };
 
+/// 画布上是否有锚点被悬停。
+///
+/// 锚点有半边落在卡片内，拖动热区不交出光标的话，卡片内那半边永远显示不了
+/// 画布层的十字光标。
+class NodePortHoverScope extends InheritedWidget {
+  const NodePortHoverScope({
+    super.key,
+    required this.hovered,
+    required super.child,
+  });
+
+  final bool hovered;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NodePortHoverScope>()?.hovered ??
+      false;
+
+  @override
+  bool updateShouldNotify(NodePortHoverScope oldWidget) =>
+      hovered != oldWidget.hovered;
+}
+
 /// 由宿主标出的节点拖动热区。
 ///
 /// 只有包在 [NodeDragHandle] 里的区域才会启动节点拖动；其余区域不参与
@@ -43,7 +65,10 @@ class NodeDragHandle extends StatelessWidget {
     );
     final NodeDragScope drag = scope ?? NodeDragScope.noop;
     return MouseRegion(
-      cursor: SystemMouseCursors.grab,
+      // 锚点悬停时让出光标，由画布显示十字
+      cursor: NodePortHoverScope.of(context)
+          ? MouseCursor.defer
+          : SystemMouseCursors.grab,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         dragStartBehavior: DragStartBehavior.down,
@@ -461,7 +486,11 @@ class _NodeViewState extends State<NodeView> {
       height: height,
       child: CustomPaint(
         foregroundPainter: state.isSelected
-            ? _SelectionPainter(widget.theme)
+            ? _SelectionPainter(
+                widget.theme,
+                widget.theme.selectionRadiusFor?.call(node) ??
+                    widget.theme.selectionRadius,
+              )
             : null,
         child: widget.builder(context, node, state),
       ),
@@ -488,13 +517,12 @@ class _NodeViewState extends State<NodeView> {
       hitTestBehavior: widget.passthrough
           ? HitTestBehavior.translucent
           : HitTestBehavior.opaque,
+      // 卡片不抢光标：锚点有半边落在卡片内，交给画布层按锚点显示十字
       cursor: widget.isDragging
           ? widget.draggingCursor
-          : widget.useHostDragHandles
-          ? SystemMouseCursors.basic
-          : node.draggable
-          ? SystemMouseCursors.grab
-          : SystemMouseCursors.basic,
+          : widget.useHostDragHandles || !node.draggable
+          ? MouseCursor.defer
+          : SystemMouseCursors.grab,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
@@ -543,15 +571,16 @@ class _NodeViewState extends State<NodeView> {
 /// A foreground painter is used rather than a border so the outline does not
 /// change the node's measured size.
 class _SelectionPainter extends CustomPainter {
-  const _SelectionPainter(this.theme);
+  const _SelectionPainter(this.theme, this.radius);
 
   final NodeEditorTheme theme;
+  final Radius radius;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = (Offset.zero & size).inflate(theme.selectionInset);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, theme.selectionRadius),
+      RRect.fromRectAndRadius(rect, radius),
       Paint()
         ..color = theme.selectionColor
         ..style = PaintingStyle.stroke
@@ -561,5 +590,5 @@ class _SelectionPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SelectionPainter oldDelegate) =>
-      oldDelegate.theme != theme;
+      oldDelegate.theme != theme || oldDelegate.radius != radius;
 }
