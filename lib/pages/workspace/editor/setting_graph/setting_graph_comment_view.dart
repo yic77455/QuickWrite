@@ -273,14 +273,14 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
         ),
       ),
     );
-    // 移动端未选中时内容不响应点击，第一下点击用于选中注释
-    if (PlatformCapabilities.isMobile && !widget.isSelected) {
+    // 移动端未选中或批量选择时内容不响应点击，点击穿透给画布切换选中
+    final bool passThrough =
+        PlatformCapabilities.isMobile && (!widget.isSelected || !widget.editable);
+    if (passThrough) {
       content = IgnorePointer(child: content);
     }
-    // 移动端未选中时整块让位给画布拖动，选中后才可移动与编辑
-    Widget comment = PlatformCapabilities.isMobile && !widget.isSelected
-        ? content
-        : NodeDragHandle(child: content);
+    // 移动端未选中或批量选择时整块让位给画布拖动
+    Widget comment = passThrough ? content : NodeDragHandle(child: content);
     final double opacity = settingGraphNodeOpacity(widget.node);
     if (opacity < 1) comment = Opacity(opacity: opacity, child: comment);
     return comment;

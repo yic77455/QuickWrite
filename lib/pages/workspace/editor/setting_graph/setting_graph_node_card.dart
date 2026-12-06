@@ -377,8 +377,9 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 child: body,
               );
             }
-            // 移动端未选中时内容区与背景都让出命中，手势穿透给画布
-            final bool passThrough = isMobile && !widget.state.isSelected;
+            // 移动端未选中或批量选择时让出命中，点击穿透给画布切换选中
+            final bool passThrough =
+                isMobile && (!widget.state.isSelected || !widget.editable);
             if (passThrough) body = IgnorePointer(child: body);
             if (passThrough && footer != null) {
               footer = IgnorePointer(child: footer);

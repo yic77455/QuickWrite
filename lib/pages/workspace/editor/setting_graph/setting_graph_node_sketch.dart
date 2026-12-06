@@ -1,6 +1,5 @@
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/material.dart';
-
 import 'setting_graph_node.dart';
 
 /// 卡片在低缩放下的草图：只保留底色、标题与正文条块，由画布一次性批量绘制。

@@ -167,6 +167,9 @@ class OutlineMindMapDelegate {
   final ValueListenable<bool>? bottomCapsuleVisible;
   final ValueListenable<bool>? secondaryPanelVisible;
 
+  /// 直接读取底部胶囊是否应当显示，避免浮层依赖工具栏通知的时序
+  final bool Function()? isBottomCapsuleActive;
+
   const OutlineMindMapDelegate({
     required this.readOnly,
     required this.controllerFor,
@@ -181,6 +184,7 @@ class OutlineMindMapDelegate {
     this.onPaste,
     this.bottomCapsuleVisible,
     this.secondaryPanelVisible,
+    this.isBottomCapsuleActive,
     this.onSecondaryTap,
     this.onLinkTap,
     this.shouldPersistSelectionOnFocusLoss,

@@ -265,9 +265,9 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                     (!nodeBatchMode &&
                         state.isMindMapMode &&
                         state.mindMapSelectionCount > 0));
-            if (state != null) {
+            // 只由编辑器上层的胶囊实例写让位状态，底部输入实例不参与
+            if (widget.overlay && state != null) {
               final bool capsule = PlatformCapabilities.isMobile &&
-                  widget.overlay &&
                   (showTable || nodeCapsule);
               state.setMobileBottomCapsuleVisible(capsule);
               if (!capsule) state.setMobileSecondaryPanelVisible(false);

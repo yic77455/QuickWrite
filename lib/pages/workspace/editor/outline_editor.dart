@@ -4194,6 +4194,15 @@ class OutlineEditorState extends State<OutlineEditor>
     onPaste: widget.readOnly ? null : () => unawaited(_pasteMindMapNodes()),
     bottomCapsuleVisible: _mobileBottomCapsuleVisible,
     secondaryPanelVisible: _mobileSecondaryPanelVisible,
+    isBottomCapsuleActive: () {
+      if (!PlatformCapabilities.isMobile) return false;
+      final int count = isMindMapMode ? mindMapSelectionCount : selectedNodeCount;
+      return (isBatchSelectionMode && count > 0) ||
+          (isMindMapMode &&
+              !isBatchSelectionMode &&
+              mindMapSelectionCount > 0 &&
+              !hasEditorFocus);
+    },
   );
 
   /// 节点图片的绝对路径（空字符串表示没有图片）

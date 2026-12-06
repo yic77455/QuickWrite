@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
@@ -594,22 +595,102 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   // ================= 添加内容 =================
 
-  /// 移动端新建/粘贴位置相对视口中心的偏移，负值表示偏左上
-  static const Offset _mobilePlacementShift = Offset(-100, -130);
+  /// 移动端底部胶囊与浮层预留高度
+  static const double _mobilePlacementBottomInset = 72;
 
-  Offset _nextPlacement() {
+  /// 按内容尺寸计算落点，移动端在可见视口内居中，桌面端保留错位
+  Offset _nextPlacement({Size? contentSize}) {
     final double width = _viewportSize.width;
     final double height = _viewportSize.height;
     if (width <= 0 || height <= 0) return Offset.zero;
 
-    // 移动端按视口中心偏左上放置，桌面端仍按卡片尺寸向左上错开
-    final Offset screenCenter = PlatformCapabilities.isMobile
-        ? Offset(width / 2, height / 2) + _mobilePlacementShift
-        : Offset(width / 2 - 134, height / 2 - 90);
-    final Offset center = _controller.camera.viewport.toScene(screenCenter);
-    if (PlatformCapabilities.isMobile) return center;
-    final int index = _placementSeed++ % 6;
-    return center + Offset(index * 26, index * 26);
+    final ViewportTransform viewport = _controller.camera.viewport;
+    if (!PlatformCapabilities.isMobile) {
+      final Offset center = viewport.toScene(
+        Offset(width / 2 - 134, height / 2 - 90),
+      );
+      final int index = _placementSeed++ % 6;
+      return center + Offset(index * 26, index * 26);
+    }
+
+    final Size size = contentSize ?? const Size(
+      settingGraphDefaultWidth,
+      settingGraphDefaultHeight,
+    );
+    final double reservedBottom = _secondaryPanelVisible.value
+        ? 122
+        : _mobilePlacementBottomInset;
+    final Rect visible = Rect.fromLTWH(
+      8,
+      8,
+      math.max(1, width - 16),
+      math.max(1, height - 8 - reservedBottom),
+    );
+    final Offset screenCenter = visible.center;
+
+    // 内容超出可见区域时缩小视图，保证新建或粘贴的内容尽量完整可见
+    final double fitted = math.min(
+      visible.width / math.max(size.width, 1),
+      visible.height / math.max(size.height, 1),
+    );
+    if (fitted < viewport.scale) {
+      _controller.camera.setScale(
+        math.max(fitted, _controller.camera.minScale),
+        focalScreenPoint: screenCenter,
+      );
+    }
+    final Offset sceneCenter = _controller.camera.viewport.toScene(screenCenter);
+    return sceneCenter - Offset(size.width / 2, size.height / 2);
+  }
+
+  /// 新建卡片的初始尺寸，与节点创建时的默认宽高保持一致
+  Size _newNodeSize({
+    required SettingGraphNodeType type,
+    double? width,
+    double? height,
+    double? imageAspectRatio,
+  }) {
+    final double nodeWidth = width ?? settingGraphDefaultWidth;
+    if (height != null) return Size(nodeWidth, height);
+    if (type == SettingGraphNodeType.image &&
+        imageAspectRatio != null &&
+        imageAspectRatio > 0) {
+      return Size(
+        nodeWidth,
+        math.min(
+          settingGraphImageCardHeight(
+            width: nodeWidth,
+            aspectRatio: imageAspectRatio,
+            hasSource: true,
+          ),
+          settingGraphNodeMaxHeight,
+        ),
+      );
+    }
+    return Size(
+      nodeWidth,
+      type == SettingGraphNodeType.image ? 220 : settingGraphDefaultHeight,
+    );
+  }
+
+  /// 剪贴板内容的整体尺寸，多张卡片按其包围盒计算
+  Size _clipboardContentSize() {
+    final GraphFragment? fragment = _controller.clipboard.buffer;
+    if (fragment == null || fragment.graph.nodes.isEmpty) {
+      return const Size(settingGraphDefaultWidth, settingGraphDefaultHeight);
+    }
+    double left = double.infinity;
+    double top = double.infinity;
+    double right = -double.infinity;
+    double bottom = -double.infinity;
+    for (final GraphNode node in fragment.graph.nodes.values) {
+      final Size size = _controller.layout.sizeOf(node);
+      left = math.min(left, node.position.dx);
+      top = math.min(top, node.position.dy);
+      right = math.max(right, node.position.dx + size.width);
+      bottom = math.max(bottom, node.position.dy + size.height);
+    }
+    return Size(math.max(right - left, 1), math.max(bottom - top, 1));
   }
 
   void _addNode({
@@ -632,7 +713,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       createSettingGraphNode(
         id: _controller.nextId('node'),
         type: type,
-        position: position ?? _nextPlacement(),
+        position:
+            position ??
+            _nextPlacement(
+              contentSize: _newNodeSize(
+                type: type,
+                width: width,
+                height: height,
+                imageAspectRatio: imageAspectRatio,
+              ),
+            ),
         title: title,
         content: content,
         sourceId: sourceId,
@@ -741,7 +831,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   void _handleAddComment([Offset? position]) {
     final String id = _controller.addComment(
-      position: position ?? _nextPlacement(),
+      position:
+          position ??
+          _nextPlacement(
+            contentSize: const Size(
+              NodeComment.defaultWidth,
+              GraphNode.fallbackHeight,
+            ),
+          ),
     );
     _controller.selection.selectNode(id);
   }
@@ -2433,8 +2530,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (cached != null && _sketchesKey == key) return cached;
     _sketchesKey = key;
     return _sketches = NodeSketches(
-      // 该缩放以下文字已难以辨读，改由草图批量绘制；移动端更早切换
-      below: PlatformCapabilities.isMobile ? 0.65 : 0.55,
+      // 该缩放以下文字已难以辨读，改由草图批量绘制
+      below: 0.40,
       // 不做抖动过渡：过渡区间会同时构建卡片并叠加草图，既难看又更卡
       dither: 0,
       // 每帧最多建 2 张实卡，其余先用草图顶上：单帧构建成本可控，不会整屏一起卡
@@ -2691,7 +2788,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   void _pasteFromClipboard() {
     _controller.clipboard.paste(
-      scenePosition: PlatformCapabilities.isMobile ? _nextPlacement() : null,
+      scenePosition: PlatformCapabilities.isMobile
+          ? _nextPlacement(contentSize: _clipboardContentSize())
+          : null,
     );
     _notifySelectionChanged();
   }
