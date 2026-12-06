@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
@@ -113,6 +114,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 移动端选中的锚点，null 表示未选中
   PortRef? _selectedPort;
+
+  /// 是否处于批量选择模式（仅卡片可多选）
+  bool _isBatchSelectionMode = false;
+
+  /// 批量选择模式下选中的卡片 ID
+  final Set<String> _batchSelectedIds = <String>{};
 
   /// 选中态版本号，供移动端底部快捷栏刷新
   final ValueNotifier<int> _selectionChange = ValueNotifier<int>(0);
@@ -490,6 +497,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 非输入态胶囊是否占据画布底部
   bool get _graphCapsuleVisible =>
+      PlatformCapabilities.isMobile &&
       !isEditingTextCard &&
       (_selectedPort != null || _controller.selection.isNotEmpty);
 
@@ -524,6 +532,19 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 选区或锚点变化时刷新移动端快捷栏，并丢弃失效的锚点选中态
   void _syncSelectionState() {
+    // 批量模式下画布手势产生的非卡片选区一律回落到批量选区
+    if (_isBatchSelectionMode) {
+      final NodeEditorSelection selection = _controller.selection;
+      final bool sameNodes =
+          selection.nodeIds.length == _batchSelectedIds.length &&
+          selection.nodeIds.every(_batchSelectedIds.contains);
+      if (!sameNodes ||
+          selection.connectionIds.isNotEmpty ||
+          selection.groupIds.isNotEmpty) {
+        _controller.selection.selectNodes(_batchSelectedIds);
+      }
+    }
+
     bool changed = false;
     final int selectionRevision = _controller.selection.revision;
     if (selectionRevision != _lastSelectionRevision) {
@@ -566,7 +587,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   // ================= 添加内容 =================
 
   /// 移动端新建/粘贴位置相对视口中心的偏移，负值表示偏左上
-  static const Offset _mobilePlacementShift = Offset(-110, -120);
+  static const Offset _mobilePlacementShift = Offset(-100, -130);
 
   Offset _nextPlacement() {
     final double width = _viewportSize.width;
@@ -1239,7 +1260,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     return ContextMenuItem(
       labelText: '卡片颜色',
       iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
-        Icons.format_color_fill,
+        Icons.format_color_fill_rounded,
         color,
         current ??
             settingGraphNodeAccent(SettingGraphNodeType.fromValue(node.type)),
@@ -1344,14 +1365,18 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   ) {
     final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
     return [
+      if (byId[NodeMenuEntryId.disband] != null)
+        _toContextItem(byId[NodeMenuEntryId.disband]!.copyWith(label: '解散')),
       ContextMenuItem(
         labelText: '颜色',
-        icon: Icons.palette_outlined,
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_fill_rounded,
+          color,
+          group.effectiveColor,
+        ),
         children: _groupColorMenuItems(group),
       ),
       ..._toContextItems([
-        if (byId[NodeMenuEntryId.disband] != null)
-          byId[NodeMenuEntryId.disband]!.copyWith(label: '解散'),
         const NodeMenuEntry.separator(),
         if (byId[NodeMenuEntryId.cut] != null) byId[NodeMenuEntryId.cut]!,
         if (byId[NodeMenuEntryId.copy] != null) byId[NodeMenuEntryId.copy]!,
@@ -1696,6 +1721,80 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     return true;
   }
 
+  // ================= 批量选择模式 =================
+
+  /// 是否处于批量选择模式
+  bool get isBatchSelectionMode => _isBatchSelectionMode;
+
+  /// 当前图谱中的可选卡片，含注释卡片
+  Iterable<GraphNode> get _batchSelectableNodes =>
+      _controller.graph.nodes.values.where((node) => node.selectable);
+
+  bool get isAllCardsSelected {
+    final Set<String> ids = _batchSelectableNodes.map((node) => node.id).toSet();
+    return ids.isNotEmpty && ids.every(_batchSelectedIds.contains);
+  }
+
+  bool get isPartialCardsSelected {
+    final Set<String> ids = _batchSelectableNodes.map((node) => node.id).toSet();
+    final int count = ids.where(_batchSelectedIds.contains).length;
+    return count > 0 && count < ids.length;
+  }
+
+  void _setBatchSelectionMode(bool enabled) {
+    if (_isBatchSelectionMode == enabled) return;
+    // 进入时沿用已有节点选区，连线、编组与锚点不带入
+    final Set<String> initialIds = enabled
+        ? selectedNodes.map((node) => node.id).toSet()
+        : <String>{};
+    _isBatchSelectionMode = enabled;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _endNodeEdit();
+    _endCommentEdit();
+    clearSelectedPort();
+    _batchSelectedIds
+      ..clear()
+      ..addAll(initialIds);
+    _controller.selection.clear();
+    _applyBatchSelection();
+    setState(() {});
+    _notifySelectionChanged();
+  }
+
+  /// 进入批量选择模式（移动端顶部操作栏入口）
+  void enterBatchSelectionMode() => _setBatchSelectionMode(true);
+
+  /// 退出批量选择模式
+  void exitBatchSelectionMode() => _setBatchSelectionMode(false);
+
+  /// 全选或取消全选卡片
+  void toggleSelectAllCards() {
+    if (isAllCardsSelected) {
+      _batchSelectedIds.clear();
+    } else {
+      _batchSelectedIds
+        ..clear()
+        ..addAll(_batchSelectableNodes.map((node) => node.id));
+    }
+    _applyBatchSelection();
+  }
+
+  /// 批量模式下点按卡片或注释：切换其选中状态
+  void toggleBatchCard(String nodeId) {
+    final GraphNode? node = _controller.graph.nodes[nodeId];
+    if (node == null || !node.selectable) return;
+    if (!_batchSelectedIds.remove(nodeId)) _batchSelectedIds.add(nodeId);
+    _applyBatchSelection();
+  }
+
+  void _applyBatchSelection() {
+    _batchSelectedIds.removeWhere((id) {
+      final GraphNode? node = _controller.graph.nodes[id];
+      return node == null || !node.selectable;
+    });
+    _controller.selection.selectNodes(_batchSelectedIds);
+  }
+
   // ================= 移动端快捷栏 =================
 
   /// 选中态变化通知，供移动端底部快捷栏刷新
@@ -1706,6 +1805,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   void setSecondaryPanelVisible(bool value) {
     if (_secondaryPanelVisible.value == value) return;
+    // 构建期通知会触发画布浮层重建，延迟到帧末再改值
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _secondaryPanelVisible.value = value;
+      });
+      return;
+    }
     _secondaryPanelVisible.value = value;
   }
 
@@ -2034,37 +2141,65 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         ],
       ),
       actions: [
-        if (PlatformCapabilities.supportsKeyboardShortcuts) ...[
+        if (_isBatchSelectionMode) ...[
           EditorTopBarIconButton(
-            icon: Icons.keyboard_outlined,
-            tooltip: '快捷键',
-            onTap: _toggleShortcutPanel,
-            isSelected: _isShortcutPanelVisible,
+            icon: isAllCardsSelected
+                ? Icons.check_box_rounded
+                : isPartialCardsSelected
+                ? Icons.indeterminate_check_box_rounded
+                : Icons.check_box_outline_blank_rounded,
+            tooltip: isAllCardsSelected ? '取消全选' : '全选',
+            onTap: toggleSelectAllCards,
+            isSelected: isAllCardsSelected || isPartialCardsSelected,
+            showSelectedBackground: false,
           ),
-          const SizedBox(width: 6),
-          _buildTopBarDivider(colorScheme),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
+          EditorTopBarIconButton(
+            icon: Icons.close_rounded,
+            tooltip: '退出批量选择',
+            onTap: exitBatchSelectionMode,
+          ),
+        ] else ...[
+          if (PlatformCapabilities.supportsKeyboardShortcuts) ...[
+            EditorTopBarIconButton(
+              icon: Icons.keyboard_outlined,
+              tooltip: '快捷键',
+              onTap: _toggleShortcutPanel,
+              isSelected: _isShortcutPanelVisible,
+            ),
+            const SizedBox(width: 6),
+            _buildTopBarDivider(colorScheme),
+            const SizedBox(width: 6),
+          ],
+          if (PlatformCapabilities.isMobile) ...[
+            EditorTopBarIconButton(
+              icon: Icons.checklist_rounded,
+              tooltip: '批量选择',
+              onTap: enterBatchSelectionMode,
+            ),
+            const SizedBox(width: 6),
+          ],
+          EditorTopBarIconButton(
+            icon: MaterialIcons.markdown_document,
+            tooltip: '添加文本（Markdown）',
+            onTap: _handleAddText,
+          ),
+          EditorTopBarIconButton(
+            icon: Icons.image_outlined,
+            tooltip: '添加图片',
+            onTap: _handleAddImage,
+          ),
+          EditorTopBarIconButton(
+            icon: MaterialIcons.note_stack_add,
+            tooltip: '引入内容',
+            onTap: _handleImport,
+          ),
+          EditorTopBarIconButton(
+            icon: Icons.sticky_note_2_outlined,
+            tooltip: '添加注释',
+            onTap: _handleAddComment,
+          ),
         ],
-        EditorTopBarIconButton(
-          icon: MaterialIcons.markdown_document,
-          tooltip: '添加文本（Markdown）',
-          onTap: _handleAddText,
-        ),
-        EditorTopBarIconButton(
-          icon: Icons.image_outlined,
-          tooltip: '添加图片',
-          onTap: _handleAddImage,
-        ),
-        EditorTopBarIconButton(
-          icon: MaterialIcons.note_stack_add,
-          tooltip: '引入内容',
-          onTap: _handleImport,
-        ),
-        EditorTopBarIconButton(
-          icon: Icons.sticky_note_2_outlined,
-          tooltip: '添加注释',
-          onTap: _handleAddComment,
-        ),
       ],
     );
   }
@@ -2123,21 +2258,30 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               onMinimapSettingsMenu: _showMinimapSettingsMenu,
               contextMenus: null,
               onContextMenu: _showContextMenu,
-              // 移动端点按卡片后立即刷新底部快捷栏
+              // 移动端点按卡片后立即刷新底部快捷栏；批量模式下切换卡片选区
               onNodeTap: PlatformCapabilities.isMobile
-                  ? (_) {
-                      _notifySelectionChanged();
-                      if (mounted) setState(() {});
+                  ? (node) {
+                      if (_isBatchSelectionMode) {
+                        toggleBatchCard(node.id);
+                      } else {
+                        _notifySelectionChanged();
+                        if (mounted) setState(() {});
+                      }
                     }
                   : null,
               onConnectionTap: PlatformCapabilities.isMobile
                   ? (_) => _notifySelectionChanged()
                   : null,
-              // 移动端点按锚点选中，供底部快捷栏展示锚点操作
+              // 批量模式下锚点不参与选择
               onPortTap: PlatformCapabilities.isMobile
-                  ? toggleSelectedPort
+                  ? (port) {
+                      if (_isBatchSelectionMode) return;
+                      toggleSelectedPort(port);
+                    }
                   : null,
-              selectedPort: PlatformCapabilities.isMobile ? _selectedPort : null,
+              selectedPort: PlatformCapabilities.isMobile && !_isBatchSelectionMode
+                  ? _selectedPort
+                  : null,
               onCanvasTap: PlatformCapabilities.isMobile
                   ? (_) => clearSelectedPort()
                   : null,
@@ -2171,7 +2315,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                   ]),
                   builder: (context, _) {
                     // 胶囊或二级面板出现时，缩放与粘贴浮层顺位上移
-                    final double zoomBottom = _secondaryPanelVisible.value
+                    final bool hasPanel = PlatformCapabilities.isMobile &&
+                        _secondaryPanelVisible.value;
+                    final double zoomBottom = hasPanel
                         ? 122
                         : (_graphCapsuleVisible ? 72 : 16);
                     return Stack(
@@ -2216,6 +2362,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       builder: (context, hit, _) => SettingGraphNodeCard(
         node: node,
         state: state,
+        editable: !_isBatchSelectionMode,
         imageFilePath: imagePath,
         sourcePreview: _sourcePreviews[node.id],
         searchHit: hit?.nodeId == node.id ? hit : null,
@@ -2251,6 +2398,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         node: node,
         controller: _controller,
         editRequest: _commentEditRequest,
+        editable: !_isBatchSelectionMode,
         isSelected: state.isSelected,
         searchHit: hit?.nodeId == node.id ? hit : null,
         onEditBegin: () => _beginCommentEdit(node.id),

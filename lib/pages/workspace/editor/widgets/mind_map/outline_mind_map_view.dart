@@ -758,11 +758,13 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                           ]),
                           builder: (context, _) {
                             final bool hasPanel =
-                                widget.delegate.secondaryPanelVisible?.value ??
-                                    false;
+                                PlatformCapabilities.isMobile &&
+                                (widget.delegate.secondaryPanelVisible?.value ??
+                                    false);
                             final bool hasCapsule =
-                                widget.delegate.bottomCapsuleVisible?.value ??
-                                    false;
+                                PlatformCapabilities.isMobile &&
+                                (widget.delegate.bottomCapsuleVisible?.value ??
+                                    false);
                             final double reserve = hasPanel
                                 ? 122
                                 : (hasCapsule ? 72 : 16);

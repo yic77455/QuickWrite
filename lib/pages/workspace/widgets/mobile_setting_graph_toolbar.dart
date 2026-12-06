@@ -7,11 +7,21 @@ import 'package:quick_write/core/services/cache_services/custom_color_cache_serv
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_editor.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_node.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
 import 'package:quick_write/pages/workspace/widgets/mobile_editor_toolbar_kit.dart';
 import 'package:quick_write/shared/widgets/qw_snackbar.dart';
 
 /// 快捷栏当前操作对象
-enum _GraphToolbarMode { none, card, comment, connection, group, port }
+enum _GraphToolbarMode {
+  none,
+  card,
+  batchCard,
+  comment,
+  batchComment,
+  connection,
+  group,
+  port,
+}
 
 /// 快捷栏展开的二级面板
 enum _GraphToolbarPanel {
@@ -63,6 +73,14 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
 
   /// 当前选区对应的操作对象
   _GraphToolbarMode _resolveMode(SettingGraphEditorState state) {
+    if (state.isBatchSelectionMode) {
+      final List<GraphNode> nodes = state.selectedNodes;
+      if (nodes.isEmpty) return _GraphToolbarMode.none;
+      final bool allComments = nodes.every(NodeComment.isComment);
+      return allComments
+          ? _GraphToolbarMode.batchComment
+          : _GraphToolbarMode.batchCard;
+    }
     if (state.selectedPort != null) return _GraphToolbarMode.port;
     if (state.selectedConnection != null) return _GraphToolbarMode.connection;
     if (state.selectedGroup != null) return _GraphToolbarMode.group;
@@ -83,10 +101,19 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
         _GraphToolbarPanel.cardOpacity,
         _GraphToolbarPanel.portDirection,
       },
+      _GraphToolbarMode.batchCard => const <_GraphToolbarPanel>{
+        _GraphToolbarPanel.cardColor,
+        _GraphToolbarPanel.cardStyle,
+        _GraphToolbarPanel.cardOpacity,
+      },
       _GraphToolbarMode.comment => const <_GraphToolbarPanel>{
         _GraphToolbarPanel.cardColor,
         _GraphToolbarPanel.cardOpacity,
         _GraphToolbarPanel.portDirection,
+      },
+      _GraphToolbarMode.batchComment => const <_GraphToolbarPanel>{
+        _GraphToolbarPanel.cardColor,
+        _GraphToolbarPanel.cardOpacity,
       },
       _GraphToolbarMode.connection => const <_GraphToolbarPanel>{
         _GraphToolbarPanel.connectionLocate,
@@ -206,7 +233,11 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final ({List<Widget> left, List<Widget> right}) actions = switch (mode) {
       _GraphToolbarMode.card => _buildCardActions(state, panel),
+      _GraphToolbarMode.batchCard =>
+        _buildCardActions(state, panel, batch: true),
       _GraphToolbarMode.comment => _buildCommentActions(state, panel),
+      _GraphToolbarMode.batchComment =>
+        _buildCommentActions(state, panel, batch: true),
       _GraphToolbarMode.connection => _buildConnectionActions(state, panel),
       _GraphToolbarMode.group => _buildGroupActions(state, panel),
       _GraphToolbarMode.port => _buildPortActions(state),
@@ -215,6 +246,7 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
     // 左侧按钮可横向滚动，复制与删除等收尾操作固定在右侧
     return MobileToolbarShell(
       capsule: true,
+      fillWidth: true,
       child: Row(
         children: [
           Expanded(child: MobileToolbarList(children: actions.left)),
@@ -228,24 +260,44 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
 
   // ================= 一级按钮 =================
 
+  /// 卡片颜色按钮的指示色：自定义色优先，否则取类型强调色
+  Color? _selectedCardColor(SettingGraphEditorState state) {
+    final List<GraphNode> nodes = state.selectedNodes;
+    if (nodes.isEmpty) return null;
+    final GraphNode node = nodes.first;
+    return settingGraphNodeCardColor(node) ??
+        settingGraphNodeAccent(SettingGraphNodeType.fromValue(node.type));
+  }
+
   ({List<Widget> left, List<Widget> right}) _buildCardActions(
     SettingGraphEditorState state,
-    _GraphToolbarPanel? panel,
-  ) {
+    _GraphToolbarPanel? panel, {
+    bool batch = false,
+  }) {
     final bool chromeHidden = state.selectedCardsChromeHidden;
     return (
       left: [
+        // 批量模式以编组替换添加锚点，其余操作与单卡片一致
+        if (batch)
+          _buildActionButton(
+            icon: Icons.select_all,
+            tooltip: '编组',
+            enabled: state.canGroupSelection,
+            onPressed: state.groupSelection,
+          )
+        else
+          _buildPanelButton(
+            MaterialIcons.conversion_path,
+            '添加锚点',
+            _GraphToolbarPanel.portDirection,
+            panel,
+          ),
         _buildPanelButton(
-          MaterialIcons.conversion_path,
-          '添加锚点',
-          _GraphToolbarPanel.portDirection,
-          panel,
-        ),
-        _buildPanelButton(
-          Icons.format_color_fill,
+          Icons.format_color_fill_rounded,
           '卡片颜色',
           _GraphToolbarPanel.cardColor,
           panel,
+          indicatorColor: _selectedCardColor(state),
         ),
         _buildPanelButton(
           Icons.style_outlined,
@@ -285,21 +337,31 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
   /// 注释与卡片一致，但不提供卡片风格和标题栏显隐
   ({List<Widget> left, List<Widget> right}) _buildCommentActions(
     SettingGraphEditorState state,
-    _GraphToolbarPanel? panel,
-  ) {
+    _GraphToolbarPanel? panel, {
+    bool batch = false,
+  }) {
     return (
       left: [
+        if (batch)
+          _buildActionButton(
+            icon: Icons.select_all,
+            tooltip: '编组',
+            enabled: state.canGroupSelection,
+            onPressed: state.groupSelection,
+          )
+        else
+          _buildPanelButton(
+            MaterialIcons.conversion_path,
+            '添加锚点',
+            _GraphToolbarPanel.portDirection,
+            panel,
+          ),
         _buildPanelButton(
-          MaterialIcons.conversion_path,
-          '添加锚点',
-          _GraphToolbarPanel.portDirection,
-          panel,
-        ),
-        _buildPanelButton(
-          Icons.format_color_fill,
+          Icons.format_color_fill_rounded,
           '卡片颜色',
           _GraphToolbarPanel.cardColor,
           panel,
+          indicatorColor: _selectedCardColor(state),
         ),
         _buildPanelButton(
           Icons.opacity_outlined,
@@ -381,10 +443,11 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
           onPressed: state.disbandSelectedGroup,
         ),
         _buildPanelButton(
-          Icons.palette_outlined,
+          Icons.format_color_fill_rounded,
           '颜色',
           _GraphToolbarPanel.groupColor,
           panel,
+          indicatorColor: state.selectedGroup?.effectiveColor,
         ),
       ],
       right: [
@@ -452,14 +515,14 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
     }
   }
 
-  /// 面板容器，与主栏保持一致的栏体与留白
+  /// 面板容器，与主栏保持一致的栏体、留白与宽度
   Widget _buildPanelContainer(Widget child) {
     final Widget panelChild = child is MobileToolbarList
-        ? MobileToolbarList(shrinkWrap: true, children: child.children)
+        ? Row(children: [Expanded(child: child)])
         : child;
     return MobileToolbarShell(
       capsule: true,
-      shrinkToContent: true,
+      fillWidth: true,
       child: panelChild,
     );
   }
@@ -529,75 +592,58 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
         ? 1
         : nodes.map(settingGraphNodeOpacity).reduce((a, b) => a + b) /
               nodes.length;
-    return MobileToolbarShell(
-      capsule: true,
-      shrinkToContent: true,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final double width = constraints.hasBoundedWidth
-              ? constraints.maxWidth - mobileToolbarListLeftPadding - 4
-              : 190;
-          return MobileToolbarList(
-            shrinkWrap: true,
-            children: [
-              SizedBox(
-                width: width,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 6),
-                    Icon(
-                      Icons.opacity_outlined,
-                      size: 16,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 2),
-                    Expanded(
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 7,
-                          ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 14,
-                          ),
-                        ),
-                        child: Slider(
-                          value: opacity
-                              .clamp(settingGraphNodeMinOpacity, 1.0)
-                              .toDouble(),
-                          min: settingGraphNodeMinOpacity,
-                          max: 1,
-                          onChangeStart: (_) =>
-                              state.beginSelectedCardsOpacityEdit(),
-                          onChanged: (next) {
-                            state.setSelectedNodesOpacity(next);
-                            setState(() {});
-                          },
-                          onChangeEnd: (_) {
-                            state.endSelectedCardsOpacityEdit();
-                            setState(() {});
-                          },
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 38,
-                      child: Text(
-                        '${(opacity * 100).round()}%',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
+    return _buildPanelContainer(
+      Row(
+        children: [
+          const SizedBox(width: 6),
+          Icon(
+            Icons.opacity_outlined,
+            size: 16,
+            color: colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 7,
+                ),
+                overlayShape: const RoundSliderOverlayShape(
+                  overlayRadius: 14,
                 ),
               ),
-            ],
-          );
-        },
+              child: Slider(
+                value: opacity
+                    .clamp(settingGraphNodeMinOpacity, 1.0)
+                    .toDouble(),
+                min: settingGraphNodeMinOpacity,
+                max: 1,
+                onChangeStart: (_) =>
+                    state.beginSelectedCardsOpacityEdit(),
+                onChanged: (next) {
+                  state.setSelectedNodesOpacity(next);
+                  setState(() {});
+                },
+                onChangeEnd: (_) {
+                  state.endSelectedCardsOpacityEdit();
+                  setState(() {});
+                },
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 42,
+            child: Text(
+              '${(opacity * 100).round()}%',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -665,14 +711,24 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
   // ================= 通用控件 =================
 
   /// 二级面板入口，对应面板展开时点亮
+  ///
+  /// [indicatorColor] 用于颜色类入口，在图标底部显示当前颜色条。
   Widget _buildPanelButton(
     IconData icon,
     String tooltip,
     _GraphToolbarPanel entry,
-    _GraphToolbarPanel? current,
-  ) {
+    _GraphToolbarPanel? current, {
+    Color? indicatorColor,
+  }) {
     return MobileToolbarPanelEntry(
       icon: icon,
+      iconBuilder: indicatorColor == null
+          ? null
+          : (color) => OutlineColorPalette.buildColorBarIcon(
+              icon,
+              color,
+              indicatorColor,
+            ),
       tooltip: tooltip,
       isSelected: current == entry,
       onTap: () => _togglePanel(entry),

@@ -52,7 +52,7 @@ class MobileToolbarShell extends StatelessWidget {
     super.key,
     required this.child,
     this.capsule = false,
-    this.shrinkToContent = false,
+    this.fillWidth = false,
   });
 
   final Widget child;
@@ -60,8 +60,8 @@ class MobileToolbarShell extends StatelessWidget {
   /// 非输入场景使用胶囊外观，输入场景保持原样
   final bool capsule;
 
-  /// 二级面板按内容收窄，最小占可用宽度的 40%
-  final bool shrinkToContent;
+  /// 撑满可用宽度，保证二级面板与一级栏同宽
+  final bool fillWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -74,46 +74,34 @@ class MobileToolbarShell extends StatelessWidget {
             child: child,
           )
         : child;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final Widget content = shrinkToContent
-            ? ConstrainedBox(
-                constraints: BoxConstraints(
-                  minWidth: constraints.maxWidth * 0.4,
-                  maxWidth: constraints.maxWidth,
-                ),
-                child: IntrinsicWidth(child: body),
+    return Container(
+      width: fillWidth ? double.infinity : null,
+      height: mobileToolbarHeight,
+      margin: isCapsule
+          ? EdgeInsets.zero
+          : const EdgeInsets.fromLTRB(2, 0, 2, 2),
+      clipBehavior: isCapsule ? Clip.antiAlias : Clip.none,
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(
+          isCapsule ? mobileToolbarCapsuleRadius : 6,
+        ),
+        border: isCapsule
+            ? Border.all(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.4),
               )
-            : body;
-        return Container(
-          height: mobileToolbarHeight,
-          margin: isCapsule
-              ? EdgeInsets.zero
-              : const EdgeInsets.fromLTRB(2, 0, 2, 2),
-          clipBehavior: isCapsule ? Clip.antiAlias : Clip.none,
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            borderRadius: BorderRadius.circular(
-              isCapsule ? mobileToolbarCapsuleRadius : 6,
-            ),
-            border: isCapsule
-                ? Border.all(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-                  )
-                : null,
-            boxShadow: isCapsule
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.12),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : null,
-          ),
-          child: content,
-        );
-      },
+            : null,
+        boxShadow: isCapsule
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: body,
     );
   }
 }
@@ -128,7 +116,7 @@ class MobileToolbarList extends StatelessWidget {
 
   final List<Widget> children;
 
-  /// 二级面板按内容收窄时使用 Row，超过可用宽度仍可横向滚动
+  /// 按内容排布而非滚动列表，超出可用宽度仍可横向滚动
   final bool shrinkWrap;
 
   @override
@@ -200,9 +188,13 @@ class MobileToolbarPanelEntry extends StatelessWidget {
     required this.tooltip,
     required this.isSelected,
     required this.onTap,
+    this.iconBuilder,
   });
 
   final IconData icon;
+
+  /// 自定义图标构建器，接收当前图标颜色，优先于 [icon]
+  final Widget Function(Color color)? iconBuilder;
   final String tooltip;
   final bool isSelected;
   final VoidCallback onTap;
@@ -211,6 +203,7 @@ class MobileToolbarPanelEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     return PressScaleIconButton(
       icon: icon,
+      iconBuilder: iconBuilder,
       tooltip: tooltip,
       isSelected: isSelected,
       size: mobileToolbarButtonSize,
@@ -242,6 +235,53 @@ class MobileToolbarDivider extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 4),
         color: colorScheme.outlineVariant,
       ),
+    );
+  }
+}
+
+/// 二级面板内容行
+///
+/// [distributed] 为 true 时按钮均分可用宽度，窄屏下等比缩小以免横向滚动；
+/// [trailing] 中的末尾操作固定在右侧，与前面的按钮用分隔线隔开。
+class MobileToolbarPanelRow extends StatelessWidget {
+  const MobileToolbarPanelRow({
+    super.key,
+    required this.children,
+    this.trailing = const <Widget>[],
+    this.distributed = true,
+  });
+
+  final List<Widget> children;
+  final List<Widget> trailing;
+
+  /// 主要按钮是否均分宽度
+  final bool distributed;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Widget> leading = distributed
+        ? [
+            for (final Widget child in children)
+              if (child is MobileToolbarDivider)
+                child
+              else
+                Expanded(
+                  child: FittedBox(fit: BoxFit.scaleDown, child: child),
+                ),
+          ]
+        : children;
+    return Row(
+      children: [
+        if (distributed)
+          ...leading
+        else
+          Expanded(child: MobileToolbarList(children: leading)),
+        if (trailing.isNotEmpty) ...[
+          MobileToolbarDivider(colorScheme: Theme.of(context).colorScheme),
+          ...trailing,
+          const SizedBox(width: 2),
+        ],
+      ],
     );
   }
 }

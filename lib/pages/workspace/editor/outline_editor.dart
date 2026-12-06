@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -6263,14 +6264,23 @@ class OutlineEditorState extends State<OutlineEditor>
   ValueListenable<bool> get mobileSecondaryPanelVisible =>
       _mobileSecondaryPanelVisible;
 
-  void setMobileBottomCapsuleVisible(bool value) {
-    if (_mobileBottomCapsuleVisible.value == value) return;
-    _mobileBottomCapsuleVisible.value = value;
-  }
+  void setMobileBottomCapsuleVisible(bool value) =>
+      _updateMobileOverlayFlag(_mobileBottomCapsuleVisible, value);
 
-  void setMobileSecondaryPanelVisible(bool value) {
-    if (_mobileSecondaryPanelVisible.value == value) return;
-    _mobileSecondaryPanelVisible.value = value;
+  void setMobileSecondaryPanelVisible(bool value) =>
+      _updateMobileOverlayFlag(_mobileSecondaryPanelVisible, value);
+
+  /// 更新浮层显隐；构建期通知会触发非本子树的重建，延迟到帧末再改值
+  void _updateMobileOverlayFlag(ValueNotifier<bool> notifier, bool value) {
+    if (notifier.value == value) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) notifier.value = value;
+      });
+      return;
+    }
+    notifier.value = value;
   }
 
   /// 导图选中主题的数量
@@ -7333,7 +7343,11 @@ class OutlineEditorState extends State<OutlineEditor>
       // 字体颜色
       ContextMenuItem(
         labelText: '字体颜色',
-        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(Icons.format_color_text, color, Colors.red),
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_text_rounded,
+          color,
+          currentFg.color ?? Colors.red,
+        ),
         children: [
           ContextMenuItem(
             label: OutlineColorSwatchMenu(
@@ -7367,7 +7381,11 @@ class OutlineEditorState extends State<OutlineEditor>
       // 字底颜色
       ContextMenuItem(
         labelText: '字底颜色',
-        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(Icons.format_color_fill, color, Colors.amber),
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_fill_rounded,
+          color,
+          currentBg.color ?? Colors.amber,
+        ),
         children: [
           ContextMenuItem(
             label: OutlineColorSwatchMenu(

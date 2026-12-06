@@ -1827,8 +1827,11 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
       // 字体颜色
       ContextMenuItem(
         labelText: '字体颜色',
-        iconBuilder: (color) =>
-            OutlineColorPalette.buildColorBarIcon(Icons.format_color_text, color, Colors.red),
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_text_rounded,
+          color,
+          foreground.color ?? Colors.red,
+        ),
         children: [
           ContextMenuItem(
             label: OutlineColorSwatchMenu(
@@ -1854,8 +1857,11 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
       // 字底颜色
       ContextMenuItem(
         labelText: '字底颜色',
-        iconBuilder: (color) =>
-            OutlineColorPalette.buildColorBarIcon(Icons.format_color_fill, color, Colors.amber),
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_fill_rounded,
+          color,
+          background.color ?? Colors.amber,
+        ),
         children: [
           ContextMenuItem(
             label: OutlineColorSwatchMenu(

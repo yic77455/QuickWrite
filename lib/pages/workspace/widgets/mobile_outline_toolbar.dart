@@ -265,8 +265,12 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                     (!nodeBatchMode &&
                         state.isMindMapMode &&
                         state.mindMapSelectionCount > 0));
-            if (widget.overlay && state != null) {
-              state.setMobileBottomCapsuleVisible(showTable || nodeCapsule);
+            if (state != null) {
+              final bool capsule = PlatformCapabilities.isMobile &&
+                  widget.overlay &&
+                  (showTable || nodeCapsule);
+              state.setMobileBottomCapsuleVisible(capsule);
+              if (!capsule) state.setMobileSecondaryPanelVisible(false);
             }
 
             if (table != null && !showTable) {
@@ -312,7 +316,13 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
         // 批量选择与导图主题选择不属于输入场景，使用胶囊样式
         final bool capsuleStyle =
             PlatformCapabilities.isMobile && (batchBar || mindMapSelectionBar);
-        if (widget.overlay != capsuleStyle) return const SizedBox.shrink();
+        if (widget.overlay != capsuleStyle) {
+          if (widget.overlay) {
+            state.setMobileSecondaryPanelVisible(false);
+            _mindMapSelectionBar = false;
+          }
+          return const SizedBox.shrink();
+        }
 
         // 批量选择模式下选中节点后常显；其余情况仅在软键盘弹出且输入焦点位于编辑器时显示，
         // 键盘一开始收起即隐藏，避免跟随键盘下滑到屏幕底部
@@ -430,14 +440,20 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   }
 
   /// 构建表格模式的二级面板入口
+  ///
+  /// [indicatorColor] 用于颜色类入口，在图标底部显示颜色条。
   Widget _buildTablePanelEntry(
     OutlineToolbarPanel entry,
     IconData icon,
     String tooltip,
-    OutlineToolbarPanel? effective,
-  ) {
+    OutlineToolbarPanel? effective, {
+    Color? indicatorColor,
+  }) {
     return MobileToolbarPanelEntry(
       icon: icon,
+      iconBuilder: indicatorColor == null
+          ? null
+          : (color) => OutlineColorPalette.buildColorBarIcon(icon, color, indicatorColor),
       tooltip: tooltip,
       isSelected: effective == entry,
       onTap: () => _toggleTablePanel(entry, effective),
@@ -457,10 +473,16 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   ) {
     final colorScheme = Theme.of(context).colorScheme;
     final bool mindMap = state.isMindMapMode;
+    // 颜色入口的当前色，未设置或混色时沿用固定指示色
+    final ({bool isUniform, Color? color}) foreground =
+        state.currentColor(isForeground: true);
+    final ({bool isUniform, Color? color}) background =
+        state.currentColor(isForeground: false);
     // 导图选中主题但未进入输入状态时没有光标，快捷输入不可用
     final bool showQuickInput = !batchMode && !(mindMap && !state.hasEditorFocus);
 
     return MobileToolbarShell(
+      fillWidth: true,
       child: Row(
         children: [
           // 二级面板入口
@@ -486,12 +508,14 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                   Icons.format_color_text_rounded,
                   '字体颜色',
                   panel,
+                  indicatorColor: foreground.color ?? Colors.red,
                 ),
                 _buildPanelEntry(
                   OutlineToolbarPanel.backgroundColor,
                   Icons.format_color_fill_rounded,
                   '字底颜色',
                   panel,
+                  indicatorColor: background.color ?? Colors.amber,
                 ),
                 // 插入仅作用于当前节点，批量选择模式下不提供
                 if (!batchMode)
@@ -578,8 +602,14 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   ) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final bool batchMode = table.isBatchMode;
+    // 颜色入口的当前色，未设置或混色时沿用固定指示色
+    final ({bool isUniform, Color? color}) foreground =
+        table.currentColor(isForeground: true);
+    final ({bool isUniform, Color? color}) background =
+        table.currentColor(isForeground: false);
 
     return MobileToolbarShell(
+      fillWidth: true,
       child: Row(
         children: [
           Expanded(
@@ -596,12 +626,14 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                   Icons.format_color_text_rounded,
                   '字体颜色',
                   effectivePanel,
+                  indicatorColor: foreground.color ?? Colors.red,
                 ),
                 _buildTablePanelEntry(
                   OutlineToolbarPanel.backgroundColor,
                   Icons.format_color_fill_rounded,
                   '字底颜色',
                   effectivePanel,
+                  indicatorColor: background.color ?? Colors.amber,
                 ),
                 _buildTablePanelEntry(
                   OutlineToolbarPanel.tableAlignment,
@@ -672,15 +704,19 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
   /// 构建二级面板入口按钮
   ///
-  /// 对应面板展开时按钮图标点亮。
+  /// 对应面板展开时按钮图标点亮；[indicatorColor] 用于颜色类入口，在图标底部显示颜色条。
   Widget _buildPanelEntry(
     OutlineToolbarPanel entry,
     IconData icon,
     String tooltip,
-    OutlineToolbarPanel? current,
-  ) {
+    OutlineToolbarPanel? current, {
+    Color? indicatorColor,
+  }) {
     return MobileToolbarPanelEntry(
       icon: icon,
+      iconBuilder: indicatorColor == null
+          ? null
+          : (color) => OutlineColorPalette.buildColorBarIcon(icon, color, indicatorColor),
       tooltip: tooltip,
       isSelected: current == entry,
       onTap: () => _togglePanel(entry),
@@ -747,13 +783,13 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     }
   }
 
-  /// 构建二级面板容器
+  /// 构建二级面板容器，与一级栏同宽
   Widget _buildPanelContainer(BuildContext context, Widget child) {
     final Widget panelChild = child is MobileToolbarList
-        ? MobileToolbarList(shrinkWrap: true, children: child.children)
+        ? Row(children: [Expanded(child: child)])
         : child;
     return MobileToolbarShell(
-      shrinkToContent: true,
+      fillWidth: true,
       child: panelChild,
     );
   }
@@ -789,7 +825,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
     return _buildPanelContainer(
       context,
-      MobileToolbarList(
+      MobileToolbarPanelRow(
         children: [
           _buildHeadingButton(
             target,
@@ -952,7 +988,25 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
     return _buildPanelContainer(
       context,
-      MobileToolbarList(
+      MobileToolbarPanelRow(
+        distributed: false,
+        trailing: [
+          _buildActionButton(
+            icon: Icons.delete_outline_rounded,
+            tooltip: '删除主题',
+            iconColor: Colors.redAccent,
+            enabled: editable,
+            onPressed: () {
+              final int count = state.mindMapSelectionCount;
+              state.deleteMindMapTopic();
+              if (state.mindMapSelectionCount < count) {
+                SnackBarService.showSuccess(context, '已删除 $count 个主题');
+              } else {
+                SnackBarService.showError(context, '至少保留一个主题');
+              }
+            },
+          ),
+        ],
         children: [
           _buildActionButton(
             icon: Icons.move_down_rounded,
@@ -971,22 +1025,6 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             tooltip: '进入主题',
             enabled: state.canEnterMindMapTopic,
             onPressed: state.enterMindMapTopic,
-          ),
-          _buildDivider(Theme.of(context).colorScheme, height: mobileToolbarPanelDividerHeight),
-          _buildActionButton(
-            icon: Icons.delete_outline_rounded,
-            tooltip: '删除主题',
-            iconColor: Colors.redAccent,
-            enabled: editable,
-            onPressed: () {
-              final int count = state.mindMapSelectionCount;
-              state.deleteMindMapTopic();
-              if (state.mindMapSelectionCount < count) {
-                SnackBarService.showSuccess(context, '已删除 $count 个主题');
-              } else {
-                SnackBarService.showError(context, '至少保留一个主题');
-              }
-            },
           ),
         ],
       ),

@@ -39,6 +39,7 @@ class SettingGraphNodeCard extends StatefulWidget {
     this.onRecordSnapshot,
     this.restoreState,
     this.historyVersion = 0,
+    this.editable = true,
   });
 
   final GraphNode node;
@@ -65,6 +66,9 @@ class SettingGraphNodeCard extends StatefulWidget {
   final SettingGraphTextUndoRecorder? onRecordSnapshot;
   final SettingGraphTextSnapshot? restoreState;
   final int historyVersion;
+
+  /// false 时卡片只用于选择，不进入标题或内容编辑
+  final bool editable;
 
   @override
   State<SettingGraphNodeCard> createState() => _SettingGraphNodeCardState();
@@ -193,6 +197,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
 
   void _handleTitleFocusChanged() {
     if (_titleFocusNode.hasFocus) {
+      if (!widget.editable) {
+        _titleFocusNode.unfocus();
+        return;
+      }
       widget.onEditBegin?.call();
       return;
     }
@@ -244,10 +252,12 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   }
 
   void _startTitleEdit() {
-    if (_isEditingTitle || widget.onTitleChanged == null) return;
+    if (!widget.editable || _isEditingTitle || widget.onTitleChanged == null) {
+      return;
+    }
     setState(() => _isEditingTitle = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !widget.editable) return;
       _titleFocusNode.requestFocus();
       _titleController.selection = TextSelection.collapsed(
         offset: _titleController.text.length,
@@ -682,6 +692,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             onRecordSnapshot: widget.onRecordSnapshot,
             restoreState: widget.restoreState,
             historyVersion: widget.historyVersion,
+            editable: widget.editable,
           ),
         ),
       );

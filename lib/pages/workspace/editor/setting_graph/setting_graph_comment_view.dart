@@ -39,6 +39,7 @@ class SettingGraphCommentView extends StatefulWidget {
     this.searchHit,
     this.onEditBegin,
     this.onEditEnd,
+    this.editable = true,
   });
 
   final GraphNode node;
@@ -56,6 +57,9 @@ class SettingGraphCommentView extends StatefulWidget {
   /// 编辑状态变化回调，供宿主切换底部工具栏
   final VoidCallback? onEditBegin;
   final VoidCallback? onEditEnd;
+
+  /// false 时只用于选择，不进入编辑
+  final bool editable;
 
   @override
   State<SettingGraphCommentView> createState() =>
@@ -227,12 +231,12 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   }
 
   void _startEdit() {
-    if (_isEditing) return;
+    if (!widget.editable || _isEditing) return;
     _focusGuard = true;
     setState(() => _isEditing = true);
     widget.onEditBegin?.call();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !widget.editable) return;
       _focusNode.requestFocus();
       _textController.selection = TextSelection.collapsed(
         offset: _textController.text.length,

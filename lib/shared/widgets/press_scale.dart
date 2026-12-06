@@ -105,6 +105,9 @@ class PressScaleIconButton extends StatelessWidget {
   /// 按钮图标
   final IconData icon;
 
+  /// 自定义图标构建器，接收当前图标颜色（含选中/按下状态），优先于 [icon]
+  final Widget Function(Color color)? iconBuilder;
+
   /// 提示文本，鼠标悬停或移动端长按时显示
   final String tooltip;
 
@@ -142,6 +145,7 @@ class PressScaleIconButton extends StatelessWidget {
     super.key,
     required this.icon,
     required this.tooltip,
+    this.iconBuilder,
     this.onPressed,
     this.isSelected = false,
     this.selectedColor,
@@ -182,7 +186,11 @@ class PressScaleIconButton extends StatelessWidget {
             child: TweenAnimationBuilder<Color?>(
               tween: ColorTween(end: pressed ? pressedColor : baseColor),
               duration: duration,
-              builder: (context, color, _) => Icon(icon, size: iconSize, color: color),
+              builder: (context, color, _) {
+                final Color currentColor = color ?? baseColor;
+                return iconBuilder?.call(currentColor) ??
+                    Icon(icon, size: iconSize, color: currentColor);
+              },
             ),
           ),
         ),

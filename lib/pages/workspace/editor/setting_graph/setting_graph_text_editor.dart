@@ -188,6 +188,7 @@ class SettingGraphTextContent extends StatefulWidget {
     this.onRecordSnapshot,
     this.restoreState,
     this.historyVersion = 0,
+    this.editable = true,
   });
 
   final GraphNode node;
@@ -207,6 +208,9 @@ class SettingGraphTextContent extends StatefulWidget {
   final SettingGraphTextUndoRecorder? onRecordSnapshot;
   final SettingGraphTextSnapshot? restoreState;
   final int historyVersion;
+
+  /// false 时只允许预览与选中，不进入输入态
+  final bool editable;
 
   @override
   State<SettingGraphTextContent> createState() =>
@@ -352,6 +356,10 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
 
   void _handleFocusChanged() {
     if (_focusNode.hasFocus) {
+      if (!widget.editable) {
+        _focusNode.unfocus();
+        return;
+      }
       widget.onEditBegin?.call();
       return;
     }
@@ -363,7 +371,7 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   }
 
   void _handleContextMenuChanged() {
-    if (ContextMenu.showingListenable.value) return;
+    if (!widget.editable || ContextMenu.showingListenable.value) return;
     if (_isEditing && mounted && !_focusNode.hasFocus) {
       _focusNode.requestFocus();
     }
@@ -388,10 +396,10 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   void _startEditing() => _startEditingAt(null);
 
   void _startEditingAt(int? offset) {
-    if (_isEditing) return;
+    if (!widget.editable || _isEditing) return;
     setState(() => _isEditing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_focusNode.canRequestFocus) return;
+      if (!mounted || !widget.editable || !_focusNode.canRequestFocus) return;
       _focusNode.requestFocus();
       final int desired = offset ?? _lastSelection.baseOffset;
       final int caret = desired.clamp(0, _controller.text.length);
