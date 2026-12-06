@@ -40,15 +40,38 @@ class SketchShape {
   double get extent => ring > 0 ? ring : rect.shortestSide;
 }
 
+/// A [SketchLabel] laid out once: its paragraph and where it sits in the node.
+///
+/// Held rather than a widget so a screenful of titles costs a paint each and
+/// nothing is built or laid out again while the canvas moves.
+class ResolvedLabel {
+  ResolvedLabel(this.painter, this.offset, this.fontSize);
+
+  final TextPainter painter;
+  final Offset offset;
+
+  /// The style's size, which decides when the label is too small to draw.
+  final double fontSize;
+
+  void dispose() => painter.dispose();
+}
+
 /// A sketch reduced to what the painter draws: [shapes] in paint order, with
 /// text already laid out into bars and the border as a ring after the parts.
 @immutable
 class ResolvedSketch {
-  const ResolvedSketch._(this.sketch, this.size, this.shapes, this.flat);
+  const ResolvedSketch._(
+    this.sketch,
+    this.size,
+    this.shapes,
+    this.labels,
+    this.flat,
+  );
 
   factory ResolvedSketch.of(NodeSketch sketch, Size size) {
     final body = Offset.zero & size;
     final shapes = <SketchShape>[SketchShape(body, sketch.fill, sketch.radius)];
+    final labels = <ResolvedLabel>[];
     for (final part in sketch.parts) {
       switch (part) {
         case SketchBox(
@@ -66,6 +89,8 @@ class ResolvedSketch {
           shapes.add(SketchShape(rect, color, BorderRadius.zero));
         case SketchText():
           _addTextBars(shapes, part);
+        case SketchLabel():
+          _addLabel(labels, part);
       }
     }
     final border = sketch.border;
@@ -74,17 +99,31 @@ class ResolvedSketch {
         SketchShape(body, border, sketch.radius, ring: sketch.borderWidth),
       );
     }
-    return ResolvedSketch._(sketch, size, shapes, _flatColour(sketch, size));
+    return ResolvedSketch._(
+      sketch,
+      size,
+      shapes,
+      labels,
+      _flatColour(sketch, size),
+    );
   }
 
   final NodeSketch sketch;
   final Size size;
   final List<SketchShape> shapes;
+  final List<ResolvedLabel> labels;
 
   /// The one colour the node is drawn in once it is a dot: its fill with
   /// every box over it mixed in by area, so a coloured header band still
   /// tints the dot of a card whose band it was.
   final Color flat;
+
+  /// Releases the paragraphs the labels hold.
+  void dispose() {
+    for (final label in labels) {
+      label.dispose();
+    }
+  }
 
   static void _addTextBars(List<SketchShape> shapes, SketchText text) {
     if (text.text.isEmpty) return;
@@ -119,6 +158,33 @@ class ResolvedSketch {
       }
     }
     painter.dispose();
+  }
+
+  static void _addLabel(List<ResolvedLabel> labels, SketchLabel label) {
+    if (label.text.isEmpty ||
+        label.rect.width <= 0 ||
+        label.rect.height <= 0) {
+      return;
+    }
+    final painter =
+        TextPainter(
+            text: TextSpan(text: label.text, style: label.style),
+            textDirection: TextDirection.ltr,
+            textAlign: label.align,
+            maxLines: label.maxLines,
+            ellipsis: label.maxLines == 1 ? '…' : null,
+          )
+          ..layout(minWidth: label.rect.width, maxWidth: label.rect.width);
+    final top = label.maxLines == 1
+        ? label.rect.center.dy - painter.height / 2
+        : label.rect.top;
+    labels.add(
+      ResolvedLabel(
+        painter,
+        Offset(label.rect.left, top),
+        label.style.fontSize ?? 14,
+      ),
+    );
   }
 
   static Color _flatColour(NodeSketch sketch, Size size) {
@@ -182,18 +248,28 @@ class SketchCache {
     debugResolveCount++;
     final resolved = ResolvedSketch.of(sketch, size);
     _entries[node.id] = _Entry(node, sketcher, resolved);
+    entry?.resolved.dispose();
     return resolved;
   }
 
   /// Forgets every sketch, for when something outside the nodes moved.
-  void clear() => _entries.clear();
+  void clear() {
+    for (final entry in _entries.values) {
+      entry.resolved.dispose();
+    }
+    _entries.clear();
+  }
 
   /// Drops the entries of nodes no longer in [nodes]. Cheap to call every
   /// frame: it only walks when the map is a different one from last time.
   void prune(Map<String, GraphNode> nodes) {
     if (identical(_prunedAgainst, nodes)) return;
     _prunedAgainst = nodes;
-    _entries.removeWhere((id, _) => !nodes.containsKey(id));
+    _entries.removeWhere((id, entry) {
+      if (nodes.containsKey(id)) return false;
+      entry.resolved.dispose();
+      return true;
+    });
   }
 
   @visibleForTesting

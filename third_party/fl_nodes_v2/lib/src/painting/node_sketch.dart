@@ -187,6 +187,38 @@ final class SketchBar extends SketchPart {
   int get hashCode => Object.hash(rect, color);
 }
 
+/// 以真实字形绘制的文字，用于缩小时仍需要认得出的少数标签（如卡片标题）。
+///
+/// 与 [SketchText] 不同，它不折成条块，因此每个标签都是一次文字绘制；
+/// 节点很多时会明显更贵，只给标题这类短标签用。
+final class SketchLabel extends SketchPart {
+  const SketchLabel(
+    this.rect,
+    this.text,
+    this.style, {
+    this.maxLines = 1,
+    this.align = TextAlign.start,
+  });
+
+  final Rect rect;
+  final String text;
+  final TextStyle style;
+  final int? maxLines;
+  final TextAlign align;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SketchLabel &&
+      other.rect == rect &&
+      other.text == text &&
+      other.style == style &&
+      other.maxLines == maxLines &&
+      other.align == align;
+
+  @override
+  int get hashCode => Object.hash(rect, text, style, maxLines, align);
+}
+
 /// Text inside [rect], drawn as one bar per line it lays out to.
 ///
 /// Laid out with [style] the way a `Text` with the same [maxLines] and

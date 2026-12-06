@@ -193,6 +193,7 @@ class SketchPainter extends CustomPainter {
     }
     if (coverage >= 1) {
       triangles.draw(canvas);
+      _paintLabels(canvas, scale);
     } else {
       triangles.draw(canvas, mask: _ditherShader());
       canvas.restore();
@@ -226,6 +227,24 @@ class SketchPainter extends CustomPainter {
     }
 
     canvas.restore();
+  }
+
+  /// 画真实字形的标签（目前只用于卡片标题）。
+  ///
+  /// 它不是三角形，无法并进 [triangles] 的一次绘制，所以按节点顺序单独
+  /// 画一遍；字号太小、以及整块被压成色块的节点直接跳过。
+  void _paintLabels(Canvas canvas, double scale) {
+    for (final node in nodes) {
+      final sketch = sketchOf(node);
+      if (sketch.labels.isEmpty) continue;
+      if (sketch.size.shortestSide * scale < sketchFlatBelow) continue;
+      // 卡片在屏幕上太小时标题已不可读，跳过以省下逐条文字绘制
+      if (sketch.size.width * scale < 56) continue;
+      for (final label in sketch.labels) {
+        if (label.fontSize * scale < 4) continue;
+        label.painter.paint(canvas, node.position + label.offset);
+      }
+    }
   }
 
   /// The dither pattern for [coverage], tiled one texel to a physical pixel.

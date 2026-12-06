@@ -33,6 +33,8 @@ import 'setting_graph_import_dialog.dart';
 import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_node_card.dart';
+import 'setting_graph_node_sketch.dart';
+import 'setting_graph_perf_log.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_search.dart';
 import 'setting_graph_settings_card.dart';
@@ -143,6 +145,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   final GlobalKey _settingsButtonKey = GlobalKey();
   bool _isSettingsCardVisible = false;
 
+  /// 低缩放下的卡片草图配置，按主题与字号缓存，避免每帧重建导致草图失效
+  NodeSketches? _sketches;
+  (ColorScheme, String, double)? _sketchesKey;
+
   /// 快捷键侧边栏的宽度
   static const double _shortcutPanelWidth = 320;
 
@@ -166,6 +172,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   @override
   void initState() {
     super.initState();
+    SettingGraphPerfLog.attach();
     _controller = NodeEditorController(definitions: settingGraphDefinitions);
     _controller.snapToGrid = SettingsService.instance.settingGraphSnapToGrid;
     _minimapController = MinimapController();
@@ -196,6 +203,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   @override
   void dispose() {
+    SettingGraphPerfLog.detach();
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.history.onJump = null;
     _controller.removeListener(_handleGraphChanged);
@@ -2228,6 +2236,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               theme: _buildTheme(context),
               nodeBuilder: _buildNode,
               commentBuilder: _buildComment,
+              // 低缩放下用草图替代整卡构建，保证适应画布视图的流畅度
+              sketches: _resolveSketches(context),
               // 左键拖动画布，Shift+左键框选；中键、右键也能拖动画布
               canvasDragBehavior: CanvasDragBehavior.pan,
               // 拖动热区由卡片自身标出，文本区不参与拖动
@@ -2404,6 +2414,32 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         onEditBegin: () => _beginCommentEdit(node.id),
         onEditEnd: _endCommentEdit,
       ),
+    );
+  }
+
+  /// 低缩放下的卡片草图配置
+  ///
+  /// 缩放低于阈值时由画布批量绘制草图，不再构建整卡控件，是「适应画布」
+  /// 视图下掉帧的主要优化点。配置按配色与字号缓存，保证草图的缓存键稳定。
+  NodeSketches _resolveSketches(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final SettingsService settings = SettingsService.instance;
+    final (ColorScheme, String, double) key = (
+      scheme,
+      settings.settingGraphFontFamily,
+      settings.settingGraphFontSize,
+    );
+    final NodeSketches? cached = _sketches;
+    if (cached != null && _sketchesKey == key) return cached;
+    _sketchesKey = key;
+    return _sketches = NodeSketches(
+      // 该缩放以下文字已难以辨读，改由草图批量绘制；移动端更早切换
+      below: PlatformCapabilities.isMobile ? 0.65 : 0.55,
+      // 不做抖动过渡：过渡区间会同时构建卡片并叠加草图，既难看又更卡
+      dither: 0,
+      // 每帧最多建 2 张实卡，其余先用草图顶上：单帧构建成本可控，不会整屏一起卡
+      mountsPerFrame: 2,
+      sketch: (node, size) => settingGraphNodeSketch(node, size, scheme),
     );
   }
 

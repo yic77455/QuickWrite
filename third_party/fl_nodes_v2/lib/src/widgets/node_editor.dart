@@ -545,12 +545,13 @@ class NodeEditorState extends State<NodeEditor>
   /// engine's text layout — about a tenth of a millisecond for a card with a
   /// paragraph on it — so a screenful at once is a visible stall, and this
   /// spreads it over frames. A node whose sketch is not ready stays built.
-  static const Duration _sketchBudget = Duration(milliseconds: 4);
+  static const Duration _sketchBudget = Duration(milliseconds: 2);
 
-  /// How far above [NodeSketches.below] sketches start being laid out
-  /// ahead of the switch, as a multiple of it: a zoom heading out has its
-  /// sketches ready by the time it gets there.
-  static const double _sketchPrewarm = 1.6;
+  /// 提前排版草图的缩放余量（相对 [NodeSketches.below] 的倍数）。
+  ///
+  /// 设为 1 表示不在阈值上方提前排版：那段缩放仍以整卡为主，提前排版会
+  /// 让每次缩放都固定花掉一段布局预算，反而更卡。
+  static const double _sketchPrewarm = 1.0;
 
   bool _sketchFramePending = false;
 
@@ -662,6 +663,8 @@ class NodeEditorState extends State<NodeEditor>
     _edgeScrollTicker.dispose();
     _portLongPressTimer?.cancel();
     _gridShader?.dispose();
+    // 释放草图缓存里标签的排版对象
+    _sketches.clear();
     _sketchRefresh?.removeListener(_handleSketchRefresh);
     _focusNode.dispose();
     // Only ever the one made here: a host's controller outlives its editor.
@@ -2500,6 +2503,17 @@ class NodeEditorState extends State<NodeEditor>
     );
   }
 
+  /// 视口外保持挂载的余量，相对视口较短边的比例
+  ///
+  /// 卡片在边界被销毁、拖回来又重建，是拖动卡顿的主因（整棵内容树与
+  /// Markdown 都要重来）；留半屏余量后，来回拖动不再反复重建。
+  static const double _keepAliveFactor = 0.5;
+
+  /// 不超过这个数量的节点图谱直接全量挂载，不做视口裁剪
+  ///
+  /// 小图谱全量保留后，平移不会销毁重建任何卡片，来回拖动也没有重建成本。
+  static const int _keepAllNodesBelow = 80;
+
   Widget _buildCanvas(Size size) {
     final viewport = _viewport;
     final theme = _theme;
@@ -2509,9 +2523,18 @@ class NodeEditorState extends State<NodeEditor>
     // Culled once and shared: the node layer builds these, and the port
     // painter draws their handles over the top.
     final visible = viewport.visibleSceneRect(size);
-    final drawn = _controller.layout.nodesIn(
-      visible.inflate(theme.portHitRadius * 2),
-    );
+    final List<GraphNode> drawn;
+    if (_controller.graph.nodes.length <= _keepAllNodesBelow) {
+      // 小图谱全量挂载：平移不销毁重建，来回拖动也没有重建成本
+      drawn = _controller.layout.nodesInPaintOrder;
+    } else {
+      // 视口外多留一圈，节点控件不随边界销毁重建
+      final double keepAlive =
+          math.min(size.width, size.height) * _keepAliveFactor / viewport.scale;
+      drawn = _controller.layout.nodesIn(
+        visible.inflate(theme.portHitRadius * 2 + keepAlive),
+      );
+    }
     // Asked for separately: a frame reaches beyond its members, and two of
     // them either side of the screen leave it crossing a viewport that neither
     // node is in.
@@ -2990,9 +3013,11 @@ class NodeEditorState extends State<NodeEditor>
     final pinned = _pinnedNodeIds();
     final chosen = <String>{};
     var waiting = false;
+    // 首次构建不设预算：打开文档时先把整屏草图铺好，避免一次构建所有实卡
+    final bool firstBuild = !_nodesMounted;
     for (final node in drawn) {
       if (pinned.contains(node.id)) continue;
-      if (_readySketch(node, config, clock)) {
+      if (_readySketch(node, config, clock, unlimited: firstBuild)) {
         chosen.add(node.id);
       } else {
         waiting = true;
@@ -3020,12 +3045,17 @@ class NodeEditorState extends State<NodeEditor>
       MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
 
   /// Whether [node]'s sketch is ready, laying it out first if [clock] is
-  /// still inside [_sketchBudget].
-  bool _readySketch(GraphNode node, NodeSketches config, Stopwatch clock) {
+  /// still inside [_sketchBudget] — or always, when [unlimited].
+  bool _readySketch(
+    GraphNode node,
+    NodeSketches config,
+    Stopwatch clock, {
+    bool unlimited = false,
+  }) {
     final size = _controller.layout.sizeOf(node);
     final sketcher = _sketcherFor(node, config);
     if (_sketches.isReady(node, size, sketcher)) return true;
-    if (clock.elapsed >= _sketchBudget) return false;
+    if (!unlimited && clock.elapsed >= _sketchBudget) return false;
     _sketches.resolve(node, size, sketcher);
     return true;
   }
@@ -3040,14 +3070,14 @@ class NodeEditorState extends State<NodeEditor>
   /// sketch ready and no budget left to lay one out is built at once:
   /// waiting would mean drawing nothing there at all.
   ///
-  /// Not on the first build of a document, which has no sketches yet and no
-  /// cards to keep: it is built whole, as it always was.
+  /// On the first build every sketch is laid out regardless of the budget:
+  /// opening a document then shows the whole board as sketches and the cards
+  /// arrive a few a frame, instead of building the lot in one long frame.
   Set<String> _deferredMounts(
     List<GraphNode> drawn,
     NodeSketches config,
     Stopwatch clock,
   ) {
-    if (!_nodesMounted) return const <String>{};
     final fresh = <GraphNode>[
       for (final node in drawn)
         if (!_slots.containsKey(node.id)) node,
@@ -3061,9 +3091,12 @@ class NodeEditorState extends State<NodeEditor>
             .distanceSquared;
     fresh.sort((a, b) => distance(a).compareTo(distance(b)));
 
+    final bool firstBuild = !_nodesMounted;
     final deferred = <String>{};
     for (final node in fresh.skip(config.mountsPerFrame)) {
-      if (_readySketch(node, config, clock)) deferred.add(node.id);
+      if (_readySketch(node, config, clock, unlimited: firstBuild)) {
+        deferred.add(node.id);
+      }
     }
     if (deferred.isNotEmpty) _scheduleSketchFrame();
     return deferred;

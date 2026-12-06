@@ -14,6 +14,7 @@ import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_outline_preview.dart';
+import 'setting_graph_perf_log.dart';
 import 'setting_graph_search.dart';
 import 'setting_graph_text_editor.dart';
 
@@ -84,6 +85,16 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   /// 内容区键，用于在文字卡片中定位查找命中
   final GlobalKey _bodyKey = GlobalKey();
 
+  /// 内容区控件缓存，避免悬停、选中时重建整棵内容树
+  Widget? _cachedBody;
+  GraphNode? _bodyNode;
+  SettingGraphOutlineNode? _bodyPreview;
+  SettingGraphSearchHit? _bodyHit;
+  bool _bodyEditable = true;
+  ColorScheme? _bodyScheme;
+  int _bodyHistoryVersion = 0;
+  SettingGraphTextSnapshot? _bodyRestore;
+
   bool _isEditingTitle = false;
   DateTime? _lastTitleTapAt;
 
@@ -95,6 +106,11 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   @override
   void initState() {
     super.initState();
+    SettingGraphPerfLog.event(
+      'card+ ${widget.node.type} ${widget.node.id} '
+      'preview=${widget.sourcePreview != null} '
+      'md=${widget.node.field<String>('contentMarkdown')?.length ?? 0}',
+    );
     _titleFocusNode.addListener(_handleTitleFocusChanged);
     _scheduleScrollToHit();
   }
@@ -187,6 +203,9 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
 
   @override
   void dispose() {
+    SettingGraphPerfLog.event(
+      'card- ${widget.node.type} ${widget.node.id}',
+    );
     if (_titleFocusNode.hasFocus) widget.onEditEnd?.call();
     _titleFocusNode.removeListener(_handleTitleFocusChanged);
     _titleController.dispose();
@@ -329,10 +348,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 : type == SettingGraphNodeType.text
                 ? accent.withValues(alpha: 0.28)
                 : scheme.outlineVariant.withValues(alpha: 0.65);
-            Widget body = KeyedSubtree(
-              key: _bodyKey,
-              child: _buildBody(cardContext, type, accent),
-            );
+            Widget body = _buildBodyCached(cardContext, type, accent);
             Widget? header;
             if (showChrome) {
               header = _buildHeader(cardContext, type, accent);
@@ -662,6 +678,40 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     );
   }
 
+  /// 复用内容区控件
+  ///
+  /// 悬停、选中只改外观，内容区不需要重建；返回同一实例可让 Flutter 直接
+  /// 跳过这棵子树（大纲预览、Markdown 预览等），避免拖动经过卡片时卡顿。
+  Widget _buildBodyCached(
+    BuildContext context,
+    SettingGraphNodeType type,
+    Color accent,
+  ) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final Widget? cached = _cachedBody;
+    if (cached != null &&
+        identical(_bodyNode, widget.node) &&
+        identical(_bodyPreview, widget.sourcePreview) &&
+        identical(_bodyHit, widget.searchHit) &&
+        _bodyEditable == widget.editable &&
+        _bodyScheme == scheme &&
+        _bodyHistoryVersion == widget.historyVersion &&
+        identical(_bodyRestore, widget.restoreState)) {
+      return cached;
+    }
+    _bodyNode = widget.node;
+    _bodyPreview = widget.sourcePreview;
+    _bodyHit = widget.searchHit;
+    _bodyEditable = widget.editable;
+    _bodyScheme = scheme;
+    _bodyHistoryVersion = widget.historyVersion;
+    _bodyRestore = widget.restoreState;
+    return _cachedBody = KeyedSubtree(
+      key: _bodyKey,
+      child: _buildBody(context, type, accent),
+    );
+  }
+
   Widget _buildBody(
     BuildContext context,
     SettingGraphNodeType type,
@@ -704,9 +754,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             type == SettingGraphNodeType.outline)) {
       final SettingGraphSearchHit? hit = widget.searchHit;
       final bool highlight = hit?.field == SettingGraphSearchField.importedContent;
-      return _HoverScrollView(
+      return _HoverScrollbar(
         controller: _contentScrollController,
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
         child: SettingGraphOutlinePreview(
           node: preview,
           accent: accent,
@@ -715,6 +764,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
           scrollController: _contentScrollController,
           highlightKeyword: highlight ? hit?.keyword : null,
           highlightOccurrence: hit?.occurrence ?? 0,
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
         ),
       );
     }
@@ -803,8 +853,15 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
       color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
       child: Image.file(
         File(path),
+        cacheWidth: _imageDecodeWidth(context),
         width: double.infinity,
         fit: BoxFit.contain,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (frame == 0 && !wasSynchronouslyLoaded) {
+            SettingGraphPerfLog.event('image+ $path');
+          }
+          return child;
+        },
         errorBuilder: (context, error, stackTrace) => Center(
           child: Icon(
             Icons.broken_image_outlined,
@@ -814,6 +871,16 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         ),
       ),
     );
+  }
+
+  /// 按卡片显示宽度分档解码，避免整张原图进入内存
+  ///
+  /// 分档是为了拖动缩放时不至于每帧都触发一次重新解码。
+  int? _imageDecodeWidth(BuildContext context) {
+    final double width = widget.node.width;
+    if (!width.isFinite || width <= 0) return null;
+    final double pixels = width * MediaQuery.devicePixelRatioOf(context);
+    return (pixels.clamp(256, 2048) / 256).ceil() * 256;
   }
 
   Widget _buildSource(

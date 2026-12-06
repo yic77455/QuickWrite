@@ -24,6 +24,7 @@ class SettingGraphOutlinePreview extends StatefulWidget {
     this.highlightKeyword,
     this.highlightOccurrence = 0,
     this.scrollController,
+    this.padding = const EdgeInsets.fromLTRB(12, 6, 12, 10),
   });
 
   /// 要展示子节点的大纲节点（整篇设定时为虚拟根节点）
@@ -43,6 +44,9 @@ class SettingGraphOutlinePreview extends StatefulWidget {
 
   /// 预览外层滚动控制器，用于滚动到命中位置
   final ScrollController? scrollController;
+
+  /// 内容四周留白，由外层卡片传入
+  final EdgeInsetsGeometry padding;
 
   @override
   State<SettingGraphOutlinePreview> createState() =>
@@ -176,13 +180,42 @@ class _SettingGraphOutlinePreviewState
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (showSelf) ..._buildAttachments(widget.node),
-        ..._buildNodes(widget.node.children, 0),
-      ],
+    final List<_PreviewRow> rows = _collectRows();
+    // 查找定位需要整棵树都构建出来才能按段落滚动；平时只按需构建可见行，
+    // 避免一张卡片把整份大纲的控件全部建出来造成卡顿
+    if (widget.highlightKeyword?.isNotEmpty == true) {
+      return SingleChildScrollView(
+        controller: widget.scrollController,
+        padding: widget.padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showSelf) ..._buildAttachments(widget.node),
+            for (final _PreviewRow row in rows) _buildRow(row),
+          ],
+        ),
+      );
+    }
+
+    final int lead = showSelf ? 1 : 0;
+    return ListView.builder(
+      controller: widget.scrollController,
+      padding: widget.padding,
+      itemCount: rows.length + lead,
+      itemBuilder: (context, index) {
+        if (showSelf && index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ..._buildAttachments(widget.node),
+              const SizedBox(height: 6),
+            ],
+          );
+        }
+        return _buildRow(rows[index - lead]);
+      },
     );
   }
 
@@ -216,14 +249,26 @@ class _SettingGraphOutlinePreviewState
     ];
   }
 
-  List<Widget> _buildNodes(List<SettingGraphOutlineNode> nodes, int depth) {
-    return [
-      for (final SettingGraphOutlineNode node in nodes)
-        ..._buildNode(node, depth),
-    ];
+  /// 按折叠状态把可见节点摊平成行，供懒加载列表按需构建
+  List<_PreviewRow> _collectRows() {
+    final List<_PreviewRow> rows = <_PreviewRow>[];
+    final bool expandAll = widget.highlightKeyword?.isNotEmpty == true;
+    void visit(List<SettingGraphOutlineNode> nodes, int depth) {
+      for (final SettingGraphOutlineNode node in nodes) {
+        rows.add(_PreviewRow(node, depth));
+        if (node.children.isEmpty) continue;
+        if (!expandAll && _collapsed.contains(node.key)) continue;
+        visit(node.children, depth + 1);
+      }
+    }
+
+    visit(widget.node.children, 0);
+    return rows;
   }
 
-  List<Widget> _buildNode(SettingGraphOutlineNode node, int depth) {
+  Widget _buildRow(_PreviewRow row) {
+    final SettingGraphOutlineNode node = row.node;
+    final int depth = row.depth;
     final bool hasChildren = node.children.isNotEmpty;
     // 查找高亮期间展开全部节点，保证命中内容可见
     final bool expanded =
@@ -232,31 +277,28 @@ class _SettingGraphOutlinePreviewState
     final double fontSize =
         _baseFontSize + outlineHeadingFontOffset(node.headingLevel);
 
-    return [
-      Padding(
-        padding: EdgeInsets.only(left: depth * _indent, top: 2, bottom: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildFoldHandle(node, hasChildren, expanded, fontSize),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (node.text.isNotEmpty) _buildRichText(node, fontSize),
-                  if (node.text.isNotEmpty && _hasAttachments(node))
-                    const SizedBox(height: 5),
-                  ..._buildAttachments(node),
-                ],
-              ),
+    return Padding(
+      padding: EdgeInsets.only(left: depth * _indent, top: 2, bottom: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildFoldHandle(node, hasChildren, expanded, fontSize),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (node.text.isNotEmpty) _buildRichText(node, fontSize),
+                if (node.text.isNotEmpty && _hasAttachments(node))
+                  const SizedBox(height: 5),
+                ..._buildAttachments(node),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
-      if (hasChildren && expanded) ..._buildNodes(node.children, depth + 1),
-    ];
+    );
   }
 
   /// 圆点默认显示；有子节点时悬停显示折叠图标，折叠状态常显展开图标
@@ -545,4 +587,12 @@ class _SettingGraphOutlinePreviewState
       ),
     );
   }
+}
+
+/// 预览列表中的一行：一个节点与其层级缩进
+class _PreviewRow {
+  const _PreviewRow(this.node, this.depth);
+
+  final SettingGraphOutlineNode node;
+  final int depth;
 }

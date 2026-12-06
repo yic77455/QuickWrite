@@ -153,6 +153,7 @@ export 'src/painting/node_sketch.dart'
         NodeSketches,
         SketchBar,
         SketchBox,
+        SketchLabel,
         SketchPart,
         SketchText;
 export 'src/painting/grid_painter.dart' show GridPainter;

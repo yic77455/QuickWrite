@@ -607,10 +607,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
             ),
             // 箭头交互层（桌面端有子节点时叠加在连接线上方）
             if (hasChildren && !isMobile)
-              IgnorePointer(
-                ignoring: widget.isBatchMode,
-                child: _buildArrowButton(node, colorScheme, indentWidth),
-              ),
+              _buildArrowButton(node, colorScheme, indentWidth),
             // 圆点交互热区：点击进入该节点主题，长按进入拖拽排序，位于箭头之上以便优先响应
             if (widget.onDotDragStart != null || widget.onDotTap != null) _buildDotHandle(columnOffset),
           ],
@@ -828,37 +825,41 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
     return Positioned(
       left: widget.depth * indentWidth,
       top: 0,
-      child: SizedBox(
-        width: indentWidth,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(width: indentWidth, height: _textLineHeight / 2 - OutlineNodeTile.foldArrowTopOffset),
-            Opacity(
-              opacity: _isHovered ? 1.0 : 0.0,
-              child: Material(
-                color: _isHovered ? nodeBackgroundColor : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-                child: InkWell(
-                  onTap: widget.onToggleExpand,
+      // Positioned 必须是 Stack 的直接子节点，交互屏蔽要放在它内部
+      child: IgnorePointer(
+        ignoring: widget.isBatchMode,
+        child: SizedBox(
+          width: indentWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(width: indentWidth, height: _textLineHeight / 2 - OutlineNodeTile.foldArrowTopOffset),
+              Opacity(
+                opacity: _isHovered ? 1.0 : 0.0,
+                child: Material(
+                  color: _isHovered ? nodeBackgroundColor : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
-                  hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.1),
-                  child: Padding(
-                    padding: const EdgeInsets.all(OutlineNodeTile.foldArrowPadding),
-                    child: AnimatedRotation(
-                      turns: node.isExpanded ? 0.25 : 0,
-                      duration: const Duration(milliseconds: 150),
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        size: OutlineNodeTile.foldArrowIconSize,
-                        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                  child: InkWell(
+                    onTap: widget.onToggleExpand,
+                    borderRadius: BorderRadius.circular(10),
+                    hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.1),
+                    child: Padding(
+                      padding: const EdgeInsets.all(OutlineNodeTile.foldArrowPadding),
+                      child: AnimatedRotation(
+                        turns: node.isExpanded ? 0.25 : 0,
+                        duration: const Duration(milliseconds: 150),
+                        child: Icon(
+                          Icons.chevron_right_rounded,
+                          size: OutlineNodeTile.foldArrowIconSize,
+                          color: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
