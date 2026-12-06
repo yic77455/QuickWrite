@@ -120,6 +120,7 @@ mixin BookDataMixin on WorkspaceStateBase {
           return null;
         }
       case EditorTabType.settings:
+      case EditorTabType.settingGraph:
         try {
           final item = _settingItems.firstWhere((i) => i.uuid == tab.id);
           return getSettingItemFilePath(item);
@@ -1369,6 +1370,15 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
   }
 
+  /// 读取设定图谱的节点摘要，供大纲关联选择器展示
+  Future<List<SettingGraphNodeSummary>> readSettingGraphNodes(
+    SettingItemModel item,
+  ) {
+    final String filePath = getSettingItemFilePath(item);
+    if (filePath.isEmpty) return Future.value(const []);
+    return SettingGraphStore.instance.readNodeSummaries(filePath);
+  }
+
   /// 保存设定项内容到文件
   /// [item] 设定项模型
   /// [content] 设定项内容
@@ -1418,6 +1428,23 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
   }
 
+  /// 记录设定图谱已保存并通知云同步
+  Future<void> markSettingGraphSaved(String itemUuid) async {
+    if (_currentBook == null) return;
+    final SettingItemModel? item = _settingItems
+        .where((i) => i.uuid == itemUuid)
+        .firstOrNull;
+    if (item == null) return;
+
+    item.updatedAt = DateTime.now();
+    _currentBook!.updatedAt = DateTime.now();
+    await _isar.writeTxn(() async {
+      await _isar.settingItemModels.put(item);
+      await _isar.bookModels.put(_currentBook!);
+    });
+    _notifyBookshelfRefresh();
+  }
+
   /// 新建设定分组
   /// [name] 分组名称
   /// 返回新建的设定分组模型，失败返回 null
@@ -1461,10 +1488,12 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// 新建设定项
   /// [title] 设定项标题
   /// [groupUuid] 分组 UUID，空字符串表示未分组
+  /// [isGraph] 是否创建为设定图谱（使用独立的图谱数据文件）
   /// 返回新建的设定项模型，失败返回 null
   Future<SettingItemModel?> addSettingItem({
     required String title,
     String groupUuid = '',
+    bool isGraph = false,
   }) async {
     if (_currentBook == null) return null;
 
@@ -1480,15 +1509,18 @@ mixin BookDataMixin on WorkspaceStateBase {
     final groupMaxOrder = groupItems.fold<int>(0, (max, i) => i.groupOrderIndex > max ? i.groupOrderIndex : max);
 
     // 生成文件路径
+    final String extension = isGraph
+        ? GlobalConstants.settingGraphFileExtension
+        : GlobalConstants.settingFileExtension;
     String filePath;
     final groupName = getSettingGroupName(groupUuid);
     if (groupName.isNotEmpty) {
       filePath = joinRelativePath([
         _sanitizeFileName(groupName),
-        '${_sanitizeFileName(title)}${GlobalConstants.settingFileExtension}',
+        '${_sanitizeFileName(title)}$extension',
       ]);
     } else {
-      filePath = '${_sanitizeFileName(title)}${GlobalConstants.settingFileExtension}';
+      filePath = '${_sanitizeFileName(title)}$extension';
     }
 
     final item = SettingItemModel()
@@ -1614,10 +1646,13 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 更新所有设定项的 filePath
     for (final item in groupItems) {
+      final String extension = item.isGraph
+          ? GlobalConstants.settingGraphFileExtension
+          : GlobalConstants.settingFileExtension;
       item.updatedAt = DateTime.now();
       item.filePath = joinRelativePath([
         _sanitizeFileName(newName),
-        '${_sanitizeFileName(item.title)}${GlobalConstants.settingFileExtension}',
+        '${_sanitizeFileName(item.title)}$extension',
       ]);
     }
 
@@ -1663,6 +1698,9 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 保存旧标题和文件路径，用于后续重命名文件和备份目录
     final oldTitle = item.title;
     final oldFilePath = getSettingItemFilePath(item);
+    final String extension = item.isGraph
+        ? GlobalConstants.settingGraphFileExtension
+        : GlobalConstants.settingFileExtension;
 
     // 更新标题
     item.title = newTitle;
@@ -1673,10 +1711,10 @@ mixin BookDataMixin on WorkspaceStateBase {
     if (groupName.isNotEmpty) {
       item.filePath = joinRelativePath([
         _sanitizeFileName(groupName),
-        '${_sanitizeFileName(newTitle)}${GlobalConstants.settingFileExtension}',
+        '${_sanitizeFileName(newTitle)}$extension',
       ]);
     } else {
-      item.filePath = '${_sanitizeFileName(newTitle)}${GlobalConstants.settingFileExtension}';
+      item.filePath = '${_sanitizeFileName(newTitle)}$extension';
     }
 
     // 重命名文件
@@ -1906,12 +1944,42 @@ mixin BookDataMixin on WorkspaceStateBase {
       for (final note in notes.values)
         if (note.imageFileName.isNotEmpty) note.imageFileName,
     ];
-    if (imageFileNames.isEmpty) return;
-    await OutlineNoteService().moveImages(
-      oldSettingItemFilePath: oldItemFilePath,
-      newSettingItemFilePath: newItemFilePath,
-      imageFileNames: imageFileNames,
+    if (imageFileNames.isNotEmpty) {
+      await OutlineNoteService().moveImages(
+        oldSettingItemFilePath: oldItemFilePath,
+        newSettingItemFilePath: newItemFilePath,
+        imageFileNames: imageFileNames,
+      );
+    }
+
+    // 图谱节点引用的图片同样位于 image 文件夹，跨目录移动时一并迁移
+    await _moveGraphImages(oldItemFilePath, newItemFilePath);
+  }
+
+  /// 跨目录移动设定时迁移图谱引用的图片
+  Future<void> _moveGraphImages(String oldItemFilePath, String newItemFilePath) async {
+    final String? oldDir = BookFolderService.settingImageDirectory(oldItemFilePath);
+    final String? newDir = BookFolderService.settingImageDirectory(newItemFilePath);
+    if (oldDir == null || newDir == null || oldDir == newDir) return;
+
+    final File graphFile = File(newItemFilePath);
+    if (!await graphFile.exists()) return;
+
+    final Set<String> imageNames = SettingGraphStore.imageFileNamesOf(
+      await graphFile.readAsString(),
     );
+    if (imageNames.isEmpty) return;
+
+    await Directory(newDir).create(recursive: true);
+    for (final String name in imageNames) {
+      final File source = File('$oldDir${Platform.pathSeparator}$name');
+      if (!await source.exists()) continue;
+      try {
+        await source.rename('$newDir${Platform.pathSeparator}$name');
+      } catch (e) {
+        debugPrint('迁移图谱图片失败: $e');
+      }
+    }
   }
 
   /// 迁移设定项的大纲视图状态文件
@@ -2126,6 +2194,9 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 保存旧的文件路径
     final oldFilePath = getSettingItemFilePath(item);
     final newGroupName = getSettingGroupName(targetGroupUuid);
+    final String extension = item.isGraph
+        ? GlobalConstants.settingGraphFileExtension
+        : GlobalConstants.settingFileExtension;
 
     // 更新设定项的分组归属
     item.groupUuid = targetGroupUuid;
@@ -2135,10 +2206,10 @@ mixin BookDataMixin on WorkspaceStateBase {
     if (newGroupName.isNotEmpty) {
       item.filePath = joinRelativePath([
         _sanitizeFileName(newGroupName),
-        '${_sanitizeFileName(item.title)}${GlobalConstants.settingFileExtension}',
+        '${_sanitizeFileName(item.title)}$extension',
       ]);
     } else {
-      item.filePath = '${_sanitizeFileName(item.title)}${GlobalConstants.settingFileExtension}';
+      item.filePath = '${_sanitizeFileName(item.title)}$extension';
     }
 
     // 重命名文件
@@ -2300,12 +2371,15 @@ mixin BookDataMixin on WorkspaceStateBase {
       item.groupOrderIndex = nextGroupOrderIndex++;
 
       // 生成新的文件相对路径
+      final String extension = item.isGraph
+          ? GlobalConstants.settingGraphFileExtension
+          : GlobalConstants.settingFileExtension;
       final String newRelativePath = targetGroupName.isNotEmpty
           ? joinRelativePath([
               _sanitizeFileName(targetGroupName),
-              '${_sanitizeFileName(item.title)}${GlobalConstants.settingFileExtension}',
+              '${_sanitizeFileName(item.title)}$extension',
             ])
-          : '${_sanitizeFileName(item.title)}${GlobalConstants.settingFileExtension}';
+          : '${_sanitizeFileName(item.title)}$extension';
       item.filePath = newRelativePath;
 
       // 移动设定项文件

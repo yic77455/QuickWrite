@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/models/setting_group.dart';
+import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
@@ -8,34 +10,56 @@ import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
+/// 新建设定的类型
+enum NewSettingType {
+  outline('大纲', Icons.format_list_bulleted_rounded),
+  mindMap('思维导图', MaterialIcons.account_tree),
+  settingGraph('设定图谱', MaterialIcons.scatter_plot);
+
+  const NewSettingType(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+
+  /// 对应的大纲编辑器视图模式
+  OutlineViewMode get viewMode =>
+      this == NewSettingType.mindMap ? OutlineViewMode.mindMap : OutlineViewMode.outline;
+}
+
 /// 显示新建设定/分组对话框
 ///
 /// [workspaceProvider] 工作台 Provider，从调用方传入以避免 Provider 找不到的问题
 /// [groups] 当前书籍的设定分组列表，从调用方传入以避免 Provider 找不到的问题
 /// [initialGroupUuid] 初始选中的分组 UUID，空字符串表示未分组
-/// [onCreated] 设定创建成功后的回调，参数为新建的设定项模型
+/// [onCreated] 设定创建成功后的回调，参数为新建的设定项模型和创建类型
 Future<void> showNewSettingDialog({
   required BuildContext context,
   required WorkspaceProvider workspaceProvider,
   required List<SettingGroupModel> groups,
   String initialGroupUuid = '',
-  void Function(SettingItemModel)? onCreated,
-}) {
-  return showDialogBase(
-    context: context,
-    title: '',
-    showCloseButton: false,
-    width: 400,
-    height: 380,
-    adaptiveHeight: true,
-    anchorTop: true,
-    content: _NewSettingDialogContent(
-      workspaceProvider: workspaceProvider,
-      groups: groups,
-      initialGroupUuid: initialGroupUuid,
-      onCreated: onCreated,
-    ),
-  );
+  void Function(SettingItemModel, NewSettingType)? onCreated,
+}) async {
+  final titleNotifier = ValueNotifier<String>('新建设定');
+  try {
+    await showDialogBase(
+      context: context,
+      title: '新建设定',
+      titleNotifier: titleNotifier,
+      width: 400,
+      height: 500,
+      adaptiveHeight: true,
+      anchorTop: true,
+      content: _NewSettingDialogContent(
+        workspaceProvider: workspaceProvider,
+        groups: groups,
+        initialGroupUuid: initialGroupUuid,
+        titleNotifier: titleNotifier,
+        onCreated: onCreated,
+      ),
+    );
+  } finally {
+    titleNotifier.dispose();
+  }
 }
 
 /// 新建设定/分组对话框内容
@@ -46,12 +70,15 @@ class _NewSettingDialogContent extends StatefulWidget {
   final List<SettingGroupModel> groups;
   /// 初始选中的分组 UUID
   final String initialGroupUuid;
+  /// 动态标题
+  final ValueNotifier<String> titleNotifier;
   /// 设定创建成功后的回调
-  final void Function(SettingItemModel)? onCreated;
+  final void Function(SettingItemModel, NewSettingType)? onCreated;
 
   const _NewSettingDialogContent({
     required this.workspaceProvider,
     required this.groups,
+    required this.titleNotifier,
     this.initialGroupUuid = '',
     this.onCreated,
   });
@@ -64,6 +91,8 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     with SingleTickerProviderStateMixin {
   // 当前页面索引：0=新建设定，1=新建分组
   int _pageIndex = 0;
+  // 当前选择的新建类型
+  NewSettingType _settingType = NewSettingType.outline;
 
   // 设定标题控制器
   final TextEditingController _settingTitleController = TextEditingController();
@@ -128,6 +157,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     final settingItem = await workspaceProvider.addSettingItem(
       title: title,
       groupUuid: _selectedGroupUuid,
+      isGraph: _settingType == NewSettingType.settingGraph,
     );
 
     if (!mounted) return;
@@ -138,7 +168,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
       if (bookUuid != null) {
         MiscCacheService.instance.saveLastSelectedSettingGroup(bookUuid, _selectedGroupUuid);
       }
-      widget.onCreated?.call(settingItem);
+      widget.onCreated?.call(settingItem, _settingType);
       Navigator.of(context).pop();
       SnackBarService.show(context, '设定创建成功');
     } else {
@@ -215,9 +245,6 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 动态标题 + 关闭按钮
-            _buildTitleRow(),
-            const SizedBox(height: 16),
             // 页面切换分段选择器
             SegmentedControl(
               labels: const ['新建设定', '新建分组'],
@@ -227,6 +254,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
                   _pageIndex = index;
                   _errorMessage = null;
                 });
+                widget.titleNotifier.value = index == 0 ? '新建设定' : '新建分组';
                 // 切换后自动聚焦对应输入框，并将光标定位到末尾
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted) return;
@@ -256,32 +284,76 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     );
   }
 
-  /// 构建标题行
-  Widget _buildTitleRow() {
-    final title = _pageIndex == 0 ? '新建设定' : '新建分组';
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            title,
-            style: context.titleLarge?.copyWith(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
+  /// 构建设定类型按钮
+  Widget _buildTypeButton(NewSettingType type) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isSelected = _settingType == type;
+    final iconColor = isSelected ? colorScheme.primary : colorScheme.onSurface.withValues(alpha: 0.7);
+    final textColor = isSelected ? colorScheme.primary : colorScheme.onSurface;
+    return Material(
+      color: isSelected
+          ? colorScheme.primaryContainer.withValues(alpha: 0.5)
+          : colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _settingType = type),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected
+                  ? colorScheme.primary.withValues(alpha: 0.5)
+                  : colorScheme.outline.withValues(alpha: 0.2),
             ),
           ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(type.icon, size: 28, color: iconColor),
+              const SizedBox(height: 6),
+              Text(
+                type.label,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: context.bodySmall?.copyWith(color: textColor),
+              ),
+            ],
+          ),
         ),
-        // 复用统一弹窗的关闭按钮
-        DialogCloseButton(onPressed: () => Navigator.of(context).pop()),
-      ],
+      ),
     );
   }
 
   /// 构建新建设定页面
   Widget _buildSettingPage() {
+    final colorScheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text(
+          '设定类型',
+          style: context.bodyMedium?.copyWith(
+            color: colorScheme.onSurface.withValues(alpha: 0.7),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final type in NewSettingType.values) ...[
+              if (type != NewSettingType.values.first) const SizedBox(width: 12),
+              SizedBox(
+                width: 78,
+                height: 74,
+                child: _buildTypeButton(type),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
         // 设定名称输入框
         ImeCursorFixerWrapper(
           controller: _settingTitleController,

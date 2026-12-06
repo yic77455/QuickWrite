@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// 文档标题节点的固定 ID，布局与拖拽共用
@@ -159,6 +160,16 @@ class OutlineMindMapDelegate {
   /// 退出行内编辑
   final VoidCallback onExitEdit;
 
+  /// 粘贴已复制的导图主题
+  final VoidCallback? onPaste;
+
+  /// 移动端底部胶囊与二级面板展开状态，供画布浮层避让
+  final ValueListenable<bool>? bottomCapsuleVisible;
+  final ValueListenable<bool>? secondaryPanelVisible;
+
+  /// 直接读取底部胶囊是否应当显示，避免浮层依赖工具栏通知的时序
+  final bool Function()? isBottomCapsuleActive;
+
   const OutlineMindMapDelegate({
     required this.readOnly,
     required this.controllerFor,
@@ -170,6 +181,10 @@ class OutlineMindMapDelegate {
     required this.moveNode,
     required this.editingNodeId,
     required this.onExitEdit,
+    this.onPaste,
+    this.bottomCapsuleVisible,
+    this.secondaryPanelVisible,
+    this.isBottomCapsuleActive,
     this.onSecondaryTap,
     this.onLinkTap,
     this.shouldPersistSelectionOnFocusLoss,

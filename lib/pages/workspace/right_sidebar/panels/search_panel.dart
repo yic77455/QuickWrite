@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
@@ -368,9 +369,13 @@ class _SearchPanelState extends State<SearchPanel> {
               ),
               child: Row(
                 children: [
-                  // 文件图标（章节或大纲文件）
+                  // 文件图标（章节、大纲文件或设定图谱）
                   Icon(
-                    result.isOutline ? Icons.account_tree_outlined : Icons.description_outlined,
+                    result.isGraph
+                        ? MaterialIcons.scatter_plot
+                        : result.isOutline
+                        ? Icons.account_tree_outlined
+                        : Icons.description_outlined,
                     size: 14,
                     color: colorScheme.primary,
                   ),

@@ -12,11 +12,13 @@ import 'package:quick_write/core/utils/code_line_selection_utils.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/re_editor_span_builder.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/editor_top_bar.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/find_replace_bar.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/word_count_floating_window.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_editor.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'package:re_editor/re_editor.dart';
 
@@ -96,6 +98,11 @@ class _EditorContainerState extends State<EditorContainer> {
 
     // 设定项标签页使用大纲编辑器，无需加载文本内容
     if (currentTab.type == EditorTabType.settings) {
+      return;
+    }
+
+    // 设定图谱由图谱编辑器自行读取数据文件
+    if (currentTab.type == EditorTabType.settingGraph) {
       return;
     }
 
@@ -387,6 +394,8 @@ class _EditorContainerState extends State<EditorContainer> {
         return '';
       case EditorTabType.settings:
         return '';
+      case EditorTabType.settingGraph:
+        return '';
       case EditorTabType.backupPreview:
         return '';
     }
@@ -410,10 +419,13 @@ class _EditorContainerState extends State<EditorContainer> {
     final canReplace = currentTab?.canReplace ?? true;
 
     // 查找替换浮窗的顶部偏移量
-    // 移动端紧贴编辑器顶部（标签栏下方）；桌面端保留间距。大纲模式需下移至顶部工具栏下方，避免遮挡操作按钮
+    // 移动端紧贴编辑器顶部（标签栏下方）；桌面端保留间距。
+    // 大纲与设定图谱需下移至各自的顶部工具栏下方，避免遮挡操作按钮。
     final double baseTop = PlatformCapabilities.isMobile ? 0.0 : 6.0;
     final double findReplaceTop = (currentTab?.usesOutlineEditor ?? false)
         ? OutlineEditorTopBar.height + baseTop
+        : currentTab?.type == EditorTabType.settingGraph
+        ? EditorTopBar.height + baseTop
         : baseTop;
 
     return Column(
@@ -540,6 +552,40 @@ class _EditorContainerState extends State<EditorContainer> {
         final index = entry.key;
         final tab = entry.value;
 
+        // 设定图谱标签页使用独立的图谱编辑器
+        if (tab.type == EditorTabType.settingGraph) {
+          final String? graphFilePath = provider.getTabFilePath(tab);
+          if (graphFilePath == null) return const SizedBox.shrink();
+          return SettingGraphEditor(
+            key: tab.editorKey,
+            filePath: graphFilePath,
+            title: tab.title,
+            onContentChanged: () {
+              // 编辑后退出预览态
+              if (tab.isPreview) {
+                provider.pinTab(tab.id);
+              }
+              if (!tab.isModified) {
+                tab.isModified = true;
+                provider.notifyTabModified(tab.id);
+              }
+              // 卡片文本或注释变化后刷新查找匹配
+              provider.refreshFindIfVisible();
+              provider.triggerAutoSave();
+            },
+            // 图谱载入完成后刷新查找结果，并通知等待内容就绪的调用方（如全文搜索跳转）
+            onContentLoaded: () {
+              provider.refreshFindIfVisible(resetIndex: true);
+              provider.notifyTabContentLoaded(tab.id);
+            },
+            onNodeCountChanged: (count) {
+              tab.nodeCount = count;
+              provider.notifyWordCountUpdated();
+            },
+            onSave: () => provider.saveCurrentTab(),
+          );
+        }
+
         // 设定项标签页使用大纲编辑器
         if (tab.type == EditorTabType.settings) {
           return OutlineEditor(
@@ -573,6 +619,8 @@ class _EditorContainerState extends State<EditorContainer> {
             extraTopPadding: provider.findReplaceBarPadding,
             // 新建设定文件时，内容加载完成后聚焦第一个节点
             autoFocusFirstNode: tab.autoFocusFirstNode,
+            // 新建设定时按创建类型切换到对应视图模式
+            initialViewMode: tab.initialViewMode,
             // 会话恢复的标签页定位到关闭前编辑的节点
             restoreLastEditPosition: tab.restoreLastEditPosition,
             // 标记是否为当前激活的标签页，非激活标签页恢复定位后不抢占键盘焦点

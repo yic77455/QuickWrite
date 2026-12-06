@@ -143,6 +143,7 @@ class _GuideTip extends StatefulWidget {
 
 class _GuideTipState extends State<_GuideTip> with SingleTickerProviderStateMixin {
   static const double _bubbleWidth = 260;
+  static const double _bubbleEstimatedHeight = 148;
   static const double _gap = 10;
   static const double _edgePadding = 12;
   static const double _bubbleMinLeft = 2;
@@ -181,6 +182,13 @@ class _GuideTipState extends State<_GuideTip> with SingleTickerProviderStateMixi
     final double arrowLeft = (target.center.dx - left + 1)
         .clamp(_arrowInset, _bubbleWidth - _arrowInset);
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    // 目标靠近屏幕底部时把气泡翻到上方，避免提示被裁掉
+    final bool above =
+        target.bottom + _gap + _bubbleEstimatedHeight >
+        screen.height - _edgePadding;
+    final double bubbleTop = above
+        ? math.max(_edgePadding, target.top - _gap - _bubbleEstimatedHeight)
+        : target.bottom + _gap;
 
     return Stack(
       children: [
@@ -212,14 +220,14 @@ class _GuideTipState extends State<_GuideTip> with SingleTickerProviderStateMixi
         ),
         Positioned(
           left: left,
-          top: target.bottom + _gap,
+          top: bubbleTop,
           width: _bubbleWidth,
           child: FadeTransition(
             opacity: CurvedAnimation(parent: _controller, curve: Curves.easeOut),
             child: SlideTransition(
               position: Tween<Offset>(begin: const Offset(0, -0.15), end: Offset.zero)
                   .animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut)),
-              child: _buildBubble(context, colorScheme, arrowLeft),
+              child: _buildBubble(context, colorScheme, arrowLeft, above),
             ),
           ),
         ),
@@ -227,7 +235,12 @@ class _GuideTipState extends State<_GuideTip> with SingleTickerProviderStateMixi
     );
   }
 
-  Widget _buildBubble(BuildContext context, ColorScheme colorScheme, double arrowLeft) {
+  Widget _buildBubble(
+    BuildContext context,
+    ColorScheme colorScheme,
+    double arrowLeft,
+    bool above,
+  ) {
     final Color background = colorScheme.surfaceContainerHigh;
     return Stack(
       clipBehavior: Clip.none,
@@ -278,7 +291,8 @@ class _GuideTipState extends State<_GuideTip> with SingleTickerProviderStateMixi
         // 箭头盖在卡片阴影之上，避免被阴影压暗形成色差
         Positioned(
           left: arrowLeft - 7,
-          top: -6,
+          top: above ? null : -6,
+          bottom: above ? -6 : null,
           child: Transform.rotate(
             angle: math.pi / 4,
             child: Container(width: 12, height: 12, color: background),

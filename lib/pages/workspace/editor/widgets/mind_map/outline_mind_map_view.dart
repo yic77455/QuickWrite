@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/clipboard_state_cache.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
@@ -182,8 +183,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 视口裁剪外扩距离（画布坐标），避免边缘节点在平移时闪烁
   static const double _cullMargin = 480;
 
-  /// 底部快捷键提示高度，用于把缩放控件让到提示上方
-  double _bottomHintHeight = 0;
+  /// 底部提示胶囊的实测高度
+  double _bottomHintMeasuredHeight = 0;
 
   double _scale = 1.0;
   Offset _offset = Offset.zero;
@@ -724,33 +725,65 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                               ),
                             ),
                           ),
-                        // 底部快捷键提示：复用大纲模式的组件，仅桌面端且设置中开启时显示
+                        // 底部快捷键提示：三处编辑器共用同一浮动胶囊
                         if (showBottomHint)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: Align(
-                              alignment: Alignment.bottomCenter,
-                              child: MeasureSize(
-                                onSizeChanged: (size) {
-                                  if (mounted && size.height != _bottomHintHeight) {
-                                    setState(() => _bottomHintHeight = size.height);
-                                  }
-                                },
-                                child: OutlineEditorBottomHint(
-                                  colorScheme: widget.colorScheme,
-                                  onClose: () => SettingsService.instance
-                                      .updateMindMapBottomHintEnabled(false),
-                                  hints: _bottomHints,
-                                ),
-                              ),
-                            ),
+                          EditorBottomHintOverlay(
+                            colorScheme: widget.colorScheme,
+                            onClose: () => SettingsService.instance
+                                .updateMindMapBottomHintEnabled(false),
+                            onHeightChanged: (height) {
+                              if (mounted &&
+                                  height > 0 &&
+                                  height != _bottomHintMeasuredHeight) {
+                                setState(() => _bottomHintMeasuredHeight = height);
+                              }
+                            },
+                            hints: _bottomHints,
                           ),
-                        Positioned(
-                          right: 16,
-                          bottom: (showBottomHint ? _bottomHintHeight : 0) + 16,
-                          child: _buildControls(layout),
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            if (widget.delegate.bottomCapsuleVisible != null)
+                              widget.delegate.bottomCapsuleVisible!,
+                            if (widget.delegate.secondaryPanelVisible != null)
+                              widget.delegate.secondaryPanelVisible!,
+                          ]),
+                          builder: (context, _) {
+                            final bool isMobile = PlatformCapabilities.isMobile;
+                            final double occupancy = CanvasControlLayout.occupancy(
+                              isMobile: isMobile,
+                              showDesktopHint: showBottomHint,
+                              desktopHintOccupancy: _bottomHintMeasuredHeight > 0
+                                  ? EditorBottomHint.reservedHeightFor(
+                                      _bottomHintMeasuredHeight)
+                                  : EditorBottomHint.reservedHeight,
+                              secondaryPanelVisible: isMobile &&
+                                  (widget.delegate.secondaryPanelVisible?.value ??
+                                      false),
+                              mobileBarVisible:
+                                  widget.delegate.isBottomCapsuleActive?.call() ??
+                                      false,
+                            );
+                            return ValueListenableBuilder<bool>(
+                              valueListenable:
+                                  ClipboardStateCache.mindMapNodesCopied,
+                              builder: (context, copied, _) => CanvasControlStack(
+                                colorScheme: widget.colorScheme,
+                                bottomOccupancy: occupancy,
+                                pasteVisible: isMobile &&
+                                    copied &&
+                                    widget.delegate.onPaste != null,
+                                onPaste: widget.delegate.onPaste,
+                                pasteTooltip: '粘贴主题',
+                                onZoomOut: () =>
+                                    _zoomAt(_viewportCenter, 0.8),
+                                onZoomIn: () =>
+                                    _zoomAt(_viewportCenter, 1.25),
+                                onReset: _resetToOriginalScale,
+                                onFit: () =>
+                                    setState(() => _applyFit(layout, _viewportSize)),
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -1062,8 +1095,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     // 深层主题没有卡片底色，编辑时光标按画布底色取对比色
     final Color cursorBackground = background == Colors.transparent ? widget.backgroundColor : background;
-    final Widget? extra = _buildNodeExtra(item, cursorBackground);
-    final Widget textContent = _buildNodeContent(item, editing, cursorBackground);
+    // 批量选择时文本与附加内容不响应自身手势，点击统一由节点勾选接管
+    final Widget? rawExtra = _buildNodeExtra(item, cursorBackground);
+    final Widget? extra = rawExtra == null
+        ? null
+        : AbsorbPointer(absorbing: widget.batchMode, child: rawExtra);
+    final Widget textContent = AbsorbPointer(
+      absorbing: widget.batchMode,
+      child: _buildNodeContent(item, editing, cursorBackground),
+    );
     final double borderWidth = MindMapLayoutConfig.nodeBorderWidth;
     // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
     final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
@@ -1246,7 +1286,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               ? (details) {
                   if (widget.delegate.readOnly || item.isTitle || editing) return;
                   if (_drag != null) return;
-                  if (_isPointerOnAttachment(item.id, details.globalPosition)) return;
+                  if (!widget.batchMode &&
+                      _isPointerOnAttachment(item.id, details.globalPosition)) {
+                    return;
+                  }
                   final DateTime? dragEndAt = _lastDragEndAt;
                   if (dragEndAt != null &&
                       DateTime.now().difference(dragEndAt).inMilliseconds < 200) {
@@ -1829,44 +1872,6 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       );
     }
     return result;
-  }
-
-  Widget _buildControls(MindMapLayout layout) {
-    return Material(
-      color: widget.colorScheme.surface,
-      elevation: 4,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildControlButton(Icons.remove_rounded, '缩小', () => _zoomAt(_viewportCenter, 0.8)),
-            _buildControlButton(Icons.add_rounded, '放大', () => _zoomAt(_viewportCenter, 1.25)),
-            _buildControlButton(
-              Icons.center_focus_strong_outlined,
-              '适应画布',
-              () => setState(() => _applyFit(layout, _viewportSize)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildControlButton(IconData icon, String tooltip, VoidCallback onTap) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: Icon(icon, size: 18, color: widget.colorScheme.onSurfaceVariant),
-        ),
-      ),
-    );
   }
 
   Widget _buildEmpty() {
@@ -2616,6 +2621,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
     return result;
   }
+
+  void _resetToOriginalScale() => _zoomAt(_viewportCenter, 1 / _scale);
 
   void _zoomAt(Offset focal, double factor) {
     final double nextScale = (_scale * factor).clamp(_minScale, _maxScale).toDouble();

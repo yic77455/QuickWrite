@@ -469,6 +469,27 @@ class SettingsService extends ChangeNotifier {
   /// 获取思维导图配色方案
   String get mindMapColorScheme => _settings.mindMapColorScheme;
 
+  /// 获取是否显示设定图谱的导航小地图
+  bool get settingGraphMinimapEnabled => _settings.settingGraphMinimapEnabled;
+
+  /// 获取是否显示设定图谱画布网格
+  bool get settingGraphShowGrid => _settings.settingGraphShowGrid;
+
+  /// 获取设定图谱节点是否吸附到网格
+  bool get settingGraphSnapToGrid => _settings.settingGraphSnapToGrid;
+
+  /// 获取设定图谱连接线样式（curved / orthogonal）
+  String get settingGraphConnectionStyle => _settings.settingGraphConnectionStyle;
+
+  /// 获取是否在设定图谱连接线上显示方向箭头
+  bool get settingGraphShowArrows => _settings.settingGraphShowArrows;
+
+  /// 获取是否显示设定图谱左下角的操作提示
+  bool get settingGraphBottomHintEnabled => _settings.settingGraphBottomHintEnabled;
+
+  /// 获取是否在弹窗中编辑设定图谱的文本与注释
+  bool get settingGraphEditInDialog => _settings.settingGraphEditInDialog;
+
   /// 更新是否显示章节标题
   Future<bool> updateShowChapterTitle(bool value) async {
     final newSettings = _settings.copyWith(showChapterTitle: value);
@@ -647,6 +668,48 @@ class SettingsService extends ChangeNotifier {
     return updateSettings(newSettings);
   }
 
+  /// 更新是否显示设定图谱的导航小地图
+  Future<bool> updateSettingGraphMinimapEnabled(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphMinimapEnabled: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否显示设定图谱画布网格
+  Future<bool> updateSettingGraphShowGrid(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphShowGrid: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新设定图谱节点是否吸附到网格
+  Future<bool> updateSettingGraphSnapToGrid(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphSnapToGrid: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新设定图谱连接线样式（curved / orthogonal）
+  Future<bool> updateSettingGraphConnectionStyle(String value) async {
+    final newSettings = _settings.copyWith(settingGraphConnectionStyle: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否在设定图谱连接线上显示方向箭头
+  Future<bool> updateSettingGraphShowArrows(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphShowArrows: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否显示设定图谱左下角的操作提示
+  Future<bool> updateSettingGraphBottomHintEnabled(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphBottomHintEnabled: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否在弹窗中编辑设定图谱的文本与注释
+  Future<bool> updateSettingGraphEditInDialog(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphEditInDialog: value);
+    return updateSettings(newSettings);
+  }
+
   // ================= 排版设置相关（右侧边栏 - 排版设置面板）=================
   
   /// 获取字间距
@@ -707,6 +770,15 @@ class SettingsService extends ChangeNotifier {
 
   /// 获取大纲编辑器默认字号（像素）
   double get defaultOutlineFontSize => AppSettings.defaults.outlineFontSize;
+
+  /// 获取设定图谱字体名称
+  String get settingGraphFontFamily => _settings.settingGraphFontFamily;
+
+  /// 获取设定图谱字体大小
+  double get settingGraphFontSize => _settings.settingGraphFontSize;
+
+  /// 获取设定图谱默认字号（像素）
+  double get defaultSettingGraphFontSize => AppSettings.defaults.settingGraphFontSize;
 
   // ================= 其他设置 =================
 
@@ -852,6 +924,18 @@ class SettingsService extends ChangeNotifier {
     return updateSettings(newSettings);
   }
 
+  /// 更新设定图谱字体名称
+  Future<bool> updateSettingGraphFontFamily(String value) async {
+    final newSettings = _settings.copyWith(settingGraphFontFamily: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新设定图谱字体大小
+  Future<bool> updateSettingGraphFontSize(double value) async {
+    final newSettings = _settings.copyWith(settingGraphFontSize: value);
+    return updateSettings(newSettings);
+  }
+
   /// 校验字体设置引用的字体在本机是否可用
   ///
   /// 设置可能随云同步写入本机不存在的字体，届时将其恢复为默认字体，
@@ -869,6 +953,11 @@ class SettingsService extends ChangeNotifier {
     // 大纲编辑器字体：本机不存在时恢复为系统默认字体
     if (!fonts.isFontFamilyAvailable(newSettings.outlineFontFamily)) {
       newSettings = newSettings.copyWith(outlineFontFamily: defaultFont);
+    }
+
+    // 设定图谱字体：本机不存在时恢复为系统默认字体
+    if (!fonts.isFontFamilyAvailable(newSettings.settingGraphFontFamily)) {
+      newSettings = newSettings.copyWith(settingGraphFontFamily: defaultFont);
     }
 
     // 应用界面字体：本机不存在时清除，回退为跟随系统默认字体
@@ -1120,6 +1209,13 @@ class SettingsService extends ChangeNotifier {
       mindMapBottomHintEnabled: AppSettings.defaults.mindMapBottomHintEnabled,
       mindMapRootColorHex: null,
       mindMapColorScheme: AppSettings.defaults.mindMapColorScheme,
+      settingGraphMinimapEnabled: _platformDefaults.settingGraphMinimapEnabled,
+      settingGraphShowGrid: AppSettings.defaults.settingGraphShowGrid,
+      settingGraphSnapToGrid: AppSettings.defaults.settingGraphSnapToGrid,
+      settingGraphConnectionStyle: AppSettings.defaults.settingGraphConnectionStyle,
+      settingGraphShowArrows: AppSettings.defaults.settingGraphShowArrows,
+      settingGraphBottomHintEnabled: AppSettings.defaults.settingGraphBottomHintEnabled,
+      settingGraphEditInDialog: AppSettings.defaults.settingGraphEditInDialog,
     );
     return updateSettings(newSettings);
   }

@@ -5,7 +5,8 @@ import 'package:quick_write/core/utils/file_explorer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/url_opener.dart';
-import 'package:quick_write/shared/widgets/release_notes_view.dart';
+import 'package:quick_write/shared/markdown/markdown_style.dart';
+import 'package:quick_write/shared/markdown/markdown_view.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 检查更新对话框
@@ -18,7 +19,10 @@ class UpdateDialog {
   /// 打开检查更新对话框
   ///
   /// [currentVersion] 为当前应用版本号
-  static Future<void> show(BuildContext context, {required String currentVersion}) {
+  static Future<void> show(
+    BuildContext context, {
+    required String currentVersion,
+  }) {
     return showDialogBase(
       context: context,
       title: '检查更新',
@@ -33,7 +37,14 @@ class UpdateDialog {
 }
 
 /// 对话框的当前阶段
-enum _UpdateStage { checking, upToDate, available, downloading, downloaded, failed }
+enum _UpdateStage {
+  checking,
+  upToDate,
+  available,
+  downloading,
+  downloaded,
+  failed,
+}
 
 /// 检查更新对话框的内容区域
 class _UpdateDialogContent extends StatefulWidget {
@@ -97,7 +108,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
       if (!mounted) return;
       setState(() {
         _result = result;
-        _stage = result.hasUpdate ? _UpdateStage.available : _UpdateStage.upToDate;
+        _stage = result.hasUpdate
+            ? _UpdateStage.available
+            : _UpdateStage.upToDate;
       });
     } on UpdateException catch (e) {
       if (!mounted) return;
@@ -198,7 +211,16 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
 
   /// 判断下载的文件是否为可直接运行的安装程序
   bool _isInstaller(String fileName) {
-    const extensions = ['.exe', '.msi', '.dmg', '.pkg', '.appimage', '.deb', '.rpm', '.apk'];
+    const extensions = [
+      '.exe',
+      '.msi',
+      '.dmg',
+      '.pkg',
+      '.appimage',
+      '.deb',
+      '.rpm',
+      '.apk',
+    ];
     final lowerName = fileName.toLowerCase();
     return extensions.any(lowerName.endsWith);
   }
@@ -270,7 +292,11 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.check_circle_outline_rounded, size: 40, color: colorScheme.primary),
+        Icon(
+          Icons.check_circle_outline_rounded,
+          size: 40,
+          color: colorScheme.primary,
+        ),
         const SizedBox(height: 14),
         Text(
           '当前已是最新版本',
@@ -279,7 +305,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         const SizedBox(height: 6),
         Text(
           'v${widget.currentVersion}',
-          style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+          style: context.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 20),
         Row(
@@ -306,12 +334,18 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
       children: [
         Row(
           children: [
-            Icon(Icons.new_releases_outlined, size: 22, color: colorScheme.primary),
+            Icon(
+              Icons.new_releases_outlined,
+              size: 22,
+              color: colorScheme.primary,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 '发现新版本 v${result.latestVersion}',
-                style: context.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                style: context.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -319,24 +353,15 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         const SizedBox(height: 6),
         Text(
           '当前版本 v${widget.currentVersion}',
-          style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+          style: context.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
         ),
 
         // 更新说明
         if (result.releaseNotes.isNotEmpty) ...[
           const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(maxHeight: 160),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: SingleChildScrollView(
-              child: ReleaseNotesView(markdown: result.releaseNotes),
-            ),
-          ),
+          _buildReleaseNotes(context, result.releaseNotes),
         ],
         const SizedBox(height: 18),
 
@@ -346,10 +371,14 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
             children: [
               Expanded(
                 child: Text(
-                  asset.size > 0 ? '安装包大小 ${_formatSize(asset.size)}' : asset.name,
+                  asset.size > 0
+                      ? '安装包大小 ${_formatSize(asset.size)}'
+                      : asset.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                  style: context.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -363,7 +392,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         else ...[
           Text(
             '未找到适配当前平台的安装包，请前往发布页手动下载。',
-            style: context.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+            style: context.bodyMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 14),
           Align(
@@ -375,6 +406,70 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
           ),
         ],
       ],
+    );
+  }
+
+  /// 更新说明：按 GitHub Release 正文的 Markdown 渲染
+  Widget _buildReleaseNotes(BuildContext context, String markdown) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final body = context.bodySmall ?? const TextStyle(fontSize: 12);
+    final heading = body.copyWith(fontWeight: FontWeight.w600);
+
+    final QwMarkdownStyle style = QwMarkdownStyle.fromTheme(theme).copyWith(
+      paragraph: body,
+      h1: heading.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+      h2: heading.copyWith(fontSize: 13),
+      h3: heading,
+      h4: heading,
+      h5: heading,
+      h6: heading,
+      emphasis: body.copyWith(fontStyle: FontStyle.italic),
+      strong: body.copyWith(fontWeight: FontWeight.w600),
+      codeSpan: body.copyWith(
+        fontFamily: 'monospace',
+        fontSize: 11,
+        backgroundColor: colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.7,
+        ),
+      ),
+      codeBlock: body.copyWith(
+        fontFamily: 'monospace',
+        fontSize: 11,
+        height: 1.45,
+      ),
+      blockquote: body.copyWith(color: colorScheme.onSurfaceVariant),
+      tableHead: body.copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+      tableBody: body.copyWith(fontSize: 11),
+      link: body.copyWith(color: colorScheme.primary),
+      bullet: body,
+      blockSpacing: 6,
+      blockquotePadding: const EdgeInsets.only(left: 8),
+      blockquoteDecoration: BoxDecoration(
+        border: Border(left: BorderSide(color: colorScheme.primary, width: 2)),
+      ),
+      tableBorder: TableBorder.all(
+        color: colorScheme.outlineVariant,
+        width: 0.5,
+      ),
+      tableCellPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    );
+
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxHeight: 160),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: SingleChildScrollView(
+        child: QwMarkdownView(
+          source: markdown,
+          style: style,
+          onTapLink: (String href) => UrlOpener.open(href),
+        ),
+      ),
     );
   }
 
@@ -396,7 +491,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
           _result?.asset?.name ?? '',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+          style: context.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 18),
         ClipRRect(
@@ -412,8 +509,12 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
           children: [
             Expanded(
               child: Text(
-                progress == null ? '下载中…' : '${(progress * 100).toStringAsFixed(0)}%',
-                style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                progress == null
+                    ? '下载中…'
+                    : '${(progress * 100).toStringAsFixed(0)}%',
+                style: context.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             TextButton(onPressed: _cancelDownload, child: const Text('取消下载')),
@@ -437,7 +538,11 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
       children: [
         Row(
           children: [
-            Icon(Icons.check_circle_outline_rounded, size: 22, color: colorScheme.primary),
+            Icon(
+              Icons.check_circle_outline_rounded,
+              size: 22,
+              color: colorScheme.primary,
+            ),
             const SizedBox(width: 8),
             Text(
               '下载完成',
@@ -449,21 +554,23 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         Text(
           _installerLaunched
               ? (PlatformCapabilities.isLinux
-                  ? '已启动安装程序，请在应用中心完成安装；安装后请重新启动「快码字」。'
-                  : '已启动安装程序，请按提示完成安装。')
+                    ? '已启动安装程序，请在应用中心完成安装；安装后请重新启动「快码字」。'
+                    : '已启动安装程序，请按提示完成安装。')
               : isInstaller
-                  ? (isAndroid
-                      ? '安装包已下载完成，点击「立即安装」完成更新。'
-                      : '安装程序启动失败，可手动打开或前往文件夹。')
-                  : '免安装包下载完成，解压后即可使用。',
-          style: context.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+              ? (isAndroid ? '安装包已下载完成，点击「立即安装」完成更新。' : '安装程序启动失败，可手动打开或前往文件夹。')
+              : '免安装包下载完成，解压后即可使用。',
+          style: context.bodyMedium?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
         ),
         // 移动端的安装包存放在应用私有目录，展示路径对用户没有意义，不展示
         if (!PlatformCapabilities.isMobile) ...[
           const SizedBox(height: 4),
           SelectableText(
             path,
-            style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+            style: context.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
         const SizedBox(height: 18),
@@ -482,7 +589,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
               FilledButton.icon(
                 onPressed: _launchInstaller,
                 icon: Icon(
-                  isAndroid ? Icons.install_mobile_outlined : Icons.install_desktop_outlined,
+                  isAndroid
+                      ? Icons.install_mobile_outlined
+                      : Icons.install_desktop_outlined,
                   size: 18,
                 ),
                 label: Text(isAndroid ? '立即安装' : '打开安装程序'),
@@ -504,7 +613,11 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
       children: [
         Row(
           children: [
-            Icon(Icons.error_outline_rounded, size: 22, color: colorScheme.error),
+            Icon(
+              Icons.error_outline_rounded,
+              size: 22,
+              color: colorScheme.error,
+            ),
             const SizedBox(width: 8),
             Text(
               '检查更新失败',
@@ -515,7 +628,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         const SizedBox(height: 10),
         Text(
           _errorMessage ?? '请稍后重试',
-          style: context.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+          style: context.bodyMedium?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 18),
         Row(

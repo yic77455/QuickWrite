@@ -6,7 +6,7 @@ import 'panels/chapter_panel.dart';
 import 'panels/setting_panel.dart';
 
 /// 工作台左侧边栏组件
-/// 
+///
 /// 包含章节目录和设定两个可切换的面板
 /// 支持左右滑动切换面板
 /// 支持平滑的展开/收起动画
@@ -22,19 +22,20 @@ class LeftSidebar extends StatefulWidget {
   State<LeftSidebar> createState() => _LeftSidebarState();
 }
 
-class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin {
+class _LeftSidebarState extends State<LeftSidebar>
+    with TickerProviderStateMixin {
   /// PageView 控制器，用于控制页面切换和监听滑动
   late PageController _pageController;
-  
+
   /// 展开收起动画控制器
   late AnimationController _expandController;
-  
+
   /// 展开收起动画对象
   late Animation<double> _expandAnimation;
-  
+
   /// 当前页面索引，用于同步标签按钮和 PageView 状态
   int _currentPageIndex = 0;
-  
+
   /// 是否正在通过程序控制切换页面（避免滑动时重复触发状态更新）
   bool _isProgrammaticPageChange = false;
 
@@ -55,7 +56,8 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
     final provider = context.read<WorkspaceProvider>();
     _lastTabId = provider.currentTab?.id;
     _lastProviderIndex = provider.leftSidebarSelectedIndex;
-    _currentPageIndex = _panelIndexForTab(provider.currentTab) ?? _lastProviderIndex;
+    _currentPageIndex =
+        _panelIndexForTab(provider.currentTab) ?? _lastProviderIndex;
     // 初始面板与记录不一致时回写 Provider，保持下次打开抽屉时的兜底值正确
     if (_currentPageIndex != _lastProviderIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -64,19 +66,19 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
     }
     // 初始化 PageController，初始页面为上述面板
     _pageController = PageController(initialPage: _currentPageIndex);
-    
+
     // 初始化展开/收起动画控制器
     _expandController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 200),
     );
-    
+
     // 创建动画曲线，使用 easeInOut 实现自然流畅的过渡效果
     _expandAnimation = CurvedAnimation(
       parent: _expandController,
       curve: Curves.easeInOut,
     );
-    
+
     // 默认展开状态，动画值为1.0
     _expandController.value = 1.0;
   }
@@ -84,7 +86,7 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    
+
     // 监听 Provider 中的选中索引变化，同步更新 PageView
     // 仅在索引被外部改动时同步，避免与初始面板、标签页联动互相覆盖
     final provider = context.watch<WorkspaceProvider>();
@@ -95,13 +97,15 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
       _syncPageFromProvider(providerIndex);
     }
     _lastProviderIndex = providerIndex;
-    
+
     // 根据当前标签页类型自动切换左侧边栏面板
     final currentTab = provider.currentTab;
     if (currentTab != null && currentTab.id != _lastTabId) {
       _lastTabId = currentTab.id;
       final targetIndex = _panelIndexForTab(currentTab);
-      if (targetIndex != null && targetIndex != _currentPageIndex && !_isProgrammaticPageChange) {
+      if (targetIndex != null &&
+          targetIndex != _currentPageIndex &&
+          !_isProgrammaticPageChange) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           provider.setLeftSidebarSelectedIndex(targetIndex);
@@ -109,24 +113,27 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
         });
       }
     }
-    
+
     // 监听左侧边栏的展开/收起状态变化，只在状态改变时播放动画
     // 强制展开时（移动端以抽屉展示）忽略 Provider 的收起状态
     final isExpanded = widget.forceExpanded || provider.isLeftSidebarExpanded;
     if (isExpanded != _lastExpanded) {
       _lastExpanded = isExpanded;
       if (isExpanded) {
-        _expandController.forward();  // 展开动画
+        _expandController.forward(); // 展开动画
       } else {
-        _expandController.reverse();   // 收起动画
+        _expandController.reverse(); // 收起动画
       }
     }
   }
 
-  /// 标签页对应的面板索引：设定为 1，其余为 0；备份预览与无标签页不联动面板
+  /// 标签页对应的面板索引：设定与设定图谱为 1，其余为 0；备份预览与无标签页不联动面板
   int? _panelIndexForTab(EditorTab? tab) {
     if (tab == null || tab.type == EditorTabType.backupPreview) return null;
-    return tab.type == EditorTabType.settings ? 1 : 0;
+    return tab.type == EditorTabType.settings ||
+            tab.type == EditorTabType.settingGraph
+        ? 1
+        : 0;
   }
 
   /// 从 Provider 同步页面索引到 PageView
@@ -168,12 +175,12 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
       builder: (context, child) {
         // 获取当前动画进度值（0.0 - 1.0）
         final animationValue = _expandAnimation.value;
-        
+
         // 根据展开状态和动画值计算实际宽度
         // 展开时：从 0 过渡到 width；收起时：从 width 过渡到 0
         final currentWidth = isExpanded ? width : 0.0;
         final effectiveWidth = currentWidth * animationValue;
-        
+
         return Container(
           // 动态宽度：控制展开/收起效果
           width: effectiveWidth,
@@ -197,9 +204,12 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
   }
 
   /// 构建完整的侧边栏内容
-  Widget _buildSidebarContent(BuildContext context, WorkspaceProvider workspaceProvider) {
+  Widget _buildSidebarContent(
+    BuildContext context,
+    WorkspaceProvider workspaceProvider,
+  ) {
     final colorScheme = Theme.of(context).colorScheme;
-    
+
     return Container(
       decoration: BoxDecoration(
         color: colorScheme.surface,
@@ -209,7 +219,7 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
         children: [
           // 左侧边栏顶部切换按钮
           _buildSidebarHeader(context, workspaceProvider),
-          
+
           // 面板内容区域
           Expanded(
             child: _buildSwipeablePanelContent(context, workspaceProvider),
@@ -227,9 +237,7 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
       child: Row(
         children: [
           // 标签切换按钮（自适应宽度）
-          Expanded(
-            child: _buildTabButtons(context, provider),
-          ),
+          Expanded(child: _buildTabButtons(context, provider)),
         ],
       ),
     );
@@ -248,33 +256,38 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
   /// 点击标签时，切换 PageView 到对应页面
   void _onTabPressed(int index, WorkspaceProvider provider) {
     if (_currentPageIndex == index) return;
-    
+
     // 更新 Provider 状态
     provider.setLeftSidebarSelectedIndex(index);
-    
+
     // 标记为程序控制切换，避免 didChangeDependencies 中重复触发
     setState(() {
       _isProgrammaticPageChange = true;
       _currentPageIndex = index;
     });
-    
+
     // 使用 animateToPage 实现平滑过渡
-    _pageController.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    ).then((_) {
-      if (mounted) {
-        setState(() {
-          _isProgrammaticPageChange = false;
+    _pageController
+        .animateToPage(
+          index,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOut,
+        )
+        .then((_) {
+          if (mounted) {
+            setState(() {
+              _isProgrammaticPageChange = false;
+            });
+          }
         });
-      }
-    });
   }
 
   /// 构建可滑动的面板内容区域
   /// 使用 PageView 实现左右滑动切换效果
-  Widget _buildSwipeablePanelContent(BuildContext context, WorkspaceProvider provider) {
+  Widget _buildSwipeablePanelContent(
+    BuildContext context,
+    WorkspaceProvider provider,
+  ) {
     return PageView(
       controller: _pageController,
       physics: const BouncingScrollPhysics(),
@@ -288,10 +301,7 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
           provider.setLeftSidebarSelectedIndex(index);
         }
       },
-      children: const [
-        ChapterPanel(),
-        SettingPanel(),
-      ],
+      children: const [ChapterPanel(), SettingPanel()],
     );
   }
 }

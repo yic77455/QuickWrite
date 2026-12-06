@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'platform_capabilities.dart';
 
+/// 全局默认滚动条手柄宽度
+const double defaultScrollbarThickness = 6.0;
+
 /// 编辑器滚动条手柄的宽度
 ///
 /// 桌面端沿用较宽的手柄，便于鼠标拖拽时看清与命中；移动端由手指直接滑动滚动，

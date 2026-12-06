@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/persistent_selection.dart';
@@ -149,6 +150,7 @@ class QwTextField extends StatefulWidget {
     this.spellCheckConfiguration,
     this.magnifierConfiguration,
     this.hintLocales,
+    this.strictDoubleTap = false,
   });
 
   final Object groupId;
@@ -221,6 +223,9 @@ class QwTextField extends StatefulWidget {
   final TextMagnifierConfiguration? magnifierConfiguration;
   final List<Locale>? hintLocales;
 
+  /// 收紧双击判定：间隔时间短但落点距离远时按单击处理
+  final bool strictDoubleTap;
+
   @override
   State<QwTextField> createState() => _QwTextFieldState();
 }
@@ -229,6 +234,11 @@ class _QwTextFieldState extends State<QwTextField> {
   final GlobalKey _anchorKey = GlobalKey();
   final QwCaretPainter _caretPainter = QwCaretPainter();
   late final QwTextFieldPainter _painter;
+
+  Offset? _strictTapDown;
+  Offset? _lastStrictTapDown;
+  DateTime? _lastStrictTapUpAt;
+  bool _lastTapWasFar = false;
 
   Color _focusedColor(BuildContext context) =>
       widget.selectionColor ??
@@ -314,6 +324,48 @@ class _QwTextFieldState extends State<QwTextField> {
     );
   }
 
+  void _handleStrictTapDown(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.touch ||
+        (event.buttons & kPrimaryButton) == 0) {
+      _strictTapDown = null;
+      return;
+    }
+    _strictTapDown = event.position;
+  }
+
+  /// 远距快速连点后，撤销框架按双击选中的词，落到本次点击位置
+  void _handleStrictTapUp(PointerUpEvent event) {
+    final Offset? down = _strictTapDown;
+    _strictTapDown = null;
+    if (down == null || (event.position - down).distance > 8) return;
+
+    final DateTime now = DateTime.now();
+    final Offset? lastDown = _lastStrictTapDown;
+    final DateTime? lastUp = _lastStrictTapUpAt;
+    final bool isFarTap =
+        lastDown != null &&
+        lastUp != null &&
+        now.difference(lastUp) <= kDoubleTapTimeout &&
+        ((down - lastDown).distance > 16 || _lastTapWasFar);
+    _lastStrictTapDown = down;
+    _lastStrictTapUpAt = now;
+    _lastTapWasFar = isFarTap;
+    if (!isFarTap) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final TextEditingController? controller = widget.controller;
+      if (controller == null || controller.selection.isCollapsed) return;
+      final RenderEditable? editable = findPersistentRenderEditable(_anchorKey);
+      if (editable == null) return;
+      final int offset = editable
+          .getPositionForPoint(down)
+          .offset
+          .clamp(0, controller.text.length);
+      controller.selection = TextSelection.collapsed(offset: offset);
+    });
+  }
+
   @override
   void dispose() {
     ContextMenu.showingListenable.removeListener(_syncUnfocusedSelection);
@@ -337,7 +389,7 @@ class _QwTextFieldState extends State<QwTextField> {
       }
     });
 
-    return KeyedSubtree(
+    final Widget field = KeyedSubtree(
       key: _anchorKey,
       child: DefaultSelectionStyle.merge(
         selectionColor: Colors.transparent,
@@ -412,6 +464,13 @@ class _QwTextFieldState extends State<QwTextField> {
           hintLocales: widget.hintLocales,
         ),
       ),
+    );
+    if (!widget.strictDoubleTap) return field;
+    return Listener(
+      behavior: HitTestBehavior.deferToChild,
+      onPointerDown: _handleStrictTapDown,
+      onPointerUp: _handleStrictTapUp,
+      child: field,
     );
   }
 }

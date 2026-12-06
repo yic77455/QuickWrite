@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/word_count_floating_mode.dart';
 import 'package:quick_write/core/models/quick_phrase.dart';
 import 'package:quick_write/core/models/text_replacement_rule.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 
 /// 应用全局设置模型类
 /// 
@@ -87,6 +88,14 @@ class AppSettings {
 
   /// 大纲编辑器字体大小（单位：像素）
   final double outlineFontSize;
+
+  // ================= 设定图谱字体设置 =================
+
+  /// 设定图谱字体名称
+  final String settingGraphFontFamily;
+
+  /// 设定图谱字体大小（单位：像素）
+  final double settingGraphFontSize;
 
   // ================= 布局设置（右侧边栏 - 布局设置面板）=================
   
@@ -184,6 +193,27 @@ class AppSettings {
 
   /// 思维导图配色方案：default、rainbow、vivid、morandi、ocean、warm
   final String mindMapColorScheme;
+
+  /// 是否显示设定图谱的导航小地图
+  final bool settingGraphMinimapEnabled;
+
+  /// 是否显示设定图谱画布网格
+  final bool settingGraphShowGrid;
+
+  /// 是否将设定图谱节点吸附到网格
+  final bool settingGraphSnapToGrid;
+
+  /// 设定图谱连接线样式：curved（曲线）、orthogonal（折线）
+  final String settingGraphConnectionStyle;
+
+  /// 是否在设定图谱连接线上显示方向箭头
+  final bool settingGraphShowArrows;
+
+  /// 是否显示设定图谱左下角的操作提示
+  final bool settingGraphBottomHintEnabled;
+
+  /// 是否在弹窗中编辑设定图谱的文本与注释（移动端）
+  final bool settingGraphEditInDialog;
 
   // ================= 排版设置（右侧边栏 - 排版设置面板）=================
   
@@ -354,14 +384,22 @@ class AppSettings {
   /// 思维导图配色方案：暖色
   static const String mindMapColorSchemeWarm = 'warm';
 
+  /// 设定图谱连接线样式：曲线
+  static const String settingGraphConnectionCurved = 'curved';
+
+  /// 设定图谱连接线样式：折线
+  static const String settingGraphConnectionOrthogonal = 'orthogonal';
+
   /// 应用默认设置常量
   static const AppSettings defaults = AppSettings();
 
   /// 移动端默认设置常量
   ///
-  /// 与桌面端的差异仅在大纲编辑器左右边距：移动端大纲编辑器自带左侧留白，
-  /// 右侧为贴边显示的行尾竖条，无需额外的左右边距，故默认值为 0
-  static const AppSettings mobileDefaults = AppSettings(outlineHorizontalMargin: 0.0);
+  /// 大纲编辑器左右边距为 0，图谱导航默认关闭
+  static const AppSettings mobileDefaults = AppSettings(
+    outlineHorizontalMargin: 0.0,
+    settingGraphMinimapEnabled: false,
+  );
 
 
   // ================= 构造函数 =================
@@ -412,6 +450,14 @@ class AppSettings {
     this.mindMapBottomHintEnabled = true, // 是否显示思维导图底部的快捷键提示
     this.mindMapRootColorHex, // 思维导图根主题卡片颜色，null 表示跟随主题
     this.mindMapColorScheme = mindMapColorSchemeDefault, // 思维导图配色方案
+    // 设定图谱设置
+    this.settingGraphMinimapEnabled = true, // 是否显示导航小地图
+    this.settingGraphShowGrid = true, // 是否显示画布网格
+    this.settingGraphSnapToGrid = false, // 是否吸附到网格
+    this.settingGraphConnectionStyle = settingGraphConnectionCurved, // 连接线样式
+    this.settingGraphShowArrows = true, // 连接线是否显示箭头
+    this.settingGraphBottomHintEnabled = true, // 是否显示左下角操作提示
+    this.settingGraphEditInDialog = false, // 是否在弹窗中编辑文本与注释
     // 工作台排版设置
     this.letterSpacing = 0.7, // 字间距（单位：像素，负值表示紧凑）
     this.lineHeight = 1.8, // 行间距倍数（1.0 = 单倍行距）
@@ -435,6 +481,9 @@ class AppSettings {
     // 大纲编辑器字体设置
     this.outlineFontFamily = 'Microsoft YaHei', // 大纲编辑器字体名称
     this.outlineFontSize = 16.0, // 大纲编辑器字体大小（单位：像素）
+    // 设定图谱字体设置
+    this.settingGraphFontFamily = 'Microsoft YaHei', // 设定图谱字体名称
+    this.settingGraphFontSize = 13.0, // 设定图谱正文字号（单位：像素）
     // 其他设置
     this.autoSaveEnabled = false, // 是否开启自动保存
     this.autoBackupEnabled = true, // 是否开启自动备份
@@ -483,6 +532,8 @@ class AppSettings {
     final backgroundColorJson = backgroundJson['color'] as Map<String, dynamic>? ?? {};
     final outlineLayoutJson = layoutJson['outline'] as Map<String, dynamic>? ?? {};
     final mindMapLayoutJson = layoutJson['mindMap'] as Map<String, dynamic>? ?? {};
+    final settingGraphLayoutJson =
+        layoutJson['settingGraph'] as Map<String, dynamic>? ?? {};
     final typographyJson = editorJson['typography'] as Map<String, dynamic>? ?? {};
     final autoSaveJson = editorJson['autoSave'] as Map<String, dynamic>? ?? {};
     final autoBackupJson = editorJson['autoBackup'] as Map<String, dynamic>? ?? {};
@@ -549,6 +600,24 @@ class AppSettings {
       mindMapColorScheme:
           mindMapLayoutJson['colorScheme'] as String? ?? defaults.mindMapColorScheme,
 
+      // 设定图谱设置（编辑器）
+      settingGraphMinimapEnabled: settingGraphLayoutJson['minimapEnabled'] as bool? ??
+          (PlatformCapabilities.isMobile
+              ? mobileDefaults.settingGraphMinimapEnabled
+              : defaults.settingGraphMinimapEnabled),
+      settingGraphShowGrid:
+          settingGraphLayoutJson['showGrid'] as bool? ?? defaults.settingGraphShowGrid,
+      settingGraphSnapToGrid: settingGraphLayoutJson['snapToGrid'] as bool? ??
+          defaults.settingGraphSnapToGrid,
+      settingGraphConnectionStyle: settingGraphLayoutJson['connectionStyle'] as String? ??
+          defaults.settingGraphConnectionStyle,
+      settingGraphShowArrows:
+          settingGraphLayoutJson['showArrows'] as bool? ?? defaults.settingGraphShowArrows,
+      settingGraphBottomHintEnabled: settingGraphLayoutJson['bottomHintEnabled'] as bool? ??
+          defaults.settingGraphBottomHintEnabled,
+      settingGraphEditInDialog: settingGraphLayoutJson['editInDialog'] as bool? ??
+          defaults.settingGraphEditInDialog,
+
       // 排版设置（编辑器）
       letterSpacing: (typographyJson['letterSpacing'] as num?)?.toDouble() ?? defaults.letterSpacing,
       lineHeight: (typographyJson['lineHeight'] as num?)?.toDouble() ?? defaults.lineHeight,
@@ -574,6 +643,10 @@ class AppSettings {
       // 大纲编辑器字体设置（编辑器）
       outlineFontFamily: fontJson['outlineFamily'] as String? ?? defaults.outlineFontFamily,
       outlineFontSize: (fontJson['outlineSize'] as num?)?.toDouble() ?? defaults.outlineFontSize,
+
+      // 设定图谱字体设置（编辑器）
+      settingGraphFontFamily: fontJson['graphFamily'] as String? ?? defaults.settingGraphFontFamily,
+      settingGraphFontSize: (fontJson['graphSize'] as num?)?.toDouble() ?? defaults.settingGraphFontSize,
 
       // 其他设置（编辑器）
       autoSaveEnabled: autoSaveJson['enabled'] as bool? ?? defaults.autoSaveEnabled,
@@ -670,6 +743,8 @@ class AppSettings {
           },
           'outlineFamily': outlineFontFamily,
           'outlineSize': outlineFontSize,
+          'graphFamily': settingGraphFontFamily,
+          'graphSize': settingGraphFontSize,
         },
         // 布局设置
         'layout': {
@@ -713,6 +788,15 @@ class AppSettings {
             'bottomHintEnabled': mindMapBottomHintEnabled,
             'rootColor': mindMapRootColorHex,
             'colorScheme': mindMapColorScheme,
+          },
+          'settingGraph': {
+            'minimapEnabled': settingGraphMinimapEnabled,
+            'showGrid': settingGraphShowGrid,
+            'snapToGrid': settingGraphSnapToGrid,
+            'connectionStyle': settingGraphConnectionStyle,
+            'showArrows': settingGraphShowArrows,
+            'bottomHintEnabled': settingGraphBottomHintEnabled,
+            'editInDialog': settingGraphEditInDialog,
           },
         },
         // 排版设置
@@ -824,6 +908,14 @@ class AppSettings {
     bool? mindMapBottomHintEnabled,
     Object? mindMapRootColorHex = _unset,
     String? mindMapColorScheme,
+    // 设定图谱设置
+    bool? settingGraphMinimapEnabled,
+    bool? settingGraphShowGrid,
+    bool? settingGraphSnapToGrid,
+    String? settingGraphConnectionStyle,
+    bool? settingGraphShowArrows,
+    bool? settingGraphBottomHintEnabled,
+    bool? settingGraphEditInDialog,
     // 排版设置（右侧边栏 - 排版设置面板）
     double? letterSpacing,
     double? lineHeight,
@@ -847,6 +939,9 @@ class AppSettings {
     // 大纲编辑器字体设置
     String? outlineFontFamily,
     double? outlineFontSize,
+    // 设定图谱字体设置
+    String? settingGraphFontFamily,
+    double? settingGraphFontSize,
     // 其他设置（右侧边栏 - 其他设置面板）
     bool? autoSaveEnabled,
     bool? autoBackupEnabled,
@@ -925,6 +1020,19 @@ class AppSettings {
           ? this.mindMapRootColorHex
           : mindMapRootColorHex as String?,
       mindMapColorScheme: mindMapColorScheme ?? this.mindMapColorScheme,
+      // 设定图谱设置
+      settingGraphMinimapEnabled:
+          settingGraphMinimapEnabled ?? this.settingGraphMinimapEnabled,
+      settingGraphShowGrid: settingGraphShowGrid ?? this.settingGraphShowGrid,
+      settingGraphSnapToGrid: settingGraphSnapToGrid ?? this.settingGraphSnapToGrid,
+      settingGraphConnectionStyle:
+          settingGraphConnectionStyle ?? this.settingGraphConnectionStyle,
+      settingGraphShowArrows:
+          settingGraphShowArrows ?? this.settingGraphShowArrows,
+      settingGraphBottomHintEnabled:
+          settingGraphBottomHintEnabled ?? this.settingGraphBottomHintEnabled,
+      settingGraphEditInDialog:
+          settingGraphEditInDialog ?? this.settingGraphEditInDialog,
       // 排版设置（右侧边栏 - 排版设置面板）
       letterSpacing: letterSpacing ?? this.letterSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
@@ -948,6 +1056,9 @@ class AppSettings {
       // 大纲编辑器字体设置
       outlineFontFamily: outlineFontFamily ?? this.outlineFontFamily,
       outlineFontSize: outlineFontSize ?? this.outlineFontSize,
+      // 设定图谱字体设置
+      settingGraphFontFamily: settingGraphFontFamily ?? this.settingGraphFontFamily,
+      settingGraphFontSize: settingGraphFontSize ?? this.settingGraphFontSize,
       // 其他设置（右侧边栏 - 其他设置面板）
       autoSaveEnabled: autoSaveEnabled ?? this.autoSaveEnabled,
       autoBackupEnabled: autoBackupEnabled ?? this.autoBackupEnabled,
@@ -1009,7 +1120,7 @@ class AppSettings {
 
   @override
   String toString() {
-    return 'AppSettings(themeMode: $themeMode, appFontFamily: $appFontFamily, appFontScale: $appFontScale, openWorkspaceInNewWindow: $openWorkspaceInNewWindow, fontFamily: $fontFamily, fontSize: $fontSize, outlineFontFamily: $outlineFontFamily, outlineFontSize: $outlineFontSize)';
+    return 'AppSettings(themeMode: $themeMode, appFontFamily: $appFontFamily, appFontScale: $appFontScale, openWorkspaceInNewWindow: $openWorkspaceInNewWindow, fontFamily: $fontFamily, fontSize: $fontSize, outlineFontFamily: $outlineFontFamily, outlineFontSize: $outlineFontSize, settingGraphFontFamily: $settingGraphFontFamily, settingGraphFontSize: $settingGraphFontSize)';
   }
 
   @override
@@ -1059,6 +1170,14 @@ class AppSettings {
            other.mindMapBottomHintEnabled == mindMapBottomHintEnabled &&
            other.mindMapRootColorHex == mindMapRootColorHex &&
            other.mindMapColorScheme == mindMapColorScheme &&
+           // 设定图谱设置
+           other.settingGraphMinimapEnabled == settingGraphMinimapEnabled &&
+           other.settingGraphShowGrid == settingGraphShowGrid &&
+           other.settingGraphSnapToGrid == settingGraphSnapToGrid &&
+           other.settingGraphConnectionStyle == settingGraphConnectionStyle &&
+           other.settingGraphShowArrows == settingGraphShowArrows &&
+           other.settingGraphBottomHintEnabled == settingGraphBottomHintEnabled &&
+           other.settingGraphEditInDialog == settingGraphEditInDialog &&
            // 排版设置（右侧边栏 - 排版设置面板）
            other.letterSpacing == letterSpacing &&
            other.lineHeight == lineHeight &&
@@ -1082,6 +1201,8 @@ class AppSettings {
            // 大纲编辑器字体设置
            other.outlineFontFamily == outlineFontFamily &&
            other.outlineFontSize == outlineFontSize &&
+           other.settingGraphFontFamily == settingGraphFontFamily &&
+           other.settingGraphFontSize == settingGraphFontSize &&
            // 其他设置（右侧边栏 - 其他设置面板）
            other.autoSaveEnabled == autoSaveEnabled &&
            other.autoBackupEnabled == autoBackupEnabled &&
@@ -1166,6 +1287,13 @@ class AppSettings {
         mindMapBottomHintEnabled,
         mindMapRootColorHex,
         mindMapColorScheme,
+        settingGraphMinimapEnabled,
+        settingGraphShowGrid,
+        settingGraphSnapToGrid,
+        settingGraphConnectionStyle,
+        settingGraphShowArrows,
+        settingGraphBottomHintEnabled,
+        settingGraphEditInDialog,
       ),
       // 排版设置（右侧边栏 - 排版设置面板）
       Object.hash(
@@ -1196,6 +1324,9 @@ class AppSettings {
         // 大纲编辑器字体设置
         outlineFontFamily,
         outlineFontSize,
+        // 设定图谱字体设置
+        settingGraphFontFamily,
+        settingGraphFontSize,
       ),
       // 其他设置（右侧边栏 - 其他设置面板）与字数浮窗设置（移动端）
       Object.hash(

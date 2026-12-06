@@ -56,7 +56,14 @@ class OutlineColorPalette {
           // 颜色指示条，叠加在图标底部
           Positioned(
             bottom: -1,
-            child: Container(width: 16, height: 4, decoration: BoxDecoration(color: indicatorColor)),
+            child: Container(
+              width: 16,
+              height: 4,
+              decoration: BoxDecoration(
+                color: indicatorColor,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
           ),
         ],
       ),

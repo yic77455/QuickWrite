@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:isar/isar.dart';
@@ -473,15 +474,16 @@ class RecycleItemService {
       final newGroupOrderIndex = sameContainerItems.length;
       final newOrderIndex = existingItems.length;
 
-      // 生成新的文件相对路径
+      // 生成新的文件相对路径；图谱数据恢复后仍使用图谱扩展名
+      final bool isGraph = await _looksLikeGraphFile(recycleFile);
+      final String extension = isGraph
+          ? GlobalConstants.settingGraphFileExtension
+          : GlobalConstants.settingFileExtension;
       final String sanitizedTitle = _sanitizeFileName(finalTitle);
       final String sanitizedGroup = _sanitizeFileName(groupName);
       final String newRelativePath = groupName.isNotEmpty
-          ? joinRelativePath([
-              sanitizedGroup,
-              '$sanitizedTitle${GlobalConstants.settingFileExtension}',
-            ])
-          : '$sanitizedTitle${GlobalConstants.settingFileExtension}';
+          ? joinRelativePath([sanitizedGroup, '$sanitizedTitle$extension'])
+          : '$sanitizedTitle$extension';
 
       // 确保目标目录存在
       final String targetDirPath = groupName.isNotEmpty
@@ -742,15 +744,16 @@ class RecycleItemService {
           final newGroupOrderIndex = sameContainerItems.length;
           final newOrderIndex = existingItems.length;
 
-          // 生成文件路径
+          // 生成文件路径；图谱数据恢复后仍使用图谱扩展名
+          final bool isGraph = await _looksLikeGraphFile(recycleFile);
+          final String extension = isGraph
+              ? GlobalConstants.settingGraphFileExtension
+              : GlobalConstants.settingFileExtension;
           final String sanitizedTitle = _sanitizeFileName(finalTitle);
           final String sanitizedGroup = _sanitizeFileName(groupName);
           final String newRelativePath = groupName.isNotEmpty
-              ? joinRelativePath([
-                  sanitizedGroup,
-                  '$sanitizedTitle${GlobalConstants.settingFileExtension}',
-                ])
-              : '$sanitizedTitle${GlobalConstants.settingFileExtension}';
+              ? joinRelativePath([sanitizedGroup, '$sanitizedTitle$extension'])
+              : '$sanitizedTitle$extension';
 
           // 确保目标目录存在
           final String targetDirPath = groupName.isNotEmpty
@@ -990,6 +993,16 @@ class RecycleItemService {
       } catch (e) {
         debugPrint('设定项伴生文件彻底删除失败: ${file.path}，$e');
       }
+    }
+  }
+
+  /// 判断回收站正文是否为图谱 JSON
+  Future<bool> _looksLikeGraphFile(File file) async {
+    try {
+      final Object? decoded = jsonDecode(await file.readAsString());
+      return decoded is Map && decoded.containsKey('nodes');
+    } catch (_) {
+      return false;
     }
   }
 

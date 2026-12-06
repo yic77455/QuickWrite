@@ -9,7 +9,7 @@ import 'package:quick_write/shared/widgets/qw_dropdown.dart';
 import '../widgets/right_sidebar_widgets.dart';
 import '../widgets/auto_replace_dialog.dart';
 import '../widgets/quick_input_symbols_dialog.dart';
-import '../widgets/shortcut_dialog.dart';
+import '../../widgets/shortcut_dialog.dart';
 
 /// 其他设置面板的区块范围
 ///
@@ -316,7 +316,7 @@ class _OtherPanelState extends State<OtherPanel> {
         // 预览模式开关（移动端不提供预览模式，隐藏此项）
         if (!PlatformCapabilities.isMobile)
           SwitchSettingItem(
-            icon: Icons.visibility_outlined,
+            icon: Icons.preview_outlined,
             label: '预览模式',
             value: previewModeEnabled,
             onChanged: (value) {

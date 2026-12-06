@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -56,7 +58,7 @@ import 'widgets/outline_node_attachment.dart';
 import 'widgets/outline_node_widgets.dart';
 import 'widgets/outline_editor_widgets.dart';
 import 'widgets/outline_settings_card.dart';
-import 'widgets/outline_shortcut_panel.dart';
+import 'widgets/editor_shortcut_panel.dart';
 import 'widgets/mind_map/outline_mind_map_delegate.dart';
 import 'widgets/mind_map/outline_mind_map_view.dart';
 
@@ -121,6 +123,9 @@ class OutlineEditor extends StatefulWidget {
   /// 新建设定文件时为 true，使光标直接落在首个节点上便于立即输入。
   final bool autoFocusFirstNode;
 
+  /// 新建设定后优先使用的视图模式
+  final OutlineViewMode? initialViewMode;
+
   /// 内容加载完成后是否优先定位到上一次编辑的节点
   ///
   /// 会话恢复的标签页为 true，使其回到关闭前的编辑位置，
@@ -159,6 +164,7 @@ class OutlineEditor extends StatefulWidget {
     this.extraTopPadding = 0.0,
     this.onContentLoaded,
     this.autoFocusFirstNode = false,
+    this.initialViewMode,
     this.restoreLastEditPosition = false,
     this.isActive = true,
     this.keywordService,
@@ -298,6 +304,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 位于底边距之下，随内容一起参与滚动，定位列表末尾节点时需从可滚动范围中扣除。
   double _bottomHintReserved = 0;
 
+  /// 底部提示胶囊的实测高度
+  double _bottomHintMeasuredHeight = 0;
+
   // ================= 选区状态 =================
 
   /// 当前选中的节点ID集合（多节点选区）
@@ -315,6 +324,10 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 导图选中主题的变更通知（供移动端快捷操作栏监听）
   final ValueNotifier<int> _mindMapRevision = ValueNotifier(0);
+
+  /// 移动端底部胶囊与二级面板展开状态，供画布浮层避让
+  final ValueNotifier<bool> _mobileBottomCapsuleVisible = ValueNotifier(false);
+  final ValueNotifier<bool> _mobileSecondaryPanelVisible = ValueNotifier(false);
 
   /// Ctrl/Cmd+A 全选状态：0=未全选，1=已全选主题，2=已全选文档
   int _selectAllLevel = 0;
@@ -513,9 +526,6 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 动画结束后移除对应控制器，节点重新按展开状态直接渲染
   final Map<String, AnimationController> _foldAnimations = {};
 
-  /// 底部快捷键提示的高度（为滚动列表预留底部内边距，避免末节点被浮动提示遮挡）
-  double _bottomHintHeight = 0;
-
   /// 是否正在唤起右键菜单（防止 focusNode 获得焦点时清除选区）
   bool _isContextMenuOpening = false;
 
@@ -606,6 +616,8 @@ class OutlineEditorState extends State<OutlineEditor>
     _scrollController.dispose();
     _batchRevision.dispose();
     _mindMapRevision.dispose();
+    _mobileBottomCapsuleVisible.dispose();
+    _mobileSecondaryPanelVisible.dispose();
     _reorderPointerPosition.dispose();
     super.dispose();
   }
@@ -1192,6 +1204,8 @@ class OutlineEditorState extends State<OutlineEditor>
       await _loadLinks();
       // 恢复上次退出时的折叠状态与视图模式
       await _loadViewState();
+      // 新建设定时应用创建时选择的视图模式
+      _applyInitialViewMode();
     } catch (e) {
       debugPrint('加载大纲文件失败: $e');
       _loadErrorMessage = '设定内容读取失败';
@@ -1521,6 +1535,25 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 与大纲文件同目录同名、扩展名替换为 `.view.json`，
   /// 独立存放且只在本机使用，不参与云同步。
   String? get _viewStateFilePath => BookFolderService.viewStateFilePath(widget.filePath);
+
+  /// 应用新建设定时选择的视图模式
+  void _applyInitialViewMode() {
+    final OutlineViewMode? mode = widget.initialViewMode;
+    if (!mounted || mode == null || mode == _viewMode) return;
+    setState(() {
+      _viewMode = mode;
+      _mindMapSelectedIds = {};
+      _mindMapRevealNodeId = null;
+      if (mode == OutlineViewMode.outline) {
+        _deferContentPaint = false;
+        _mindMapEditingNodeId = null;
+      }
+    });
+    if (mode == OutlineViewMode.mindMap) _clearFoldAnimations();
+    _notifyMindMapChanged();
+    _saveViewState();
+    widget.onViewModeChanged?.call(mode);
+  }
 
   /// 从文件读取折叠状态与视图模式
   ///
@@ -2028,6 +2061,7 @@ class OutlineEditorState extends State<OutlineEditor>
       currentSettingItemUuid: widget.settingItemUuid ?? '',
       readChapterContent: provider.readChapterContent,
       readSettingItemContent: provider.readSettingItemContent,
+      readSettingGraphNodes: provider.readSettingGraphNodes,
       volumeNameOf: provider.getVolumeName,
       groupNameOf: provider.getSettingGroupName,
     );
@@ -4157,6 +4191,18 @@ class OutlineEditorState extends State<OutlineEditor>
     noteEditingActive: _noteEditingNodeId != null,
     editingNodeId: _mindMapEditingNodeId,
     onExitEdit: _exitMindMapEdit,
+    onPaste: widget.readOnly ? null : () => unawaited(_pasteMindMapNodes()),
+    bottomCapsuleVisible: _mobileBottomCapsuleVisible,
+    secondaryPanelVisible: _mobileSecondaryPanelVisible,
+    isBottomCapsuleActive: () {
+      if (!PlatformCapabilities.isMobile) return false;
+      final int count = isMindMapMode ? mindMapSelectionCount : selectedNodeCount;
+      return (isBatchSelectionMode && count > 0) ||
+          (isMindMapMode &&
+              !isBatchSelectionMode &&
+              mindMapSelectionCount > 0 &&
+              !hasEditorFocus);
+    },
   );
 
   /// 节点图片的绝对路径（空字符串表示没有图片）
@@ -6219,6 +6265,33 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 导图选中主题的变更通知
   Listenable get mindMapRevision => _mindMapRevision;
 
+  /// 移动端底部胶囊是否显示
+  ValueListenable<bool> get mobileBottomCapsuleVisible =>
+      _mobileBottomCapsuleVisible;
+
+  /// 移动端二级面板是否展开
+  ValueListenable<bool> get mobileSecondaryPanelVisible =>
+      _mobileSecondaryPanelVisible;
+
+  void setMobileBottomCapsuleVisible(bool value) =>
+      _updateMobileOverlayFlag(_mobileBottomCapsuleVisible, value);
+
+  void setMobileSecondaryPanelVisible(bool value) =>
+      _updateMobileOverlayFlag(_mobileSecondaryPanelVisible, value);
+
+  /// 更新浮层显隐；构建期通知会触发非本子树的重建，延迟到帧末再改值
+  void _updateMobileOverlayFlag(ValueNotifier<bool> notifier, bool value) {
+    if (notifier.value == value) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) notifier.value = value;
+      });
+      return;
+    }
+    notifier.value = value;
+  }
+
   /// 导图选中主题的数量
   int get mindMapSelectionCount => _mindMapSelectedIds.length;
 
@@ -6631,6 +6704,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 复制导图选中主题（包含全部子主题）
   void _copyMindMapNodes() {
     _writeNodesToClipboard(_getSelectedFlatNodesWithDescendants(ids: _mindMapSelectedIds));
+    ClipboardStateCache.markMindMapNodesCopied();
   }
 
   /// 剪切导图选中主题：复制后删除
@@ -6638,6 +6712,7 @@ class OutlineEditorState extends State<OutlineEditor>
     final selectedNodes = _getSelectedFlatNodesWithDescendants(ids: _mindMapSelectedIds);
     if (selectedNodes.isEmpty) return;
     _writeNodesToClipboard(selectedNodes);
+    ClipboardStateCache.markMindMapNodesCopied();
     _deleteSelectedNodes(targetIds: _mindMapSelectedIds, mindMap: true);
   }
 
@@ -7277,7 +7352,11 @@ class OutlineEditorState extends State<OutlineEditor>
       // 字体颜色
       ContextMenuItem(
         labelText: '字体颜色',
-        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(Icons.format_color_text, color, Colors.red),
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_text_rounded,
+          color,
+          currentFg.color ?? Colors.red,
+        ),
         children: [
           ContextMenuItem(
             label: OutlineColorSwatchMenu(
@@ -7311,7 +7390,11 @@ class OutlineEditorState extends State<OutlineEditor>
       // 字底颜色
       ContextMenuItem(
         labelText: '字底颜色',
-        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(Icons.format_color_fill, color, Colors.amber),
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_fill_rounded,
+          color,
+          currentBg.color ?? Colors.amber,
+        ),
         children: [
           ContextMenuItem(
             label: OutlineColorSwatchMenu(
@@ -8793,6 +8876,9 @@ class OutlineEditorState extends State<OutlineEditor>
   }
 
   @override
+  bool canReplaceRange(int start, int end) => !widget.readOnly;
+
+  @override
   void replaceRange(int start, int end, String replacement) {
     if (widget.readOnly) return;
 
@@ -9124,7 +9210,7 @@ class OutlineEditorState extends State<OutlineEditor>
       right: 0,
       top: 0,
       bottom: 0,
-      child: OutlineShortcutPanel(
+      child: EditorShortcutPanel(
         colorScheme: colorScheme,
         canvasColor: canvasColor,
         groups: _viewMode == OutlineViewMode.mindMap
@@ -9432,22 +9518,24 @@ class OutlineEditorState extends State<OutlineEditor>
                     },
                   ),
                 // 底部快捷键提示：仅桌面端且设置中开启时显示
-                // 移动端没有物理键盘，隐藏提示，底部预留高度保持为 0
                 if (!PlatformCapabilities.isMobile && SettingsService.instance.outlineBottomHintEnabled)
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: MeasureSize(
-                      onSizeChanged: (size) {
-                        if (mounted && size.height != _bottomHintHeight) {
-                          setState(() => _bottomHintHeight = size.height);
-                        }
-                      },
-                      child: OutlineEditorBottomHint(
-                        colorScheme: colorScheme,
-                        // 点击关闭按钮时关闭快捷键提示，与设置面板中的开关保持同步
-                        onClose: () => SettingsService.instance.updateOutlineBottomHintEnabled(false),
-                      ),
-                    ),
+                  EditorBottomHintOverlay(
+                    colorScheme: colorScheme,
+                    // 点击关闭按钮时关闭快捷键提示，与设置面板中的开关保持同步
+                    onClose: () => SettingsService.instance.updateOutlineBottomHintEnabled(false),
+                    onHeightChanged: (height) {
+                      if (mounted && height > 0 && height != _bottomHintMeasuredHeight) {
+                        setState(() => _bottomHintMeasuredHeight = height);
+                      }
+                    },
+                    hints: const [
+                      '{Enter}新建同级',
+                      '{Tab}缩进',
+                      '{Shift+Tab}反缩进',
+                      '{Ctrl+Enter}完成',
+                      '{↑↓}切换节点',
+                      '{Ctrl+A}全选',
+                    ],
                   ),
                 _buildShortcutPanel(colorScheme, editorAreaColor),
               ],
@@ -9620,9 +9708,11 @@ class OutlineEditorState extends State<OutlineEditor>
     final double bottomPadding = marginBasisHeight * (settings.outlineBottomMargin / 100);
     // 记录底边距，供聚焦、定位节点时作为底部安全间距使用
     _bottomContentPadding = bottomPadding;
-    // 底部快捷键提示的预留高度：提示关闭或移动端不显示时不预留
+    // 浮动提示胶囊的避让高度：换行后按实测高度增加，提示关闭时不预留
     final double bottomHintHeight = (!PlatformCapabilities.isMobile && settings.outlineBottomHintEnabled)
-        ? _bottomHintHeight
+        ? (_bottomHintMeasuredHeight > 0
+            ? EditorBottomHint.reservedHeightFor(_bottomHintMeasuredHeight)
+            : EditorBottomHint.reservedHeight)
         : 0.0;
     // 记录进入滚动内容的底部预留高度，供列表末尾节点的定位使用
     _bottomHintReserved = bottomHintHeight;

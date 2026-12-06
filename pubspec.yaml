@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.5.2+52
+version: 1.6.0+60
 
 environment:
   sdk: ^3.11.0
@@ -64,6 +64,9 @@ dependencies:
   html: ^0.15.7  # 解析剪贴板中的 HTML，用于大纲富文本粘贴
   win32: ^5.15.0  # 调用 Windows 原生剪贴板接口，实现大纲富文本复制粘贴
   custom_mouse_cursor: ^1.1.3  # 自定义系统鼠标光标，Windows 端系统 grab 光标不可用，改用图标生成抓取光标
+  fl_nodes_v2: ^1.5.0  # 设定图谱画布：节点、连线、缩放等
+  dart_markdown: ^3.1.7  # CommonMark / GFM 解析，AST 带源码位置
+  flutter_math_fork: ^0.7.4  # 数学公式渲染，支持 LaTeX 格式
 
 dev_dependencies:
   flutter_test:
@@ -82,6 +85,8 @@ dev_dependencies:
 dependency_overrides:
   re_editor:
     path: third_party/re_editor
+  fl_nodes_v2:
+    path: third_party/fl_nodes_v2
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

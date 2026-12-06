@@ -386,7 +386,10 @@ class ColorToolButton extends StatelessWidget {
                   child: Container(
                     width: 16,
                     height: 3,
-                    decoration: BoxDecoration(color: color),
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(1.5),
+                    ),
                   ),
                 ),
               ],

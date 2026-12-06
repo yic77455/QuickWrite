@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:isar/isar.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/services/settings_service.dart';
@@ -16,6 +17,7 @@ import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_link.dart';
 import 'package:quick_write/core/models/outline_note.dart';
+import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/providers/writing_session_tracker.dart';
 import 'package:quick_write/core/services/app_paths.dart';
 import 'package:quick_write/core/services/database_service.dart';
@@ -34,6 +36,7 @@ import 'package:quick_write/core/services/workspace/custom_highlight_service.dar
 import 'package:quick_write/core/services/workspace/outline_companion_store.dart';
 import 'package:quick_write/core/services/workspace/outline_keyword_service.dart';
 import 'package:quick_write/core/services/workspace/outline_note_service.dart';
+import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/services/workspace/sensitive_word_service.dart';
 import 'package:quick_write/core/services/workspace/volume_migration_service.dart';
 import 'package:quick_write/core/utils/code_line_selection_utils.dart';
@@ -46,6 +49,8 @@ import 'package:quick_write/core/utils/text_similarity.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_editor.dart';
+import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_search.dart';
 
 part 'workspace/workspace_state_base.dart';
 part 'workspace/book_data_mixin.dart';
@@ -459,6 +464,7 @@ class WorkspaceProvider extends WorkspaceStateBase
 enum EditorTabType {
   chapter,       // 章节正文
   settings,       // 设定（大纲、角色、其他设定等）
+  settingGraph,   // 设定图谱（独立图谱数据文件）
   backupPreview, // 备份预览（只读）
 }
 
@@ -506,6 +512,9 @@ class EditorTab {
   /// 新建设定文件时置为 true，使光标直接落在首个节点上便于立即输入；
   /// 打开已有文件时保持 false，避免打开时抢占焦点。
   bool autoFocusFirstNode;
+
+  /// 新建设定后优先使用的视图模式
+  OutlineViewMode? initialViewMode;
 
   /// 内容加载完成后是否优先定位到上一次编辑的节点
   ///
@@ -557,6 +566,9 @@ class EditorTab {
   /// 大纲主题数（仅大纲类型标签页使用，所有节点总数）
   int topicCount;
 
+  /// 设定图谱节点数（仅设定图谱标签页使用）
+  int nodeCount;
+
   /// 选中字数变化通知器
   ///
   /// 独立于 WorkspaceProvider 的全局 notifyListeners，
@@ -600,6 +612,7 @@ class EditorTab {
     this.isModified = false,
     this.isPreview = false,
     this.autoFocusFirstNode = false,
+    this.initialViewMode,
     this.restoreLastEditPosition = false,
     this.isHovered = false,
     this.cursorPosition,
@@ -608,6 +621,7 @@ class EditorTab {
     this.spanBuilder,
     this.wordCount = 0,
     this.topicCount = 0,
+    this.nodeCount = 0,
     this.backupFilePath,
     this.originalChapterTitle,
     this.originalBookUuid,
@@ -666,6 +680,8 @@ class EditorTab {
         return Icons.description_outlined;
       case EditorTabType.settings:
         return Icons.format_list_bulleted;
+      case EditorTabType.settingGraph:
+        return MaterialIcons.graph_3;
       case EditorTabType.backupPreview:
         return Icons.history_outlined;
     }
@@ -714,6 +730,9 @@ class GlobalSearchMatchLine {
   /// 附加内容来源标签（备注/表格）；正文命中为 null
   final String? attachmentLabel;
 
+  /// 图谱卡片内命中的原文；非图谱命中为 null
+  final String? attachmentKeyword;
+
   const GlobalSearchMatchLine({
     required this.lineNumber,
     required this.lineContent,
@@ -721,6 +740,7 @@ class GlobalSearchMatchLine {
     required this.startOffset,
     this.attachmentNodeKey,
     this.attachmentLabel,
+    this.attachmentKeyword,
   });
 }
 
@@ -740,6 +760,9 @@ class GlobalSearchResult {
   /// 是否为大纲文件的搜索结果
   final bool isOutline;
 
+  /// 是否为设定图谱的搜索结果
+  final bool isGraph;
+
   /// 该文件中的总匹配数
   final int totalMatches;
 
@@ -753,6 +776,7 @@ class GlobalSearchResult {
     required this.isOutline,
     required this.totalMatches,
     required this.matchLines,
+    this.isGraph = false,
   });
 }
 

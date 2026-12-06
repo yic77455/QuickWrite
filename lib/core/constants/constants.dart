@@ -8,6 +8,9 @@ class GlobalConstants {
   /// 设定项文件扩展名
   static const String settingFileExtension = '.md';
 
+  /// 设定图谱文件扩展名
+  static const String settingGraphFileExtension = '.graph.json';
+
   /// 双击间隔阈值（毫秒）
   /// 两次点击间隔小于此值视为双击
   static const int doubleTapThreshold = 300;

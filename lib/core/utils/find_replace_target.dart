@@ -21,6 +21,11 @@ abstract class FindReplaceTarget {
   /// 设置当前选区（使用全局偏移量）
   set selection(TextSelection value);
 
+  /// 指定范围是否允许替换
+  ///
+  /// 设定图谱中标题与引入内容只能查找，实现可据此拒绝替换。
+  bool canReplaceRange(int start, int end) => true;
+
   /// 替换指定范围的文本
   ///
   /// [start] 和 [end] 为相对于 [text] 的全局偏移量（左闭右开）。
@@ -76,6 +81,9 @@ class CodeLineFindReplaceTarget implements FindReplaceTarget {
     controller.selection =
         CodeLineSelectionUtils.selectionFromTextSelection(controller.text, value);
   }
+
+  @override
+  bool canReplaceRange(int start, int end) => true;
 
   @override
   void replaceRange(int start, int end, String replacement) {

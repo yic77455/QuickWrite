@@ -28,4 +28,18 @@ class MaterialIcons {
   static const IconData book_4 = IconData(0xf53c, fontFamily: 'MaterialIconsRounded');
   static const IconData account_tree = IconData(0xe97a, fontFamily: 'MaterialIconsRounded');
   static const IconData flowchart = IconData(0xf38d, fontFamily: 'MaterialIconsRounded');
+  static const IconData markdown_document = IconData(0xffe9f, fontFamily: 'MaterialIconsRounded');
+  static const IconData note_stack_add = IconData(0xf563, fontFamily: 'MaterialIconsRounded');
+  static const IconData polyline = IconData(0xebbb, fontFamily: 'MaterialIconsRounded');
+  static const IconData graph_3 = IconData(0xf39e, fontFamily: 'MaterialIconsRounded');
+  static const IconData scatter_plot = IconData(0xe268, fontFamily: 'MaterialIconsRounded');
+  static const IconData view_real_size = IconData(0xf4c2, fontFamily: 'MaterialIconsRounded');
+  static const IconData swipe_up_alt = IconData(0xeb35, fontFamily: 'MaterialIconsRounded');
+  static const IconData swipe_down_alt = IconData(0xeb30, fontFamily: 'MaterialIconsRounded');
+  static const IconData swipe_left_alt = IconData(0xeb33, fontFamily: 'MaterialIconsRounded');
+  static const IconData swipe_right_alt = IconData(0xeb56, fontFamily: 'MaterialIconsRounded');
+  static const IconData conversion_path = IconData(0xf0c1, fontFamily: 'MaterialIconsRounded');
+  static const IconData ad_off = IconData(0xf7b2, fontFamily: 'MaterialIconsRounded');
+  static const IconData ad = IconData(0xe65a, fontFamily: 'MaterialIconsRounded');
+  static const IconData edit_square = IconData(0xf88d, fontFamily: 'MaterialIconsRounded');
 }
