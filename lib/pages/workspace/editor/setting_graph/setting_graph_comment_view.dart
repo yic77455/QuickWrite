@@ -40,6 +40,8 @@ class SettingGraphCommentView extends StatefulWidget {
     this.onEditBegin,
     this.onEditEnd,
     this.editable = true,
+    this.editInDialog = false,
+    this.onEditInDialog,
   });
 
   final GraphNode node;
@@ -60,6 +62,12 @@ class SettingGraphCommentView extends StatefulWidget {
 
   /// false 时只用于选择，不进入编辑
   final bool editable;
+
+  /// 为 true 时不进入内联编辑，改为弹窗编辑
+  final bool editInDialog;
+
+  /// 请求在弹窗中编辑注释
+  final VoidCallback? onEditInDialog;
 
   @override
   State<SettingGraphCommentView> createState() =>
@@ -232,6 +240,10 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
   void _startEdit() {
     if (!widget.editable || _isEditing) return;
+    if (widget.editInDialog) {
+      widget.onEditInDialog?.call();
+      return;
+    }
     _focusGuard = true;
     setState(() => _isEditing = true);
     widget.onEditBegin?.call();

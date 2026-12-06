@@ -40,6 +40,8 @@ class SettingGraphNodeCard extends StatefulWidget {
     this.restoreState,
     this.historyVersion = 0,
     this.editable = true,
+    this.editInDialog = false,
+    this.onEditInDialog,
   });
 
   final GraphNode node;
@@ -70,6 +72,12 @@ class SettingGraphNodeCard extends StatefulWidget {
   /// false 时卡片只用于选择，不进入标题或内容编辑
   final bool editable;
 
+  /// 为 true 时文本内容改为弹窗编辑
+  final bool editInDialog;
+
+  /// 请求在弹窗中编辑文本内容
+  final VoidCallback? onEditInDialog;
+
   @override
   State<SettingGraphNodeCard> createState() => _SettingGraphNodeCardState();
 }
@@ -90,6 +98,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   SettingGraphOutlineNode? _bodyPreview;
   SettingGraphSearchHit? _bodyHit;
   bool _bodyEditable = true;
+  bool _bodyEditInDialog = false;
   ColorScheme? _bodyScheme;
   int _bodyHistoryVersion = 0;
   SettingGraphTextSnapshot? _bodyRestore;
@@ -686,6 +695,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         identical(_bodyPreview, widget.sourcePreview) &&
         identical(_bodyHit, widget.searchHit) &&
         _bodyEditable == widget.editable &&
+        _bodyEditInDialog == widget.editInDialog &&
         _bodyScheme == scheme &&
         _bodyHistoryVersion == widget.historyVersion &&
         identical(_bodyRestore, widget.restoreState)) {
@@ -695,6 +705,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     _bodyPreview = widget.sourcePreview;
     _bodyHit = widget.searchHit;
     _bodyEditable = widget.editable;
+    _bodyEditInDialog = widget.editInDialog;
     _bodyScheme = scheme;
     _bodyHistoryVersion = widget.historyVersion;
     _bodyRestore = widget.restoreState;
@@ -735,6 +746,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             restoreState: widget.restoreState,
             historyVersion: widget.historyVersion,
             editable: widget.editable,
+            editInDialog: widget.editInDialog,
+            onEditInDialog: widget.onEditInDialog,
           ),
         ),
       );

@@ -31,6 +31,7 @@ import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widget
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_auto_size.dart';
 import 'setting_graph_comment_view.dart';
+import 'setting_graph_edit_dialog.dart';
 import 'setting_graph_import_dialog.dart';
 import 'setting_graph_localizations.dart';
 import 'setting_graph_node.dart';
@@ -99,6 +100,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 正在编辑的注释 ID
   String? _commentEditingId;
+
+  /// 弹窗编辑是否已打开，避免同一次点击重复触发
+  bool _editDialogOpen = false;
 
   /// 画布状态，供宿主把焦点交还给卡片
   final GlobalKey<NodeEditorState> _canvasKey = GlobalKey<NodeEditorState>();
@@ -722,6 +726,50 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _commentEditing = false;
     _commentEditingId = null;
     _notifySelectionChanged();
+  }
+
+  /// 打开文本卡片的弹窗编辑，关闭后统一提交为一条历史记录
+  Future<void> _openTextEditDialog(GraphNode node) async {
+    if (_editDialogOpen || _isBatchSelectionMode) return;
+    _editDialogOpen = true;
+    _controller.selection.selectNode(node.id);
+    _beginNodeEdit();
+    try {
+      await showSettingGraphEditDialog(
+        context: context,
+        title: '编辑文本',
+        initialText: settingGraphNodeContentMarkdown(node),
+        onChanged: (markdown) {
+          final GraphNode? current = _controller.graph.nodes[node.id];
+          if (current != null) _updateTextContent(current, markdown);
+        },
+      );
+    } finally {
+      _editDialogOpen = false;
+      _endNodeEdit();
+    }
+  }
+
+  /// 打开注释的弹窗编辑
+  Future<void> _openCommentEditDialog(GraphNode node) async {
+    if (_editDialogOpen || _isBatchSelectionMode) return;
+    _editDialogOpen = true;
+    _controller.selection.selectNode(node.id);
+    _beginCommentEdit(node.id);
+    try {
+      await showSettingGraphEditDialog(
+        context: context,
+        title: '编辑注释',
+        initialText: NodeComment.textOf(node),
+        hintText: '输入注释…',
+        markdown: false,
+        onChanged: (text) => _controller.setCommentText(node.id, text),
+      );
+    } finally {
+      _editDialogOpen = false;
+      _controller.endCommentEdit();
+      _endCommentEdit();
+    }
   }
 
   /// 底部提示胶囊的实测高度
@@ -2747,6 +2795,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
             _textUndo.record(node.id, before: before, after: after),
         restoreState: _textRestore[node.id],
         historyVersion: _historyVersion,
+        editInDialog:
+            PlatformCapabilities.isMobile &&
+            SettingsService.instance.settingGraphEditInDialog,
+        onEditInDialog: () => unawaited(_openTextEditDialog(node)),
       ),
     );
   }
@@ -2763,6 +2815,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         searchHit: hit?.nodeId == node.id ? hit : null,
         onEditBegin: () => _beginCommentEdit(node.id),
         onEditEnd: _endCommentEdit,
+        editInDialog:
+            PlatformCapabilities.isMobile &&
+            SettingsService.instance.settingGraphEditInDialog,
+        onEditInDialog: () => unawaited(_openCommentEditDialog(node)),
       ),
     );
   }

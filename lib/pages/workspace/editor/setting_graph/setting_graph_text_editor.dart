@@ -170,6 +170,238 @@ typedef SettingGraphTextUndoRecorder =
       SettingGraphTextSnapshot after,
     );
 
+/// 文本卡片与弹窗共用的编辑快捷键
+class SettingGraphTextShortcuts {
+  const SettingGraphTextShortcuts._();
+
+  /// 处理输入框快捷键，未命中时返回 [KeyEventResult.ignored]
+  static KeyEventResult handle({
+    required KeyEvent event,
+    required TextEditingController controller,
+    required VoidCallback onChanged,
+    required VoidCallback onClose,
+    VoidCallback? onUndo,
+    VoidCallback? onRedo,
+    bool markdown = true,
+  }) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    final bool isCommand = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final bool isAlt = keyboard.isAltPressed;
+    final LogicalKeyboardKey key = event.logicalKey;
+
+    if (isCommand && key == LogicalKeyboardKey.enter) {
+      onClose();
+      return KeyEventResult.handled;
+    }
+    if (isCommand && !isAlt && key == LogicalKeyboardKey.keyZ) {
+      if (keyboard.isShiftPressed) {
+        onRedo?.call();
+      } else {
+        onUndo?.call();
+      }
+      return KeyEventResult.handled;
+    }
+    if (keyboard.isControlPressed && !isAlt && key == LogicalKeyboardKey.keyY) {
+      onRedo?.call();
+      return KeyEventResult.handled;
+    }
+    if (!isCommand && !isAlt && key == LogicalKeyboardKey.tab) {
+      _insertMarkup(controller, '  ', '', '  ');
+      onChanged();
+      return KeyEventResult.handled;
+    }
+    if (event is KeyRepeatEvent) return KeyEventResult.ignored;
+    if (!markdown) return KeyEventResult.ignored;
+
+    if (isCommand && !isAlt) {
+      if (key == LogicalKeyboardKey.keyB) {
+        _insertMarkup(controller, '**', '**', '粗体');
+        onChanged();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyI) {
+        _insertMarkup(controller, '*', '*', '斜体');
+        onChanged();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyK) {
+        _insertMarkup(controller, '[', '](https://)', '链接文字');
+        onChanged();
+        return KeyEventResult.handled;
+      }
+    }
+    if (isAlt && !isCommand) {
+      final int? level = switch (key) {
+        LogicalKeyboardKey.digit1 => 1,
+        LogicalKeyboardKey.digit2 => 2,
+        LogicalKeyboardKey.digit3 => 3,
+        _ => null,
+      };
+      if (level != null) {
+        _prefixLine(controller, '${'#' * level} ');
+        onChanged();
+        return KeyEventResult.handled;
+      }
+      // Alt+R/O/Y/G/C/B/P：插入字体颜色
+      final Color? foreground = OutlineShortcutKeys.foregroundColor(key);
+      if (foreground != null) {
+        _insertColorMarkup(controller, color: foreground, isForeground: true);
+        onChanged();
+        return KeyEventResult.handled;
+      }
+    }
+    if (isCommand && isAlt) {
+      // Ctrl/Cmd+Alt+R/O/Y/G/C/B/P：插入字底颜色
+      final Color? background = OutlineShortcutKeys.backgroundColor(key);
+      if (background != null) {
+        _insertColorMarkup(controller, color: background, isForeground: false);
+        onChanged();
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  static void _insertColorMarkup(
+    TextEditingController controller, {
+    required Color color,
+    required bool isForeground,
+  }) {
+    final String hex = ColorUtils.toHex(color);
+    final String property = isForeground ? 'color' : 'background-color';
+    _insertMarkup(controller, '<span style="$property:$hex">', '</span>', '文字');
+  }
+
+  static void _insertMarkup(
+    TextEditingController controller,
+    String before,
+    String after,
+    String placeholder,
+  ) {
+    final TextSelection selection = controller.selection;
+    if (!selection.isValid) return;
+    final int start = selection.start;
+    final int end = selection.end;
+    final String selected = start == end
+        ? placeholder
+        : controller.text.substring(start, end);
+    final String inserted = '$before$selected$after';
+    controller.value = TextEditingValue(
+      text:
+          '${controller.text.substring(0, start)}$inserted'
+          '${controller.text.substring(end)}',
+      selection: TextSelection.collapsed(offset: start + before.length + selected.length),
+      composing: TextRange.empty,
+    );
+  }
+
+  static void _prefixLine(TextEditingController controller, String prefix) {
+    final TextSelection selection = controller.selection;
+    if (!selection.isValid) return;
+    final String text = controller.text;
+    final int lineStart =
+        (selection.start > 0
+            ? text.lastIndexOf('\n', selection.start - 1)
+            : -1) +
+        1;
+    if (text.substring(lineStart).startsWith(prefix)) return;
+    controller.value = TextEditingValue(
+      text: '${text.substring(0, lineStart)}$prefix${text.substring(lineStart)}',
+      selection: TextSelection.collapsed(
+        offset: (selection.start + prefix.length).clamp(
+          0,
+          text.length + prefix.length,
+        ),
+      ),
+      composing: TextRange.empty,
+    );
+  }
+}
+
+/// 文本卡片与弹窗共用的 Markdown 输入框
+class SettingGraphEditField extends StatelessWidget {
+  const SettingGraphEditField({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.textColor,
+    required this.hintColor,
+    this.scrollController,
+    this.contentPadding = EdgeInsets.zero,
+    this.editKey,
+    this.expands = false,
+    this.minLines,
+    this.maxLines,
+    this.autofocus = false,
+    this.hintText = '输入文本内容',
+    this.onChanged,
+  }) : assert(!expands || (minLines == null && maxLines == null));
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ScrollController? scrollController;
+  final EdgeInsetsGeometry contentPadding;
+  final Key? editKey;
+  final bool expands;
+  final int? minLines;
+  final int? maxLines;
+  final bool autofocus;
+  final String hintText;
+  final Color textColor;
+  final Color hintColor;
+  final VoidCallback? onChanged;
+
+  static const double _baseFontSize = 13;
+  static const double _lineHeight = 1.55;
+
+  @override
+  Widget build(BuildContext context) {
+    return ImeCursorFixerWrapper(
+      controller: controller,
+      focusNode: focusNode,
+      child: KeyedSubtree(
+        key: editKey,
+        child: QwTextField(
+          controller: controller,
+          focusNode: focusNode,
+          scrollController: scrollController,
+          expands: expands,
+          maxLines: maxLines,
+          minLines: minLines,
+          autofocus: autofocus,
+          textAlignVertical: expands ? TextAlignVertical.top : null,
+          keyboardType: TextInputType.multiline,
+          strictDoubleTap: true,
+          style: settingGraphTextStyle(
+            TextStyle(color: textColor, height: _lineHeight),
+            fontSize: _baseFontSize,
+          ),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: false,
+            contentPadding: contentPadding,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            errorBorder: InputBorder.none,
+            focusedErrorBorder: InputBorder.none,
+            hintText: hintText,
+            hintStyle: settingGraphTextStyle(
+              TextStyle(color: hintColor),
+              fontSize: _baseFontSize,
+            ),
+          ),
+          onChanged: (_) => onChanged?.call(),
+        ),
+      ),
+    );
+  }
+}
+
 /// 文本卡片：编辑态显示 Markdown 原文，非编辑态显示带样式的预览
 class SettingGraphTextContent extends StatefulWidget {
   const SettingGraphTextContent({
@@ -189,6 +421,8 @@ class SettingGraphTextContent extends StatefulWidget {
     this.restoreState,
     this.historyVersion = 0,
     this.editable = true,
+    this.editInDialog = false,
+    this.onEditInDialog,
   });
 
   final GraphNode node;
@@ -212,15 +446,18 @@ class SettingGraphTextContent extends StatefulWidget {
   /// false 时只允许预览与选中，不进入输入态
   final bool editable;
 
+  /// 为 true 时不进入内联编辑，所有编辑入口改为弹窗
+  final bool editInDialog;
+
+  /// 请求在弹窗中编辑内容
+  final VoidCallback? onEditInDialog;
+
   @override
   State<SettingGraphTextContent> createState() =>
       _SettingGraphTextContentState();
 }
 
 class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
-  static const double _baseFontSize = 13;
-  static const double _lineHeight = 1.55;
-
   late final TextEditingController _controller;
   final FocusNode _focusNode = FocusNode(debugLabel: 'SettingGraphText');
   final GlobalKey _editKey = GlobalKey();
@@ -397,6 +634,10 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
 
   void _startEditingAt(int? offset) {
     if (!widget.editable || _isEditing) return;
+    if (widget.editInDialog) {
+      widget.onEditInDialog?.call();
+      return;
+    }
     setState(() => _isEditing = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.editable || !_focusNode.canRequestFocus) return;
@@ -509,121 +750,14 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
-    final bool isCommand = keyboard.isControlPressed || keyboard.isMetaPressed;
-    final bool isAlt = keyboard.isAltPressed;
-    final LogicalKeyboardKey key = event.logicalKey;
-
-    if (isCommand && key == LogicalKeyboardKey.enter) {
-      _finishEditing();
-      return KeyEventResult.handled;
-    }
-    if (isCommand && !isAlt && key == LogicalKeyboardKey.keyZ) {
-      if (keyboard.isShiftPressed) {
-        widget.onRedo?.call();
-      } else {
-        widget.onUndo?.call();
-      }
-      return KeyEventResult.handled;
-    }
-    if (keyboard.isControlPressed && !isAlt && key == LogicalKeyboardKey.keyY) {
-      widget.onRedo?.call();
-      return KeyEventResult.handled;
-    }
-    if (!isCommand && !isAlt && key == LogicalKeyboardKey.tab) {
-      _insertMarkup('  ', '', '  ');
-      return KeyEventResult.handled;
-    }
-    if (event is KeyRepeatEvent) return KeyEventResult.ignored;
-
-    if (isCommand && !isAlt) {
-      if (key == LogicalKeyboardKey.keyB) {
-        _insertMarkup('**', '**', '粗体');
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyI) {
-        _insertMarkup('*', '*', '斜体');
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyK) {
-        _insertMarkup('[', '](https://)', '链接文字');
-        return KeyEventResult.handled;
-      }
-    }
-    if (isAlt && !isCommand) {
-      final int? level = switch (key) {
-        LogicalKeyboardKey.digit1 => 1,
-        LogicalKeyboardKey.digit2 => 2,
-        LogicalKeyboardKey.digit3 => 3,
-        _ => null,
-      };
-      if (level != null) {
-        _prefixLine('${'#' * level} ');
-        return KeyEventResult.handled;
-      }
-      // Alt+R/O/Y/G/C/B/P：插入字体颜色
-      final Color? foreground = OutlineShortcutKeys.foregroundColor(key);
-      if (foreground != null) {
-        _insertColorMarkup(color: foreground, isForeground: true);
-        return KeyEventResult.handled;
-      }
-    }
-    if (isCommand && isAlt) {
-      // Ctrl/Cmd+Alt+R/O/Y/G/C/B/P：插入字底颜色
-      final Color? background = OutlineShortcutKeys.backgroundColor(key);
-      if (background != null) {
-        _insertColorMarkup(color: background, isForeground: false);
-        return KeyEventResult.handled;
-      }
-    }
-    return KeyEventResult.ignored;
-  }
-
-  void _insertColorMarkup({required Color color, required bool isForeground}) {
-    final String hex = ColorUtils.toHex(color);
-    final String property = isForeground ? 'color' : 'background-color';
-    _insertMarkup('<span style="$property:$hex">', '</span>', '文字');
-  }
-
-  void _insertMarkup(String before, String after, String placeholder) {
-    final TextSelection selection = _controller.selection;
-    if (!selection.isValid) return;
-    final int start = selection.start;
-    final int end = selection.end;
-    final String selected = start == end
-        ? placeholder
-        : _controller.text.substring(start, end);
-    final String inserted = '$before$selected$after';
-    _setValue(
-      '${_controller.text.substring(0, start)}$inserted${_controller.text.substring(end)}',
-      TextSelection.collapsed(offset: start + before.length + selected.length),
+    return SettingGraphTextShortcuts.handle(
+      event: event,
+      controller: _controller,
+      onChanged: _handleTextChanged,
+      onClose: _finishEditing,
+      onUndo: widget.onUndo,
+      onRedo: widget.onRedo,
     );
-    _handleTextChanged();
-  }
-
-  void _prefixLine(String prefix) {
-    final TextSelection selection = _controller.selection;
-    if (!selection.isValid) return;
-    final String text = _controller.text;
-    final int lineStart =
-        (selection.start > 0
-            ? text.lastIndexOf('\n', selection.start - 1)
-            : -1) +
-        1;
-    if (text.substring(lineStart).startsWith(prefix)) return;
-    _setValue(
-      '${text.substring(0, lineStart)}$prefix${text.substring(lineStart)}',
-      TextSelection.collapsed(
-        offset: (selection.start + prefix.length).clamp(
-          0,
-          text.length + prefix.length,
-        ),
-      ),
-    );
-    _handleTextChanged();
   }
 
   @override
@@ -670,44 +804,16 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
         child: preview,
       );
     }
-    return ImeCursorFixerWrapper(
+    return SettingGraphEditField(
+      editKey: _editKey,
       controller: _controller,
       focusNode: _focusNode,
-      child: KeyedSubtree(
-        key: _editKey,
-        child: QwTextField(
-          controller: _controller,
-          focusNode: _focusNode,
-          scrollController: widget.scrollController,
-          expands: true,
-          maxLines: null,
-          minLines: null,
-          textAlignVertical: TextAlignVertical.top,
-          keyboardType: TextInputType.multiline,
-          strictDoubleTap: true,
-          style: settingGraphTextStyle(
-            TextStyle(color: widget.textColor, height: _lineHeight),
-            fontSize: _baseFontSize,
-          ),
-          decoration: InputDecoration(
-            isDense: true,
-            filled: false,
-            contentPadding: widget.contentPadding,
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-            disabledBorder: InputBorder.none,
-            errorBorder: InputBorder.none,
-            focusedErrorBorder: InputBorder.none,
-            hintText: '输入文本内容',
-            hintStyle: settingGraphTextStyle(
-              TextStyle(color: widget.hintColor),
-              fontSize: _baseFontSize,
-            ),
-          ),
-          onChanged: (_) => _handleTextChanged(),
-        ),
-      ),
+      scrollController: widget.scrollController,
+      contentPadding: widget.contentPadding,
+      expands: true,
+      textColor: widget.textColor,
+      hintColor: widget.hintColor,
+      onChanged: _handleTextChanged,
     );
   }
 }

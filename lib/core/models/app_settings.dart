@@ -212,6 +212,9 @@ class AppSettings {
   /// 是否显示设定图谱左下角的操作提示
   final bool settingGraphBottomHintEnabled;
 
+  /// 是否在弹窗中编辑设定图谱的文本与注释（移动端）
+  final bool settingGraphEditInDialog;
+
   // ================= 排版设置（右侧边栏 - 排版设置面板）=================
   
   /// 字间距（单位：像素，负值表示紧凑）
@@ -454,6 +457,7 @@ class AppSettings {
     this.settingGraphConnectionStyle = settingGraphConnectionCurved, // 连接线样式
     this.settingGraphShowArrows = true, // 连接线是否显示箭头
     this.settingGraphBottomHintEnabled = true, // 是否显示左下角操作提示
+    this.settingGraphEditInDialog = false, // 是否在弹窗中编辑文本与注释
     // 工作台排版设置
     this.letterSpacing = 0.7, // 字间距（单位：像素，负值表示紧凑）
     this.lineHeight = 1.8, // 行间距倍数（1.0 = 单倍行距）
@@ -611,6 +615,8 @@ class AppSettings {
           settingGraphLayoutJson['showArrows'] as bool? ?? defaults.settingGraphShowArrows,
       settingGraphBottomHintEnabled: settingGraphLayoutJson['bottomHintEnabled'] as bool? ??
           defaults.settingGraphBottomHintEnabled,
+      settingGraphEditInDialog: settingGraphLayoutJson['editInDialog'] as bool? ??
+          defaults.settingGraphEditInDialog,
 
       // 排版设置（编辑器）
       letterSpacing: (typographyJson['letterSpacing'] as num?)?.toDouble() ?? defaults.letterSpacing,
@@ -790,6 +796,7 @@ class AppSettings {
             'connectionStyle': settingGraphConnectionStyle,
             'showArrows': settingGraphShowArrows,
             'bottomHintEnabled': settingGraphBottomHintEnabled,
+            'editInDialog': settingGraphEditInDialog,
           },
         },
         // 排版设置
@@ -908,6 +915,7 @@ class AppSettings {
     String? settingGraphConnectionStyle,
     bool? settingGraphShowArrows,
     bool? settingGraphBottomHintEnabled,
+    bool? settingGraphEditInDialog,
     // 排版设置（右侧边栏 - 排版设置面板）
     double? letterSpacing,
     double? lineHeight,
@@ -1023,6 +1031,8 @@ class AppSettings {
           settingGraphShowArrows ?? this.settingGraphShowArrows,
       settingGraphBottomHintEnabled:
           settingGraphBottomHintEnabled ?? this.settingGraphBottomHintEnabled,
+      settingGraphEditInDialog:
+          settingGraphEditInDialog ?? this.settingGraphEditInDialog,
       // 排版设置（右侧边栏 - 排版设置面板）
       letterSpacing: letterSpacing ?? this.letterSpacing,
       lineHeight: lineHeight ?? this.lineHeight,
@@ -1167,6 +1177,7 @@ class AppSettings {
            other.settingGraphConnectionStyle == settingGraphConnectionStyle &&
            other.settingGraphShowArrows == settingGraphShowArrows &&
            other.settingGraphBottomHintEnabled == settingGraphBottomHintEnabled &&
+           other.settingGraphEditInDialog == settingGraphEditInDialog &&
            // 排版设置（右侧边栏 - 排版设置面板）
            other.letterSpacing == letterSpacing &&
            other.lineHeight == lineHeight &&
@@ -1282,6 +1293,7 @@ class AppSettings {
         settingGraphConnectionStyle,
         settingGraphShowArrows,
         settingGraphBottomHintEnabled,
+        settingGraphEditInDialog,
       ),
       // 排版设置（右侧边栏 - 排版设置面板）
       Object.hash(

@@ -487,6 +487,9 @@ class SettingsService extends ChangeNotifier {
   /// 获取是否显示设定图谱左下角的操作提示
   bool get settingGraphBottomHintEnabled => _settings.settingGraphBottomHintEnabled;
 
+  /// 获取是否在弹窗中编辑设定图谱的文本与注释
+  bool get settingGraphEditInDialog => _settings.settingGraphEditInDialog;
+
   /// 更新是否显示章节标题
   Future<bool> updateShowChapterTitle(bool value) async {
     final newSettings = _settings.copyWith(showChapterTitle: value);
@@ -698,6 +701,12 @@ class SettingsService extends ChangeNotifier {
   /// 更新是否显示设定图谱左下角的操作提示
   Future<bool> updateSettingGraphBottomHintEnabled(bool value) async {
     final newSettings = _settings.copyWith(settingGraphBottomHintEnabled: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新是否在弹窗中编辑设定图谱的文本与注释
+  Future<bool> updateSettingGraphEditInDialog(bool value) async {
+    final newSettings = _settings.copyWith(settingGraphEditInDialog: value);
     return updateSettings(newSettings);
   }
 
@@ -1206,6 +1215,7 @@ class SettingsService extends ChangeNotifier {
       settingGraphConnectionStyle: AppSettings.defaults.settingGraphConnectionStyle,
       settingGraphShowArrows: AppSettings.defaults.settingGraphShowArrows,
       settingGraphBottomHintEnabled: AppSettings.defaults.settingGraphBottomHintEnabled,
+      settingGraphEditInDialog: AppSettings.defaults.settingGraphEditInDialog,
     );
     return updateSettings(newSettings);
   }

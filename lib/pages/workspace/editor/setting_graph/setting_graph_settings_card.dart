@@ -104,6 +104,18 @@ class SettingGraphSettingsCard extends StatelessWidget {
               value: settings.settingGraphSnapToGrid,
               onChanged: settings.updateSettingGraphSnapToGrid,
             ),
+            if (PlatformCapabilities.isMobile) ...[
+              SettingsCard.divider(context),
+              SettingsCard.groupLabel(context, '编辑'),
+              const SizedBox(height: SettingsCard.labelSpacing),
+              _buildSwitchRow(
+                context,
+                icon: Icons.open_in_full_rounded,
+                label: '在弹窗中编辑',
+                value: settings.settingGraphEditInDialog,
+                onChanged: settings.updateSettingGraphEditInDialog,
+              ),
+            ],
             SettingsCard.divider(context),
             SettingsCard.groupLabel(context, '连接线'),
             const SizedBox(height: SettingsCard.labelSpacing),
