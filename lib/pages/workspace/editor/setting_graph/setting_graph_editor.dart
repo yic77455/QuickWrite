@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -16,6 +17,7 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
@@ -88,6 +90,15 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   /// 是否处于节点内联编辑事务中
   bool _nodeEditActive = false;
 
+  /// 是否正在编辑注释
+  bool _commentEditing = false;
+
+  /// 正在编辑的注释 ID
+  String? _commentEditingId;
+
+  /// 画布状态，供宿主把焦点交还给卡片
+  final GlobalKey<NodeEditorState> _canvasKey = GlobalKey<NodeEditorState>();
+
   /// 是否处于透明度拉条事务中
   bool _opacityEditActive = false;
 
@@ -96,6 +107,18 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 上一次处理通知时的图谱修订号，用于识别真正的内容变化
   int _lastContentRevision = -1;
+
+  /// 上一次处理通知时的选区版本号
+  int _lastSelectionRevision = -1;
+
+  /// 移动端选中的锚点，null 表示未选中
+  PortRef? _selectedPort;
+
+  /// 选中态版本号，供移动端底部快捷栏刷新
+  final ValueNotifier<int> _selectionChange = ValueNotifier<int>(0);
+
+  /// 二级快捷栏是否展开，供右下角浮层避让
+  final ValueNotifier<bool> _secondaryPanelVisible = ValueNotifier<bool>(false);
 
   /// 图谱节点 ID → 引用的大纲内容
   final Map<String, SettingGraphOutlineNode> _sourcePreviews = {};
@@ -175,6 +198,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _minimapController.dispose();
     _commentEditRequest.dispose();
     _searchHit.dispose();
+    _selectionChange.dispose();
+    _secondaryPanelVisible.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -300,6 +325,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _textUndo.clearAll();
     _textRestore.clear();
     _historyVersion++;
+    // 撤销/恢复可能改回卡片的显隐、颜色等状态，快捷栏需要重新读取
+    _notifySelectionChanged();
     if (mounted) setState(() {});
   }
 
@@ -419,6 +446,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 图谱有未保存修改时通知工作台
   void _handleGraphChanged() {
+    _syncSelectionState();
     _notifyNodeCount();
     // 相机平移、缩放与选中态变化不改变修订号，不属于内容变化；
     // 忽略它们可避免拖动画布时反复触发查找刷新与自动保存而掉帧
@@ -435,6 +463,88 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (count == _lastNodeCount) return;
     _lastNodeCount = count;
     widget.onNodeCountChanged?.call(count);
+  }
+
+  /// 选区变化时同时通知快捷栏与工作台
+  void _notifySelectionChanged() {
+    _selectionChange.value++;
+    _provider.notifySettingGraphSelectionChanged();
+  }
+
+  /// 是否正在编辑卡片或注释文本
+  bool get isEditingTextCard => _nodeEditActive || _commentEditing;
+
+  void _beginCommentEdit(String id) {
+    _commentEditingId = id;
+    if (_commentEditing) return;
+    _commentEditing = true;
+    _notifySelectionChanged();
+  }
+
+  void _endCommentEdit() {
+    if (!_commentEditing) return;
+    _commentEditing = false;
+    _commentEditingId = null;
+    _notifySelectionChanged();
+  }
+
+  /// 非输入态胶囊是否占据画布底部
+  bool get _graphCapsuleVisible =>
+      !isEditingTextCard &&
+      (_selectedPort != null || _controller.selection.isNotEmpty);
+
+  /// 在当前卡片输入框的光标处插入文本
+  void insertTextIntoTextCard(String text, {int caretOffset = 0}) {
+    final EditableTextState? editable = FocusManager.instance.primaryFocus
+        ?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    final TextEditingController? controller = editable?.widget.controller;
+    if (controller == null || text.isEmpty) return;
+    final TextSelection selection = controller.selection;
+    final int start = selection.isValid ? selection.start : controller.text.length;
+    final int end = selection.isValid ? selection.end : controller.text.length;
+    final String next =
+        controller.text.substring(0, start) + text + controller.text.substring(end);
+    final int caret = (start + caretOffset).clamp(0, next.length);
+    controller.value = controller.value.copyWith(
+      text: next,
+      selection: TextSelection.collapsed(offset: caret),
+    );
+    final String? commentId = _commentEditingId;
+    if (commentId != null) _controller.setCommentText(commentId, next);
+  }
+
+  /// 结束卡片文本编辑，把焦点交还画布
+  void finishTextCardEditing() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _canvasKey.currentState?.requestCanvasFocus();
+    });
+  }
+
+  /// 选区或锚点变化时刷新移动端快捷栏，并丢弃失效的锚点选中态
+  void _syncSelectionState() {
+    bool changed = false;
+    final int selectionRevision = _controller.selection.revision;
+    if (selectionRevision != _lastSelectionRevision) {
+      _lastSelectionRevision = selectionRevision;
+      changed = true;
+    }
+
+    final PortRef? port = _selectedPort;
+    if (port != null) {
+      final GraphNode? node = _controller.graph.nodes[port.nodeId];
+      // 选中其它对象或锚点已被删除时，锚点选中态不再有意义
+      if (node == null ||
+          node.portById(port.portId) == null ||
+          _controller.selection.isNotEmpty) {
+        _selectedPort = null;
+        changed = true;
+        if (mounted) setState(() {});
+      }
+    }
+
+    if (changed) _notifySelectionChanged();
   }
 
   void _handleLayoutMeasured() {
@@ -455,14 +565,20 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   // ================= 添加内容 =================
 
+  /// 移动端新建/粘贴位置相对视口中心的偏移，负值表示偏左上
+  static const Offset _mobilePlacementShift = Offset(-110, -120);
+
   Offset _nextPlacement() {
     final double width = _viewportSize.width;
     final double height = _viewportSize.height;
     if (width <= 0 || height <= 0) return Offset.zero;
 
-    final Offset center = _controller.camera.viewport.toScene(
-      Offset(width / 2 - 134, height / 2 - 90),
-    );
+    // 移动端按视口中心偏左上放置，桌面端仍按卡片尺寸向左上错开
+    final Offset screenCenter = PlatformCapabilities.isMobile
+        ? Offset(width / 2, height / 2) + _mobilePlacementShift
+        : Offset(width / 2 - 134, height / 2 - 90);
+    final Offset center = _controller.camera.viewport.toScene(screenCenter);
+    if (PlatformCapabilities.isMobile) return center;
     final int index = _placementSeed++ % 6;
     return center + Offset(index * 26, index * 26);
   }
@@ -592,6 +708,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       sourceLabel: '文本',
       position: position,
     );
+  }
+
+  void _handleAddComment([Offset? position]) {
+    final String id = _controller.addComment(
+      position: position ?? _nextPlacement(),
+    );
+    _controller.selection.selectNode(id);
   }
 
   void _updateNodeTitle(GraphNode node, String title) {
@@ -811,12 +934,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (_nodeEditActive) return;
     _nodeEditActive = true;
     _controller.history.beginTransaction();
+    _notifySelectionChanged();
   }
 
   void _endNodeEdit() {
     if (!_nodeEditActive) return;
     _nodeEditActive = false;
     _controller.history.commitTransaction();
+    _notifySelectionChanged();
   }
 
   /// 使用项目右键菜单展示图谱的全部菜单项
@@ -918,16 +1043,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     ];
   }
 
-  /// 编组颜色名，与 NodeGroup.palette 同序
-  static const List<String> _groupColorNames = [
-    '蓝色',
-    '青色',
-    '绿色',
-    '琥珀色',
-    '砖红色',
-    '紫色',
-  ];
-
   /// 编组手柄的颜色下拉菜单
   void _showGroupColorMenu(NodeGroup group, Rect anchorRect) {
     ContextMenu.showMenuAt(
@@ -946,7 +1061,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     for (int i = 0; i < NodeGroup.palette.length; i++)
       _groupColorItem(
         group,
-        _groupColorNames[i],
+        settingGraphGroupColorNames[i],
         NodeGroup.palette[i],
         NodeGroup.palette[i],
       ),
@@ -1091,9 +1206,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       _toContextItem(
         NodeMenuEntry(
           label: '添加锚点',
-          icon: Icons.add_link_rounded,
+          icon: MaterialIcons.conversion_path,
           children: [
-            for (final option in _portSideOptions)
+            for (final option in settingGraphPortSideOptions)
               NodeMenuEntry(
                 label: option.label,
                 onSelected: () => _addPort(node, option.side),
@@ -1103,7 +1218,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       ),
       const ContextMenuItem.divider(),
       _nodeColorMenuItem(node),
-      _nodeCardStyleMenuItem(node),
+      // 注释不支持卡片风格
+      if (!NodeComment.isComment(node)) _nodeCardStyleMenuItem(node),
       _nodeOpacityMenuItem(node),
       const ContextMenuItem.divider(),
       ..._toContextItems([
@@ -1263,7 +1379,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     return [
       NodeMenuEntry(
         label: '添加文本',
-        icon: MaterialIcons.docs_add_on,
+        icon: MaterialIcons.markdown_document,
         onSelected: () => _handleAddText(scenePosition),
       ),
       NodeMenuEntry(
@@ -1380,13 +1496,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void _saveGraph() {
     _handleSave();
   }
-
-  static const List<({String label, PortSide side})> _portSideOptions = [
-    (label: '上方', side: PortSide.top),
-    (label: '下方', side: PortSide.bottom),
-    (label: '左侧', side: PortSide.left),
-    (label: '右侧', side: PortSide.right),
-  ];
 
   void _addPort(GraphNode node, PortSide side) {
     _controller.updateNode(
@@ -1532,11 +1641,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   /// 为选中的卡片在 [side] 方向添加锚点
-  bool _addPortsForSelected(PortSide side) {
-    final List<GraphNode> nodes = _selectedCards;
-    if (nodes.isEmpty) return false;
+  bool _addPortsForSelected(PortSide side) => _addPortsTo(selectedCards, side);
+
+  /// 为给定节点在 [side] 方向添加锚点
+  bool _addPortsTo(Iterable<GraphNode> nodes, PortSide side) {
+    final List<GraphNode> targets = nodes.toList();
+    if (targets.isEmpty) return false;
     _controller.history.beginTransaction();
-    for (final GraphNode node in nodes) {
+    for (final GraphNode node in targets) {
       _addPort(node, side);
     }
     _controller.history.commitTransaction();
@@ -1544,7 +1656,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   /// 选中的非注释卡片
-  List<GraphNode> get _selectedCards => [
+  List<GraphNode> get selectedCards => [
     for (final id in _controller.selection.nodeIds)
       if (_controller.graph.nodes[id] case final GraphNode node
           when !NodeComment.isComment(node))
@@ -1568,7 +1680,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 切换选中卡片的标题栏与底部来源栏，返回是否处理
   bool _toggleSelectedNodeChrome() {
-    final List<GraphNode> nodes = _selectedCards;
+    final List<GraphNode> nodes = selectedCards;
     if (nodes.isEmpty) return false;
 
     // 有任一卡片可见时全部隐藏，否则全部显示
@@ -1582,6 +1694,220 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     }
     _controller.history.commitTransaction();
     return true;
+  }
+
+  // ================= 移动端快捷栏 =================
+
+  /// 选中态变化通知，供移动端底部快捷栏刷新
+  ValueListenable<int> get selectionChange => _selectionChange;
+
+  /// 二级快捷栏展开状态
+  ValueListenable<bool> get secondaryPanelVisible => _secondaryPanelVisible;
+
+  void setSecondaryPanelVisible(bool value) {
+    if (_secondaryPanelVisible.value == value) return;
+    _secondaryPanelVisible.value = value;
+  }
+
+  /// 当前选中的锚点
+  PortRef? get selectedPort => _selectedPort;
+
+  /// 选中锚点，再次点按同一锚点则取消
+  void toggleSelectedPort(PortRef port) {
+    final bool deselect = _selectedPort == port;
+    _controller.selection.clear();
+    _selectedPort = deselect ? null : port;
+    _notifySelectionChanged();
+    if (mounted) setState(() {});
+  }
+
+  /// 取消锚点选中
+  void clearSelectedPort() {
+    if (_selectedPort == null) return;
+    _selectedPort = null;
+    _notifySelectionChanged();
+    if (mounted) setState(() {});
+  }
+
+  /// 选中的节点（含注释）
+  List<GraphNode> get selectedNodes => [
+    for (final id in _controller.selection.nodeIds)
+      if (_controller.graph.nodes[id] case final GraphNode node) node,
+  ];
+
+  /// 选中的连线，恰好一条时返回
+  NodeConnection? get selectedConnection {
+    final Set<String> ids = _controller.selection.connectionIds;
+    return ids.length == 1 ? _controller.graph.connections[ids.first] : null;
+  }
+
+  /// 选中的编组，恰好一个时返回
+  NodeGroup? get selectedGroup {
+    final Set<String> ids = _controller.selection.groupIds;
+    return ids.length == 1 ? _controller.graph.groups[ids.first] : null;
+  }
+
+  /// 选中锚点所属卡片
+  GraphNode? get selectedPortNode {
+    final PortRef? port = _selectedPort;
+    return port == null ? null : _controller.graph.nodes[port.nodeId];
+  }
+
+  /// 选中锚点上的连线数量
+  int get selectedPortWireCount {
+    final PortRef? port = _selectedPort;
+    return port == null ? 0 : _controller.graph.connectionsAt(port).length;
+  }
+
+  /// 选中卡片是否全部隐藏了标题栏与底部区域
+  bool get selectedCardsChromeHidden =>
+      selectedCards.isNotEmpty &&
+      selectedCards.every(settingGraphNodeChromeHidden);
+
+  /// 切换选中卡片的标题栏与底部区域
+  bool toggleSelectedNodeChrome() => _toggleSelectedNodeChrome();
+
+  /// 在选中节点（含注释）的指定方向添加锚点
+  bool addPortsForSelected(PortSide side) => _addPortsTo(selectedNodes, side);
+
+  /// 设置选中节点的底色
+  void setSelectedNodesColor(Color? color) =>
+      _updateSelectedNodes((node) => settingGraphNodeWithCardColor(node, color));
+
+  /// 设置选中卡片的风格
+  void setSelectedCardsStyle(SettingGraphCardStyle style) =>
+      _updateSelectedNodes((node) => settingGraphNodeWithCardStyle(node, style));
+
+  /// 开始选中节点的透明度编辑事务
+  void beginSelectedCardsOpacityEdit() => _beginOpacityEdit();
+
+  /// 结束选中节点的透明度编辑事务
+  void endSelectedCardsOpacityEdit() => _endOpacityEdit();
+
+  /// 设置选中节点的透明度
+  void setSelectedNodesOpacity(double value) {
+    for (final GraphNode node in selectedNodes) {
+      _setNodeOpacity(node.id, value);
+    }
+  }
+
+  /// 对选中节点批量执行同一种修改，合并为一条撤销记录
+  void _updateSelectedNodes(GraphNode Function(GraphNode) update) {
+    final List<GraphNode> nodes = selectedNodes;
+    if (nodes.isEmpty) return;
+    _controller.history.beginTransaction();
+    for (final GraphNode node in nodes) {
+      _controller.updateNode(node.id, update);
+    }
+    _controller.history.commitTransaction();
+  }
+
+  /// 当前选中是否可以编组
+  bool get canGroupSelection {
+    final NodeEditorSelection selection = _controller.selection;
+    if (selection.groupIds.length > 1) return false;
+    final String? target = selection.groupIds.isEmpty
+        ? null
+        : selection.groupIds.first;
+    final List<String> loose = [
+      for (final id in selection.nodeIds)
+        if (_controller.graph.nodes.containsKey(id)) id,
+    ];
+    if (loose.isEmpty) return false;
+    for (final String id in loose) {
+      final NodeGroup? owner = _controller.graph.groupOf(id);
+      if (owner != null && owner.id != target) return false;
+    }
+    return true;
+  }
+
+  /// 将选中卡片编为一组
+  String? groupSelection() => _controller.groupSelection();
+
+  /// 设置选中编组的颜色
+  void setSelectedGroupColor(Color? color) {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) _controller.setGroupColor(group.id, color);
+  }
+
+  /// 重命名选中编组
+  void renameSelectedGroup() {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) _renameGroup(group);
+  }
+
+  /// 解散选中编组
+  void disbandSelectedGroup() {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) _controller.disbandGroups(<String>[group.id]);
+  }
+
+  /// 复制选中内容
+  bool copySelection() => _controller.clipboard.copy();
+
+  /// 剪切选中内容
+  void cutSelection() => _controller.clipboard.cut();
+
+  /// 删除选中内容
+  void deleteSelection() => _controller.selection.deleteSelected();
+
+  /// 反向选中的连线
+  void reverseSelectedConnection() {
+    final NodeConnection? connection = selectedConnection;
+    if (connection != null) _controller.reverseConnection(connection.id);
+  }
+
+  /// 定位到选中连线的起点或终点
+  void goToSelectedConnectionEndpoint({required bool source}) {
+    final NodeConnection? connection = selectedConnection;
+    if (connection == null) return;
+    final String nodeId = source ? connection.from.nodeId : connection.to.nodeId;
+    _controller.selection.selectNode(nodeId);
+    _centerOnNode(nodeId);
+  }
+
+  /// 在选中连线的中点添加控制点
+  void addWaypointToSelectedConnection() {
+    final NodeConnection? connection = selectedConnection;
+    if (connection == null) return;
+    final Offset? from = _controller.layout.portPosition(connection.from);
+    final Offset? to = _controller.layout.portPosition(connection.to);
+    if (from == null || to == null) return;
+    _controller.insertWaypoint(
+      connection.id,
+      connection.waypoints.length,
+      (from + to) / 2,
+    );
+  }
+
+  /// 清除选中连线的控制点
+  void clearSelectedConnectionWaypoints() {
+    final NodeConnection? connection = selectedConnection;
+    if (connection != null) {
+      _controller.setConnectionWaypoints(connection.id, const <Offset>[]);
+    }
+  }
+
+  /// 删除选中连线
+  void deleteSelectedConnection() {
+    final NodeConnection? connection = selectedConnection;
+    if (connection != null) {
+      _controller.removeConnections(<String>[connection.id]);
+    }
+  }
+
+  /// 断开选中锚点上的所有连线
+  void disconnectSelectedPort() {
+    final PortRef? port = _selectedPort;
+    if (port != null) _disconnectPort(port);
+  }
+
+  /// 删除选中锚点
+  void deleteSelectedPort() {
+    final PortRef? port = _selectedPort;
+    if (port == null) return;
+    _removePort(port);
+    clearSelectedPort();
   }
 
   // ================= 界面 =================
@@ -1708,17 +2034,19 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         ],
       ),
       actions: [
+        if (PlatformCapabilities.supportsKeyboardShortcuts) ...[
+          EditorTopBarIconButton(
+            icon: Icons.keyboard_outlined,
+            tooltip: '快捷键',
+            onTap: _toggleShortcutPanel,
+            isSelected: _isShortcutPanelVisible,
+          ),
+          const SizedBox(width: 6),
+          _buildTopBarDivider(colorScheme),
+          const SizedBox(width: 6),
+        ],
         EditorTopBarIconButton(
-          icon: Icons.keyboard_outlined,
-          tooltip: '快捷键',
-          onTap: _toggleShortcutPanel,
-          isSelected: _isShortcutPanelVisible,
-        ),
-        const SizedBox(width: 6),
-        _buildTopBarDivider(colorScheme),
-        const SizedBox(width: 6),
-        EditorTopBarIconButton(
-          icon: MaterialIcons.docs_add_on,
+          icon: MaterialIcons.markdown_document,
           tooltip: '添加文本（Markdown）',
           onTap: _handleAddText,
         ),
@@ -1731,6 +2059,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           icon: MaterialIcons.note_stack_add,
           tooltip: '引入内容',
           onTap: _handleImport,
+        ),
+        EditorTopBarIconButton(
+          icon: Icons.sticky_note_2_outlined,
+          tooltip: '添加注释',
+          onTap: _handleAddComment,
         ),
       ],
     );
@@ -1755,6 +2088,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           fit: StackFit.expand,
           children: [
             NodeEditor(
+              key: _canvasKey,
               controller: _controller,
               theme: _buildTheme(context),
               nodeBuilder: _buildNode,
@@ -1766,6 +2100,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               dragCursor: _dragCursor,
               // 缩放手柄跟随卡片强调色
               resizeGripColor: settingGraphNodeResizeGripColor,
+              // 移动端放大缩放手柄的感应热区
+              resizeGripHitSize: PlatformCapabilities.isMobile ? 32 : null,
+              // 移动端未选中卡片不拦截画布手势，方便从卡片内容区平移画布
+              unselectedNodeTranslucent: PlatformCapabilities.isMobile,
+              // 移动端放大锚点点击与长按的感应热区
+              portHitRadius: PlatformCapabilities.isMobile ? 22 : null,
+              // 触摸长按锚点进入移动的等待时间
+              portLongPressDuration: const Duration(milliseconds: 300),
               // 右下角留给缩放控件，导航面板移到右上角
               minimap: settings.settingGraphMinimapEnabled
                   ? const MinimapConfig(
@@ -1781,6 +2123,24 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               onMinimapSettingsMenu: _showMinimapSettingsMenu,
               contextMenus: null,
               onContextMenu: _showContextMenu,
+              // 移动端点按卡片后立即刷新底部快捷栏
+              onNodeTap: PlatformCapabilities.isMobile
+                  ? (_) {
+                      _notifySelectionChanged();
+                      if (mounted) setState(() {});
+                    }
+                  : null,
+              onConnectionTap: PlatformCapabilities.isMobile
+                  ? (_) => _notifySelectionChanged()
+                  : null,
+              // 移动端点按锚点选中，供底部快捷栏展示锚点操作
+              onPortTap: PlatformCapabilities.isMobile
+                  ? toggleSelectedPort
+                  : null,
+              selectedPort: PlatformCapabilities.isMobile ? _selectedPort : null,
+              onCanvasTap: PlatformCapabilities.isMobile
+                  ? (_) => clearSelectedPort()
+                  : null,
             ),
             // 顶部操作栏投在画布上的渐隐阴影
             const Positioned(
@@ -1797,15 +2157,39 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                 _controller.graph.nodes.isEmpty)
               _buildEmptyHint(context),
             if (!_isLoading &&
+                !PlatformCapabilities.isMobile &&
                 _controller.graph.nodes.isNotEmpty &&
                 settings.settingGraphBottomHintEnabled)
               Positioned(left: 14, bottom: 14, child: _buildUsageHint(context)),
-            // 快捷键侧边栏占据右侧时隐藏缩放控件，避免重叠
+            // 快捷键侧边栏占据右侧时隐藏右下角浮层，避免重叠
             if (!_isLoading && _loadError == null && !_isShortcutPanelVisible)
-              Positioned(
-                right: 16,
-                bottom: 16,
-                child: _buildZoomControls(context),
+              Positioned.fill(
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    _selectionChange,
+                    _secondaryPanelVisible,
+                  ]),
+                  builder: (context, _) {
+                    // 胶囊或二级面板出现时，缩放与粘贴浮层顺位上移
+                    final double zoomBottom = _secondaryPanelVisible.value
+                        ? 122
+                        : (_graphCapsuleVisible ? 72 : 16);
+                    return Stack(
+                      children: [
+                        Positioned(
+                          right: 16,
+                          bottom: zoomBottom,
+                          child: _buildZoomControls(context),
+                        ),
+                        Positioned(
+                          right: 16,
+                          bottom: zoomBottom + 46,
+                          child: _buildPasteButton(context),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
           ],
         );
@@ -1842,7 +2226,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                 type == SettingGraphNodeType.image
             ? null
             : () => unawaited(_handleNodeJump(node)),
-        onEditBegin: _beginNodeEdit,
+        onEditBegin: () {
+          // 移动端进入编辑即视为选中该卡片，快捷栏才有明确的操作对象
+          if (PlatformCapabilities.isMobile) {
+            _controller.selection.selectNode(node.id);
+          }
+          _beginNodeEdit();
+        },
         onEditEnd: _endNodeEdit,
         onUndo: () => _handleTextUndo(node.id),
         onRedo: () => _handleTextRedo(node.id),
@@ -1854,14 +2244,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
-  Widget _buildComment(BuildContext _, GraphNode node, NodeRenderState _) {
+  Widget _buildComment(BuildContext _, GraphNode node, NodeRenderState state) {
     return ValueListenableBuilder<SettingGraphSearchHit?>(
       valueListenable: _searchHit,
       builder: (context, hit, _) => SettingGraphCommentView(
         node: node,
         controller: _controller,
         editRequest: _commentEditRequest,
+        isSelected: state.isSelected,
         searchHit: hit?.nodeId == node.id ? hit : null,
+        onEditBegin: () => _beginCommentEdit(node.id),
+        onEditEnd: _endCommentEdit,
       ),
     );
   }
@@ -1942,71 +2335,78 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
     return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 420),
-        padding: const EdgeInsets.fromLTRB(28, 30, 28, 26),
-        decoration: BoxDecoration(
-          color: colorScheme.surface.withValues(alpha: 0.94),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
-            ),
-          ],
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: PlatformCapabilities.isMobile ? 16 : 0,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: colorScheme.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Icon(
-                MaterialIcons.scatter_plot,
-                size: 26,
-                color: colorScheme.primary,
-              ),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 420),
+          padding: const EdgeInsets.fromLTRB(28, 30, 28, 26),
+          decoration: BoxDecoration(
+            color: colorScheme.surface.withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.5),
             ),
-            const SizedBox(height: 16),
-            Text(
-              '开始绘制设定图谱',
-              style: context.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '引入大纲、节点或正文，也可以添加文本和图片，\n拖动卡片锚点即可建立连接。',
-              textAlign: TextAlign.center,
-              style: context.bodySmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                height: 1.6,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.06),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
               ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: _handleImport,
-                  icon: const Icon(Icons.library_add_outlined, size: 18),
-                  label: const Text('引入内容'),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                const SizedBox(width: 10),
-                OutlinedButton.icon(
-                  onPressed: _handleAddText,
-                  icon: const Icon(Icons.notes_rounded, size: 18),
-                  label: const Text('添加文本'),
+                child: Icon(
+                  MaterialIcons.scatter_plot,
+                  size: 26,
+                  color: colorScheme.primary,
                 ),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '开始绘制设定图谱',
+                style: context.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '引入大纲、节点或正文，也可以添加 Markdown 文档和图片，\n拖动卡片锚点即可建立连接。',
+                textAlign: TextAlign.center,
+                style: context.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _handleImport,
+                    icon: const Icon(Icons.library_add_outlined, size: 18),
+                    label: const Text('引入内容'),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: _handleAddText,
+                    icon: const Icon(MaterialIcons.markdown_document, size: 18),
+                    label: const Text('添加文本'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2028,7 +2428,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            '双击卡片跳转 · 右键管理锚点与连接线 · 按住 Alt 拖拽锚点移动 · H 隐藏卡片标题与底部区域',
+            '双击卡片编辑或跳转 · 右键管理锚点与连接线 · 按住 Alt 拖拽锚点移动 · 按下 H 隐藏卡片标题与底边',
             style: context.labelSmall?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
@@ -2059,15 +2459,79 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   /// 右下角缩放控件，样式参考思维导图
+  /// 右下角浮动粘贴按钮，剪贴板中有卡片时显示
+  Widget _buildPasteButton(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: _controller.clipboard.changes,
+      builder: (context, _, _) {
+        if (!PlatformCapabilities.isMobile ||
+            !_controller.clipboard.canPaste) {
+          return const SizedBox.shrink();
+        }
+        final ColorScheme colorScheme = Theme.of(context).colorScheme;
+        return Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Tooltip(
+            message: '粘贴',
+            child: InkWell(
+              onTap: _pasteFromClipboard,
+              canRequestFocus: false,
+              customBorder: const CircleBorder(),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(
+                  Icons.paste_rounded,
+                  size: 18,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _pasteFromClipboard() {
+    _controller.clipboard.paste(
+      scenePosition: PlatformCapabilities.isMobile ? _nextPlacement() : null,
+    );
+    _notifySelectionChanged();
+  }
+
   Widget _buildZoomControls(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
-    return Material(
-      color: colorScheme.surface,
-      elevation: 4,
-      borderRadius: BorderRadius.circular(10),
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2107,18 +2571,44 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     String tooltip,
     VoidCallback onTap,
   ) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: Icon(
-            icon,
-            size: 18,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    bool hovered = false;
+    bool pressed = false;
+    return StatefulBuilder(
+      builder: (context, setState) => Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          onTapDown: (_) => setState(() => pressed = true),
+          onTapUp: (_) => setState(() => pressed = false),
+          onTapCancel: () => setState(() => pressed = false),
+          child: MouseRegion(
+            onEnter: (_) => setState(() => hovered = true),
+            onExit: (_) => setState(() => hovered = false),
+            // 热区保持 32px，视觉外框内缩为 26px
+            child: SizedBox(
+              width: 32,
+              height: 32,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 100),
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: colorScheme.onSurface.withValues(
+                      alpha: pressed ? 0.12 : (hovered ? 0.08 : 0),
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),

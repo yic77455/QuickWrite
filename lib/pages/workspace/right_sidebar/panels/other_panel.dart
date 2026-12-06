@@ -316,7 +316,7 @@ class _OtherPanelState extends State<OtherPanel> {
         // 预览模式开关（移动端不提供预览模式，隐藏此项）
         if (!PlatformCapabilities.isMobile)
           SwitchSettingItem(
-            icon: Icons.visibility_outlined,
+            icon: Icons.preview_outlined,
             label: '预览模式',
             value: previewModeEnabled,
             onChanged: (value) {

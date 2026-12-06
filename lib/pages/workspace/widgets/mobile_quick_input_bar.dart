@@ -7,17 +7,12 @@ import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
 import 'package:quick_write/pages/workspace/name_gen/name_generator_dialog_mobile.dart';
+import 'package:quick_write/pages/workspace/widgets/mobile_editor_toolbar_kit.dart';
 import 'package:quick_write/pages/workspace/widgets/punctuation_key_button.dart';
 import 'package:quick_write/pages/workspace/widgets/quick_phrase_manager_dialog.dart';
 import 'package:quick_write/pages/workspace/widgets/quick_phrase_popup.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'package:re_editor/re_editor.dart';
-
-/// 快捷操作按钮尺寸
-const double _buttonSize = 42;
-
-/// 快捷操作图标尺寸
-const double _iconSize = 18;
 
 /// 移动端快捷输入栏
 ///
@@ -34,12 +29,6 @@ class MobileQuickInputBar extends StatefulWidget {
 }
 
 class _MobileQuickInputBarState extends State<MobileQuickInputBar> with WidgetsBindingObserver {
-  /// 快捷输入栏高度
-  static const double _barHeight = 42;
-
-  /// 标点按键列表左侧留白，避免首个按键紧贴屏幕边缘不便点按
-  static const double _keyListLeftPadding = 8;
-
   /// 快捷短语图标的定位键，用于计算浮层锚点位置
   final GlobalKey _phraseButtonKey = GlobalKey();
 
@@ -301,8 +290,8 @@ class _MobileQuickInputBarState extends State<MobileQuickInputBar> with WidgetsB
             icon: icon,
             tooltip: action.label,
             isSelected: enabled,
-            size: _buttonSize,
-            iconSize: _iconSize,
+            size: mobileToolbarButtonSize,
+            iconSize: mobileToolbarIconSize,
             onPressed: editorState.toggleKeywordHighlight,
           ),
         );
@@ -320,8 +309,8 @@ class _MobileQuickInputBarState extends State<MobileQuickInputBar> with WidgetsB
           icon: icon,
           tooltip: action.label,
           isSelected: _phrasePopupEntry != null,
-          size: _buttonSize,
-          iconSize: _iconSize,
+          size: mobileToolbarButtonSize,
+          iconSize: mobileToolbarIconSize,
           onPressed: _togglePhrasePopup,
         );
     }
@@ -332,8 +321,8 @@ class _MobileQuickInputBarState extends State<MobileQuickInputBar> with WidgetsB
     return PressScaleIconButton(
       icon: icon,
       tooltip: action.label,
-      size: _buttonSize,
-      iconSize: _iconSize,
+      size: mobileToolbarButtonSize,
+      iconSize: mobileToolbarIconSize,
       onPressed: onPressed,
     );
   }
@@ -373,20 +362,14 @@ class _MobileQuickInputBarState extends State<MobileQuickInputBar> with WidgetsB
     NovelEditorState editorState,
     List<QuickInputAction> visibleActions,
   ) {
-    return Container(
-      height: _barHeight,
-      margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(6),
-      ),
+    return MobileToolbarShell(
       child: Row(
         children: [
           // 标点符号按键（数量较多，横向滚动显示）
           Expanded(
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(left: _keyListLeftPadding, right: 4),
+              padding: const EdgeInsets.only(left: mobileToolbarListLeftPadding, right: 4),
               itemCount: symbols.length,
               itemBuilder: (context, index) {
                 final symbol = symbols[index];

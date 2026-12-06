@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// 剪贴板内容状态缓存
@@ -17,6 +18,9 @@ class ClipboardStateCache {
   /// 默认为 true，避免应用刚启动时还未完成首次刷新就错误地禁用粘贴项
   static bool _hasContent = true;
 
+  /// 是否已在本会话中复制过思维导图节点
+  static final ValueNotifier<bool> mindMapNodesCopied = ValueNotifier<bool>(false);
+
   /// 当前缓存指示剪贴板是否有内容
   static bool get hasContent => _hasContent;
 
@@ -34,5 +38,11 @@ class ClipboardStateCache {
   /// 在应用内执行剪切/复制操作后调用，无需异步查询即可更新状态
   static void markHasContent() {
     _hasContent = true;
+  }
+
+  /// 标记已复制思维导图节点
+  static void markMindMapNodesCopied() {
+    _hasContent = true;
+    mindMapNodesCopied.value = true;
   }
 }

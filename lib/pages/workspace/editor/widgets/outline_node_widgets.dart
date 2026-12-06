@@ -547,7 +547,8 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
 
         final Widget row = Stack(
           children: [
-            rowContent,
+            // 批量选择时屏蔽文本与附加内容的手势，点击统一由整行勾选接管
+            widget.isBatchMode ? AbsorbPointer(child: rowContent) : rowContent,
             // 连接线与圆点（填充整个节点行高度，含底部间距）
             Positioned(
               left: 0,
@@ -605,7 +606,11 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
               ),
             ),
             // 箭头交互层（桌面端有子节点时叠加在连接线上方）
-            if (hasChildren && !isMobile) _buildArrowButton(node, colorScheme, indentWidth),
+            if (hasChildren && !isMobile)
+              IgnorePointer(
+                ignoring: widget.isBatchMode,
+                child: _buildArrowButton(node, colorScheme, indentWidth),
+              ),
             // 圆点交互热区：点击进入该节点主题，长按进入拖拽排序，位于箭头之上以便优先响应
             if (widget.onDotDragStart != null || widget.onDotTap != null) _buildDotHandle(columnOffset),
           ],

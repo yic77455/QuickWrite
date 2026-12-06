@@ -6,34 +6,19 @@ import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/cache_services/custom_color_cache_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_color_swatch_menu.dart';
+import 'package:quick_write/pages/workspace/widgets/mobile_editor_toolbar_kit.dart';
 import 'package:quick_write/pages/workspace/widgets/mobile_table_toolbar_binding.dart';
 import 'package:quick_write/pages/workspace/widgets/punctuation_key_button.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
-/// 键盘工具栏与二级面板的高度
-const double _barHeight = 42;
-
-/// 工具栏按钮的点击区域尺寸
-const double _buttonSize = 42;
-
-/// 工具栏按钮图标尺寸
-const double _iconSize = 18;
-
-/// 标题图标尺寸，补偿字形视觉偏小
-const double _headingIconSize = 22;
-
-/// 工具栏图标组左侧留白，避免首个图标紧贴屏幕边缘不便点按
-const double _iconListLeftPadding = 8;
-
-/// 一级栏分隔线高度，与正文快捷栏一致
-const double _mainDividerHeight = 24;
-
-/// 二级面板分隔线高度，低于图标尺寸
-const double _panelDividerHeight = 16;
+/// 文字格式面板的紧凑按钮尺寸
+const double _formatButtonSize = 34;
+const double _formatIconSize = 16;
 
 /// 大纲编辑器键盘工具栏二级面板类型
 enum OutlineToolbarPanel {
@@ -69,7 +54,10 @@ enum OutlineToolbarPanel {
 /// 点击面板入口时在其上方展开对应的二级面板，唤起键盘时默认展开快捷输入面板。
 /// 选中表格单元格时切换为表格模式，复用同一套栏体、面板容器与格式按钮。
 class MobileOutlineToolbar extends StatefulWidget {
-  const MobileOutlineToolbar({super.key});
+  /// 是否作为编辑器上层的非输入态胶囊显示
+  const MobileOutlineToolbar({super.key, this.overlay = false});
+
+  final bool overlay;
 
   @override
   State<MobileOutlineToolbar> createState() => _MobileOutlineToolbarState();
@@ -94,6 +82,9 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
   /// 当前展开的二级面板，null 表示未展开
   OutlineToolbarPanel? _panel = OutlineToolbarPanel.quickInput;
+
+  /// 当前大纲编辑器状态，供画布浮层同步避让状态
+  OutlineEditorState? _state;
 
   /// 本次操作栏是否因导图选中主题而显示（据此默认展开主题面板）
   bool _mindMapSelectionBar = false;
@@ -183,6 +174,9 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   /// 点击已展开面板的入口时收起该面板，主工具栏保持显示。
   void _togglePanel(OutlineToolbarPanel panel) {
     setState(() => _panel = _panel == panel ? null : panel);
+    if (widget.overlay) {
+      _state?.setMobileSecondaryPanelVisible(_panel != null);
+    }
   }
 
   /// 当前应当展开的二级面板，批量模式与导图选中态会收起或回落对应面板
@@ -238,6 +232,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     context.watch<WorkspaceProvider>();
     final String? currentTabId = context.read<WorkspaceProvider>().currentTab?.id;
     final OutlineEditorState? state = _currentEditorState();
+    _state = state;
 
     return ValueListenableBuilder<MobileTableToolbarController?>(
       valueListenable: MobileTableToolbarBinding.active,
@@ -259,11 +254,30 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                 currentTabId == table.tabId;
             final bool showTable =
                 table != null && state != null && tabMatches && !nodeEditing && !nodeBatchMode;
+            final int selectionCount = state == null
+                ? 0
+                : (state.isMindMapMode
+                    ? state.mindMapSelectionCount
+                    : state.selectedNodeCount);
+            final bool nodeCapsule = state != null &&
+                !nodeEditing &&
+                ((nodeBatchMode && selectionCount > 0) ||
+                    (!nodeBatchMode &&
+                        state.isMindMapMode &&
+                        state.mindMapSelectionCount > 0));
+            if (widget.overlay && state != null) {
+              state.setMobileBottomCapsuleVisible(showTable || nodeCapsule);
+            }
 
             if (table != null && !showTable) {
               WidgetsBinding.instance.addPostFrameCallback((_) => table.dismiss());
             }
-            if (showTable) return _buildTableToolbar(context, table);
+            if (widget.overlay) {
+              if (showTable) return _buildTableToolbar(context, table);
+              return _buildNodeToolbar(context);
+            }
+            // 非输入态表格胶囊交给上层实例，底部栏只保留输入态
+            if (showTable) return const SizedBox.shrink();
             return _buildNodeToolbar(context);
           },
         );
@@ -273,6 +287,9 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
   /// 构建节点编辑工具栏
   Widget _buildNodeToolbar(BuildContext context) {
+    if (widget.overlay && !PlatformCapabilities.isMobile) {
+      return const SizedBox.shrink();
+    }
     final state = _currentEditorState();
     if (state == null) return const SizedBox.shrink();
 
@@ -292,6 +309,10 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             state.isMindMapMode &&
             state.mindMapSelectionCount > 0 &&
             !state.hasEditorFocus;
+        // 批量选择与导图主题选择不属于输入场景，使用胶囊样式
+        final bool capsuleStyle =
+            PlatformCapabilities.isMobile && (batchBar || mindMapSelectionBar);
+        if (widget.overlay != capsuleStyle) return const SizedBox.shrink();
 
         // 批量选择模式下选中节点后常显；其余情况仅在软键盘弹出且输入焦点位于编辑器时显示，
         // 键盘一开始收起即隐藏，避免跟随键盘下滑到屏幕底部
@@ -317,10 +338,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
         }
 
         final panel = _effectivePanel(state);
+        if (widget.overlay) {
+          state.setMobileSecondaryPanelVisible(panel != null);
+        }
 
-        // 整栏纳入输入框的点击区域组：点击输入框之外会主动失焦收起输入法，
-        // 工具栏必须归属同一区域组，否则一碰就会收起键盘
-        return TextFieldTapRegion(
+        Widget content = TextFieldTapRegion(
           // 整栏不参与焦点争夺，避免点击时输入法收起
           child: ExcludeFocus(
             // 监听活动节点的控制器，同步文字选区与样式变化引起的按钮点亮状态
@@ -328,14 +350,17 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
               listenable: Listenable.merge([controller, state.batchRevision]),
               builder: (context, _) => Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 两行工具栏均按可用高度自适应：空间充足时保持设计高度，
                   // 空间不足时等比压缩，保证整条工具栏不溢出且始终可用
-                  if (panel != null)
+                  if (panel != null) ...[
                     Flexible(
                       fit: FlexFit.loose,
                       child: _buildPanel(context, state: state, table: null, panel: panel),
                     ),
+                    if (capsuleStyle) const SizedBox(height: 8),
+                  ],
                   Flexible(
                     fit: FlexFit.loose,
                     child: _buildMainBar(context, state, batchMode, panel),
@@ -345,6 +370,13 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             ),
           ),
         );
+        if (capsuleStyle) {
+          content = Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+            child: content,
+          );
+        }
+        return MobileToolbarCapsuleScope(capsule: capsuleStyle, child: content);
       },
     );
   }
@@ -355,17 +387,23 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   Widget _buildTableToolbar(BuildContext context, MobileTableToolbarController table) {
     final OutlineToolbarPanel? panel =
         _effectiveTablePanel(batchMode: table.isBatchMode);
+    if (widget.overlay) {
+      _state?.setMobileSecondaryPanelVisible(panel != null);
+    }
 
-    return TextFieldTapRegion(
+    Widget content = TextFieldTapRegion(
       child: ExcludeFocus(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (panel != null)
+            if (panel != null) ...[
               Flexible(
                 fit: FlexFit.loose,
                 child: _buildPanel(context, state: null, table: table, panel: panel),
               ),
+              const SizedBox(height: 8),
+            ],
             Flexible(
               fit: FlexFit.loose,
               child: _buildTableMainBar(context, table, panel),
@@ -374,6 +412,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
         ),
       ),
     );
+    content = Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+      child: content,
+    );
+    return MobileToolbarCapsuleScope(capsule: true, child: content);
   }
 
   /// 切换表格模式的二级面板
@@ -381,6 +424,9 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   /// 以实际展开的面板为准，避免节点模式遗留的面板值导致按钮点亮状态错位。
   void _toggleTablePanel(OutlineToolbarPanel entry, OutlineToolbarPanel? effective) {
     setState(() => _panel = effective == entry ? null : entry);
+    if (widget.overlay) {
+      _state?.setMobileSecondaryPanelVisible(_panel != null);
+    }
   }
 
   /// 构建表格模式的二级面板入口
@@ -390,13 +436,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     String tooltip,
     OutlineToolbarPanel? effective,
   ) {
-    return PressScaleIconButton(
+    return MobileToolbarPanelEntry(
       icon: icon,
       tooltip: tooltip,
       isSelected: effective == entry,
-      size: _buttonSize,
-      iconSize: _iconSize,
-      onPressed: () => _toggleTablePanel(entry, effective),
+      onTap: () => _toggleTablePanel(entry, effective),
     );
   }
 
@@ -416,20 +460,12 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     // 导图选中主题但未进入输入状态时没有光标，快捷输入不可用
     final bool showQuickInput = !batchMode && !(mindMap && !state.hasEditorFocus);
 
-    return Container(
-      height: _barHeight,
-      margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(6),
-      ),
+    return MobileToolbarShell(
       child: Row(
         children: [
           // 二级面板入口
           Expanded(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+            child: MobileToolbarList(
               children: [
                 // 快捷输入仅作用于当前节点，批量选择模式下不提供
                 if (showQuickInput)
@@ -465,74 +501,66 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                     '插入',
                     panel,
                   ),
-                // 批量选择模式下的复制与删除
-                if (batchMode) ...[
-                  _buildActionButton(
-                    icon: Icons.copy_rounded,
-                    tooltip: '复制选中节点',
-                    onPressed: () {
-                      state.copySelectedNodes();
-                      SnackBarService.showSuccess(
-                        context,
-                        '复制成功',
-                      );
-                    },
-                  ),
-                  _buildActionButton(
-                    icon: Icons.delete_outline_rounded,
-                    tooltip: '删除选中节点',
-                    iconColor: Colors.redAccent,
-                    onPressed: () {
-                      final int count =
-                          state.isMindMapMode ? state.mindMapSelectionCount : state.selectedNodeCount;
-                      state.deleteSelectedNodes();
-                      // 全部根节点被选中时删除会被拦截，此时提示无法删除
-                      final int remaining =
-                          state.isMindMapMode ? state.mindMapSelectionCount : state.selectedNodeCount;
-                      if (remaining < count) {
-                        SnackBarService.showSuccess(
-                          context,
-                          '已删除 $count 个${state.isMindMapMode ? '主题' : '节点'}',
-                        );
-                      } else {
-                        SnackBarService.showError(
-                          context,
-                          state.isMindMapMode ? '至少保留一个主题' : '至少保留一个节点',
-                        );
-                      }
-                    },
-                  ),
-                ],
               ],
             ),
           ),
 
-          // 与层级调整按钮之间的分隔线，上下留白避免顶满整栏
-          // 导图批量选择时右侧没有层级或主题操作，不再保留分隔线
-          if (!mindMap || !batchMode) ...[
-            _buildDivider(colorScheme),
-            if (mindMap)
-              // 导图没有缩进层级，右侧改为主题操作入口
-              _buildPanelEntry(OutlineToolbarPanel.topic, MaterialIcons.account_tree, '主题', panel)
-            else ...[
-              // 向左提升层级
-              _buildLevelButton(
-                icon: Icons.first_page_rounded,
-                tooltip: '提升层级',
-                enabled: batchMode ? state.canOutdentSelectedNodes : state.canOutdentActiveNode,
-                onPressed: () =>
-                    _runLevelAction(batchMode ? state.outdentSelectedNodes : state.outdentActiveNode),
-              ),
-
-              // 向右缩进为子节点
-              _buildLevelButton(
-                icon: Icons.last_page_rounded,
-                tooltip: '缩进为子节点',
-                enabled: batchMode ? state.canIndentSelectedNodes : state.canIndentActiveNode,
-                onPressed: () =>
-                    _runLevelAction(batchMode ? state.indentSelectedNodes : state.indentActiveNode),
-              ),
-            ],
+          _buildDivider(colorScheme),
+          if (batchMode) ...[
+            _buildActionButton(
+              icon: Icons.copy_rounded,
+              tooltip: '复制选中节点',
+              onPressed: () {
+                state.copySelectedNodes();
+                SnackBarService.showSuccess(context, '复制成功');
+              },
+            ),
+            _buildActionButton(
+              icon: Icons.delete_outline_rounded,
+              tooltip: '删除选中节点',
+              iconColor: Colors.redAccent,
+              onPressed: () {
+                final int count = state.isMindMapMode
+                    ? state.mindMapSelectionCount
+                    : state.selectedNodeCount;
+                state.deleteSelectedNodes();
+                final int remaining = state.isMindMapMode
+                    ? state.mindMapSelectionCount
+                    : state.selectedNodeCount;
+                if (remaining < count) {
+                  SnackBarService.showSuccess(
+                    context,
+                    '已删除 $count 个${state.isMindMapMode ? '主题' : '节点'}',
+                  );
+                } else {
+                  SnackBarService.showError(
+                    context,
+                    state.isMindMapMode ? '至少保留一个主题' : '至少保留一个节点',
+                  );
+                }
+              },
+            ),
+          ] else if (mindMap)
+            // 导图没有缩进层级，右侧改为主题操作入口
+            _buildPanelEntry(
+              OutlineToolbarPanel.topic,
+              MaterialIcons.account_tree,
+              '主题',
+              panel,
+            )
+          else ...[
+            _buildLevelButton(
+              icon: Icons.first_page_rounded,
+              tooltip: '提升层级',
+              enabled: state.canOutdentActiveNode,
+              onPressed: () => _runLevelAction(state.outdentActiveNode),
+            ),
+            _buildLevelButton(
+              icon: Icons.last_page_rounded,
+              tooltip: '缩进为子节点',
+              enabled: state.canIndentActiveNode,
+              onPressed: () => _runLevelAction(state.indentActiveNode),
+            ),
           ],
         ],
       ),
@@ -551,19 +579,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final bool batchMode = table.isBatchMode;
 
-    return Container(
-      height: _barHeight,
-      margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(6),
-      ),
+    return MobileToolbarShell(
       child: Row(
         children: [
           Expanded(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+            child: MobileToolbarList(
               children: [
                 _buildTablePanelEntry(
                   OutlineToolbarPanel.format,
@@ -600,7 +620,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
                   _buildActionButton(
                     icon: Icons.backspace_outlined,
                     tooltip: '清空选中单元格',
-                    onPressed: table.clearContents,
+                    onPressed: () {
+                      final int count = table.selectedCellCount;
+                      table.clearContents();
+                      SnackBarService.showSuccess(context, '已清空 $count 个单元格');
+                    },
                   ),
               ],
             ),
@@ -637,16 +661,12 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     bool enabled = true,
     Color? iconColor,
   }) {
-    return Opacity(
-      opacity: enabled ? 1 : 0.35,
-      child: PressScaleIconButton(
-        icon: icon,
-        tooltip: tooltip,
-        size: _buttonSize,
-        iconSize: _iconSize,
-        unselectedColor: iconColor,
-        onPressed: enabled ? () => _runAction(onPressed) : null,
-      ),
+    return MobileToolbarIconButton(
+      icon: icon,
+      tooltip: tooltip,
+      enabled: enabled,
+      iconColor: iconColor,
+      onPressed: () => _runAction(onPressed),
     );
   }
 
@@ -659,13 +679,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     String tooltip,
     OutlineToolbarPanel? current,
   ) {
-    return PressScaleIconButton(
+    return MobileToolbarPanelEntry(
       icon: icon,
       tooltip: tooltip,
       isSelected: current == entry,
-      size: _buttonSize,
-      iconSize: _iconSize,
-      onPressed: () => _togglePanel(entry),
+      onTap: () => _togglePanel(entry),
     );
   }
 
@@ -687,15 +705,8 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   }
 
   /// 构建工具组之间的分隔线，上下留白使线条居中
-  Widget _buildDivider(ColorScheme colorScheme, {double height = _mainDividerHeight}) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: (_barHeight - height) / 2),
-      child: Container(
-        width: 1,
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        color: colorScheme.outlineVariant,
-      ),
-    );
+  Widget _buildDivider(ColorScheme colorScheme, {double height = mobileToolbarDividerHeight}) {
+    return MobileToolbarDivider(colorScheme: colorScheme, height: height);
   }
 
   /// 构建二级面板
@@ -738,16 +749,12 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
   /// 构建二级面板容器
   Widget _buildPanelContainer(BuildContext context, Widget child) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Container(
-      height: _barHeight,
-      margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: child,
+    final Widget panelChild = child is MobileToolbarList
+        ? MobileToolbarList(shrinkWrap: true, children: child.children)
+        : child;
+    return MobileToolbarShell(
+      shrinkToContent: true,
+      child: panelChild,
     );
   }
 
@@ -760,17 +767,15 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
     return _buildPanelContainer(
       context,
-      ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
-        itemCount: symbols.length,
-        itemBuilder: (context, index) {
-          final symbol = symbols[index];
-          return PunctuationKeyButton(
-            symbol: symbol,
-            onTap: () => _runAction(() => state.insertQuickSymbol(symbol)),
-          );
-        },
+      MobileToolbarList(
+        shrinkWrap: true,
+        children: [
+          for (final symbol in symbols)
+            PunctuationKeyButton(
+              symbol: symbol,
+              onTap: () => _runAction(() => state.insertQuickSymbol(symbol)),
+            ),
+        ],
       ),
     );
   }
@@ -784,9 +789,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
     return _buildPanelContainer(
       context,
-      ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+      MobileToolbarList(
         children: [
           _buildHeadingButton(
             target,
@@ -794,7 +797,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             currentLevel: headingLevel,
             icon: MaterialIcons.format_h1,
             tooltip: '一级标题',
-            iconSize: _headingIconSize,
+            iconSize: _formatIconSize + 2,
           ),
           _buildHeadingButton(
             target,
@@ -802,7 +805,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             currentLevel: headingLevel,
             icon: MaterialIcons.format_h2,
             tooltip: '二级标题',
-            iconSize: _headingIconSize,
+            iconSize: _formatIconSize + 2,
           ),
           _buildHeadingButton(
             target,
@@ -810,7 +813,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             currentLevel: headingLevel,
             icon: MaterialIcons.format_h3,
             tooltip: '三级标题',
-            iconSize: _headingIconSize,
+            iconSize: _formatIconSize + 2,
           ),
           _buildHeadingButton(
             target,
@@ -818,11 +821,11 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             currentLevel: headingLevel,
             icon: MaterialIcons.format_title,
             tooltip: '正文',
-            iconSize: _headingIconSize - 4,
+            iconSize: _formatIconSize - 1,
           ),
 
           // 标题级别与字形样式之间分隔线
-          _buildDivider(Theme.of(context).colorScheme, height: _panelDividerHeight),
+          _buildDivider(Theme.of(context).colorScheme, height: mobileToolbarPanelDividerHeight),
 
           _buildStyleButton(
             target,
@@ -866,13 +869,14 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     required int currentLevel,
     required IconData icon,
     required String tooltip,
-    double iconSize = _iconSize,
+    double iconSize = _formatIconSize,
+    double buttonSize = _formatButtonSize,
   }) {
     return PressScaleIconButton(
       icon: icon,
       tooltip: tooltip,
       isSelected: currentLevel == level,
-      size: _buttonSize,
+      size: buttonSize,
       iconSize: iconSize,
       onPressed: () {
         if (currentLevel != level) _runAction(() => target.setHeadingLevel(level));
@@ -890,12 +894,12 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
     required bool isSelected,
     required TextStyleFlags Function(TextStyleFlags) toggleFn,
   }) {
-    return PressScaleIconButton(
+    return MobileToolbarIconButton(
       icon: icon,
       tooltip: tooltip,
       isSelected: isSelected,
-      size: _buttonSize,
-      iconSize: _iconSize,
+      size: _formatButtonSize,
+      iconSize: _formatIconSize,
       onPressed: () => _runAction(() => target.toggleTextStyle(toggleFn)),
     );
   }
@@ -907,9 +911,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   Widget _buildInsertPanel(BuildContext context, OutlineEditorState state) {
     return _buildPanelContainer(
       context,
-      ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+      MobileToolbarList(
         children: [
           _buildActionButton(
             icon: Icons.sell_outlined,
@@ -950,9 +952,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
 
     return _buildPanelContainer(
       context,
-      ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+      MobileToolbarList(
         children: [
           _buildActionButton(
             icon: Icons.move_down_rounded,
@@ -972,13 +972,21 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
             enabled: state.canEnterMindMapTopic,
             onPressed: state.enterMindMapTopic,
           ),
-          _buildDivider(Theme.of(context).colorScheme, height: _panelDividerHeight),
+          _buildDivider(Theme.of(context).colorScheme, height: mobileToolbarPanelDividerHeight),
           _buildActionButton(
             icon: Icons.delete_outline_rounded,
             tooltip: '删除主题',
             iconColor: Colors.redAccent,
             enabled: editable,
-            onPressed: state.deleteMindMapTopic,
+            onPressed: () {
+              final int count = state.mindMapSelectionCount;
+              state.deleteMindMapTopic();
+              if (state.mindMapSelectionCount < count) {
+                SnackBarService.showSuccess(context, '已删除 $count 个主题');
+              } else {
+                SnackBarService.showError(context, '至少保留一个主题');
+              }
+            },
           ),
         ],
       ),
@@ -994,9 +1002,7 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   ) {
     return _buildPanelContainer(
       context,
-      ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+      MobileToolbarList(
         children: [
           for (final (alignment, label, icon) in const [
             (OutlineTableAlignment.left, '左对齐', Icons.format_align_left),
@@ -1007,8 +1013,8 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
               icon: icon,
               tooltip: label,
               isSelected: table.alignment == alignment,
-              size: _buttonSize,
-              iconSize: _iconSize,
+              size: mobileToolbarButtonSize,
+              iconSize: mobileToolbarIconSize,
               onPressed: () => _runAction(() => table.setAlignment(alignment)),
             ),
         ],
@@ -1047,21 +1053,22 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
   ) {
     return _buildPanelContainer(
       context,
-      ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+      MobileToolbarList(
         children: [
           _buildActionButton(
             icon: MaterialIcons.select_check_box,
             tooltip: '批量选择单元格',
             onPressed: table.enterBatchMode,
           ),
-          _buildDivider(Theme.of(context).colorScheme, height: _panelDividerHeight),
+          _buildDivider(Theme.of(context).colorScheme, height: mobileToolbarPanelDividerHeight),
           _buildActionButton(
             icon: Icons.backspace_outlined,
             tooltip: '清空单元格',
             iconColor: Colors.redAccent,
-            onPressed: table.clearContents,
+            onPressed: () {
+              table.clearContents();
+              SnackBarService.showSuccess(context, '已清空单元格');
+            },
           ),
           _buildActionButton(
             icon: Icons.table_rows_outlined,
@@ -1072,7 +1079,10 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
               context,
               title: '删除行',
               description: '当前单元格所在的整行将被删除。',
-              onConfirmed: table.deleteRow,
+              onConfirmed: () {
+                table.deleteRow();
+                SnackBarService.showSuccess(context, '已删除行');
+              },
             ),
           ),
           _buildActionButton(
@@ -1084,7 +1094,10 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
               context,
               title: '删除列',
               description: '当前单元格所在的整列将被删除。',
-              onConfirmed: table.deleteColumn,
+              onConfirmed: () {
+                table.deleteColumn();
+                SnackBarService.showSuccess(context, '已删除列');
+              },
             ),
           ),
           _buildActionButton(
@@ -1095,7 +1108,10 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
               context,
               title: '删除表格',
               description: '整张表格及所有单元格内容将被删除。',
-              onConfirmed: table.deleteTable,
+              onConfirmed: () {
+                table.deleteTable();
+                SnackBarService.showSuccess(context, '已删除表格');
+              },
             ),
           ),
         ],
@@ -1122,54 +1138,28 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
       }
     });
 
+    final List<OutlinePresetSwatch> presets = [
+      for (final item in OutlineColorPalette.colors)
+        (
+          color: isForeground ? item.foreground : item.background,
+          name: item.name,
+        ),
+    ];
+
     return _buildPanelContainer(
       context,
-      ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(left: _iconListLeftPadding, right: 4),
+      MobileToolbarList(
         children: [
-          // 默认色：清除当前颜色
-          PressScaleIconButton(
-            icon: MaterialIcons.ink_eraser,
-            tooltip: '默认',
-            isSelected: current.isUniform && current.color == null,
-            size: _buttonSize,
-            iconSize: _iconSize,
-            onPressed: () => applyColor(null),
-          ),
-
-          // 默认色与调色板之间分隔线
-          _buildDivider(colorScheme, height: _panelDividerHeight),
-
-          for (final item in OutlineColorPalette.colors)
-            _ColorSwatchButton(
-              color: isForeground ? item.foreground : item.background,
-              tooltip: item.name,
-              isSelected:
-                  current.isUniform && current.color == (isForeground ? item.foreground : item.background),
-              onTap: () => applyColor(isForeground ? item.foreground : item.background),
-            ),
-
-          // 自定义色与新增、删除入口，与内置色块连续排列
-          OutlineColorSwatchMenu(
-            compact: true,
+          MobileToolbarColorStrip(
+            currentColor: current.color,
+            isMixed: !current.isUniform,
+            presets: presets,
             scene: isForeground
                 ? CustomColorCacheService.sceneOutlineFont
                 : CustomColorCacheService.sceneOutlineBackground,
-            presetSwatches: [
-              for (final item in OutlineColorPalette.colors)
-                (
-                  color: isForeground ? item.foreground : item.background,
-                  name: item.name,
-                ),
-            ],
             pickerInitialColor:
                 current.color ?? (isForeground ? colorScheme.onSurface : colorScheme.surface),
-            currentColor: current.color,
-            isMixed: !current.isUniform,
-            enabled: true,
             pickerTitle: isForeground ? '自定义字体颜色' : '自定义字底颜色',
-            showNoneSwatch: false,
             onSelected: applyColor,
           ),
         ],
@@ -1216,44 +1206,4 @@ class _EditorStyleTarget implements MobileToolbarStyleTarget {
         clearForeground: clearForeground,
         clearBackground: clearBackground,
       );
-}
-
-/// 颜色色块按钮
-///
-/// 点击后把该颜色应用到字体颜色或字底颜色；当前颜色与色块一致时以色环标记。
-class _ColorSwatchButton extends StatelessWidget {
-  /// 色块显示的颜色
-  final Color color;
-
-  /// 悬停提示文本
-  final String tooltip;
-
-  /// 是否为当前颜色
-  final bool isSelected;
-
-  /// 点击回调
-  final VoidCallback onTap;
-
-  const _ColorSwatchButton({
-    required this.color,
-    required this.tooltip,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ColorSwatchOption(
-      color: color,
-      tooltip: tooltip,
-      selected: isSelected,
-      onTap: onTap,
-      size: 30,
-      innerSize: 22,
-      checkSize: 12,
-      showInnerBorder: true,
-      hitTargetSize: _buttonSize,
-      pressedScale: 0.82,
-    );
-  }
 }

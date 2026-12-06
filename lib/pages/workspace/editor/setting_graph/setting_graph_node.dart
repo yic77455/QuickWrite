@@ -458,6 +458,25 @@ const List<({Color color, String name})> settingGraphCardColorPresets = [
   (color: Color(0xFFE3DBF3), name: '藕荷'),
 ];
 
+/// 编组颜色名，与 NodeGroup.palette 同序
+const List<String> settingGraphGroupColorNames = [
+  '蓝色',
+  '青色',
+  '绿色',
+  '琥珀色',
+  '砖红色',
+  '紫色',
+];
+
+/// 添加锚点时可选的边
+const List<({String label, PortSide side, IconData icon})>
+    settingGraphPortSideOptions = [
+  (label: '上方', side: PortSide.top, icon: MaterialIcons.swipe_up_alt),
+  (label: '下方', side: PortSide.bottom, icon: MaterialIcons.swipe_down_alt),
+  (label: '左侧', side: PortSide.left, icon: MaterialIcons.swipe_left_alt),
+  (label: '右侧', side: PortSide.right, icon: MaterialIcons.swipe_right_alt),
+];
+
 /// 卡片最低透明度
 const double settingGraphNodeMinOpacity = 0.2;
 

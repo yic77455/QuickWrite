@@ -1,9 +1,11 @@
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_markdown_preview.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_node.dart';
 import 'package:quick_write/pages/workspace/editor/setting_graph/setting_graph_search.dart';
@@ -227,6 +229,11 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
   bool _suppressChange = false;
   int? _pendingPreviewSourceOffset;
   bool _restorePreviewPending = false;
+
+  /// 桌面端预览区的双击识别
+  Offset? _lastPreviewTapPosition;
+  DateTime? _lastPreviewTapAt;
+  Offset? _previewPointerDownPosition;
 
   @override
   void initState() {
@@ -464,6 +471,35 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
     scroll.jumpTo(target.clamp(0.0, scroll.position.maxScrollExtent));
   }
 
+  /// 只记录左键按下点，拖动与滚动不参与双击判断
+  void _handlePreviewPointerDown(PointerDownEvent event) {
+    _previewPointerDownPosition = (event.buttons & kPrimaryButton) == 0
+        ? null
+        : event.position;
+  }
+
+  void _handlePreviewPointerUp(PointerUpEvent event) {
+    final Offset? downPosition = _previewPointerDownPosition;
+    _previewPointerDownPosition = null;
+    if (downPosition == null) return;
+    if ((event.position - downPosition).distance > 8) return;
+
+    final DateTime now = DateTime.now();
+    final DateTime? last = _lastPreviewTapAt;
+    final Offset? lastPosition = _lastPreviewTapPosition;
+    if (last != null &&
+        lastPosition != null &&
+        now.difference(last) <= kDoubleTapTimeout &&
+        (event.position - lastPosition).distance <= 16) {
+      _lastPreviewTapAt = null;
+      _lastPreviewTapPosition = null;
+      _startEditingAt(_previewKey.currentState?.sourceOffsetAt(event.position));
+      return;
+    }
+    _lastPreviewTapAt = now;
+    _lastPreviewTapPosition = event.position;
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -593,25 +629,37 @@ class _SettingGraphTextContentState extends State<SettingGraphTextContent> {
           if (sourceOffset != null) _scrollToSourceOffset(sourceOffset);
         });
       }
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _startEditing,
-        child: SingleChildScrollView(
-          controller: widget.scrollController,
-          padding: widget.contentPadding,
-          child: SettingGraphMarkdownPreview(
-            key: _previewKey,
-            source: _lastText,
-            textColor: widget.textColor,
-            hintColor: widget.hintColor,
-            highlightKeyword:
-                widget.searchHit?.field == SettingGraphSearchField.textContent
-                ? widget.searchHit?.keyword
-                : null,
-            highlightOccurrence: widget.searchHit?.occurrence ?? 0,
-            onTapSourceOffset: _startEditingAt,
-          ),
+      final Widget preview = SingleChildScrollView(
+        controller: widget.scrollController,
+        padding: widget.contentPadding,
+        child: SettingGraphMarkdownPreview(
+          key: _previewKey,
+          source: _lastText,
+          textColor: widget.textColor,
+          hintColor: widget.hintColor,
+          highlightKeyword:
+              widget.searchHit?.field == SettingGraphSearchField.textContent
+              ? widget.searchHit?.keyword
+              : null,
+          highlightOccurrence: widget.searchHit?.occurrence ?? 0,
+          onTapSourceOffset: PlatformCapabilities.isMobile
+              ? _startEditingAt
+              : null,
         ),
+      );
+      // 桌面端让单击落在画布上完成选中，双击才进入编辑
+      if (PlatformCapabilities.isMobile) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _startEditing,
+          child: preview,
+        );
+      }
+      return Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _handlePreviewPointerDown,
+        onPointerUp: _handlePreviewPointerUp,
+        child: preview,
       );
     }
     return ImeCursorFixerWrapper(

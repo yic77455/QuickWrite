@@ -221,6 +221,8 @@ class NodeView extends StatefulWidget {
     this.resizable = false,
     this.useHostDragHandles = false,
     this.resizeGripColor,
+    this.resizeGripHitSize,
+    this.passthrough = false,
     this.onResizeStart,
     this.onResizeUpdate,
     this.onResizeEnd,
@@ -271,6 +273,12 @@ class NodeView extends StatefulWidget {
 
   /// Colour of the resize grip, or the theme's selection colour when null.
   final Color Function(GraphNode node)? resizeGripColor;
+
+  /// 缩放手柄的感应热区边长，null 表示与视觉尺寸一致。
+  final double? resizeGripHitSize;
+
+  /// 为 true 时卡片不再拦截其下方画布的手势，用于未选中卡片的穿透平移。
+  final bool passthrough;
 
   /// The resize gesture, reported in global pixels the way a drag is.
   ///
@@ -414,11 +422,20 @@ class _NodeViewState extends State<NodeView> {
           : const SizedBox.square(dimension: NodeView.resizeGripSize),
     );
     if (!widget.useHostDragHandles) return grip;
+    // 热区大于视觉尺寸时向左上扩展，绘制位置仍贴着右下角
+    final double hitSize = widget.resizeGripHitSize ?? NodeView.resizeGripSize;
+    final Widget target = hitSize > NodeView.resizeGripSize
+        ? SizedBox(
+            width: hitSize,
+            height: hitSize,
+            child: Align(alignment: Alignment.bottomRight, child: grip),
+          )
+        : grip;
     return _NodeResizeHandle(
       onStart: (at) => widget.onResizeStart?.call(at),
       onUpdate: (at) => widget.onResizeUpdate?.call(at),
       onEnd: () => widget.onResizeEnd?.call(),
-      child: grip,
+      child: target,
     );
   }
 
@@ -467,6 +484,10 @@ class _NodeViewState extends State<NodeView> {
     }
 
     return MouseRegion(
+      // 穿透模式下整张卡片不阻挡下层画布接收手势
+      hitTestBehavior: widget.passthrough
+          ? HitTestBehavior.translucent
+          : HitTestBehavior.opaque,
       cursor: widget.isDragging
           ? widget.draggingCursor
           : widget.useHostDragHandles
@@ -477,7 +498,9 @@ class _NodeViewState extends State<NodeView> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+        behavior: widget.passthrough
+            ? HitTestBehavior.translucent
+            : HitTestBehavior.opaque,
         // Report the drag from where the pointer went down, so the grabbed
         // point stays pinned under the cursor instead of trailing it by the
         // touch slop.

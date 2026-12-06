@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/clipboard_state_cache.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
@@ -748,10 +749,43 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                               ),
                             ),
                           ),
-                        Positioned(
-                          right: 16,
-                          bottom: (showBottomHint ? _bottomHintHeight : 0) + 16,
-                          child: _buildControls(layout),
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            if (widget.delegate.bottomCapsuleVisible != null)
+                              widget.delegate.bottomCapsuleVisible!,
+                            if (widget.delegate.secondaryPanelVisible != null)
+                              widget.delegate.secondaryPanelVisible!,
+                          ]),
+                          builder: (context, _) {
+                            final bool hasPanel =
+                                widget.delegate.secondaryPanelVisible?.value ??
+                                    false;
+                            final bool hasCapsule =
+                                widget.delegate.bottomCapsuleVisible?.value ??
+                                    false;
+                            final double reserve = hasPanel
+                                ? 122
+                                : (hasCapsule ? 72 : 16);
+                            final double base =
+                                (showBottomHint ? _bottomHintHeight : 0) +
+                                    reserve;
+                            return Stack(
+                              children: [
+                                if (PlatformCapabilities.isMobile &&
+                                    widget.delegate.onPaste != null)
+                                  Positioned(
+                                    right: 16,
+                                    bottom: base + 46,
+                                    child: _buildPasteButton(),
+                                  ),
+                                Positioned(
+                                  right: 16,
+                                  bottom: base,
+                                  child: _buildControls(layout),
+                                ),
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -1063,8 +1097,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     // 深层主题没有卡片底色，编辑时光标按画布底色取对比色
     final Color cursorBackground = background == Colors.transparent ? widget.backgroundColor : background;
-    final Widget? extra = _buildNodeExtra(item, cursorBackground);
-    final Widget textContent = _buildNodeContent(item, editing, cursorBackground);
+    // 批量选择时文本与附加内容不响应自身手势，点击统一由节点勾选接管
+    final Widget? rawExtra = _buildNodeExtra(item, cursorBackground);
+    final Widget? extra = rawExtra == null
+        ? null
+        : AbsorbPointer(absorbing: widget.batchMode, child: rawExtra);
+    final Widget textContent = AbsorbPointer(
+      absorbing: widget.batchMode,
+      child: _buildNodeContent(item, editing, cursorBackground),
+    );
     final double borderWidth = MindMapLayoutConfig.nodeBorderWidth;
     // 文本区右侧留白由卡片宽度与文本矩形反推，编辑态补回的光标宽度也能被吸收
     final double cardRightPadding = math.max(0, item.rect.width - textRect.left - textRect.width);
@@ -1247,7 +1288,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
               ? (details) {
                   if (widget.delegate.readOnly || item.isTitle || editing) return;
                   if (_drag != null) return;
-                  if (_isPointerOnAttachment(item.id, details.globalPosition)) return;
+                  if (!widget.batchMode &&
+                      _isPointerOnAttachment(item.id, details.globalPosition)) {
+                    return;
+                  }
                   final DateTime? dragEndAt = _lastDragEndAt;
                   if (dragEndAt != null &&
                       DateTime.now().difference(dragEndAt).inMilliseconds < 200) {
@@ -1832,13 +1876,67 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     return result;
   }
 
+  /// 右下角浮动粘贴按钮，复制导图主题后显示
+  Widget _buildPasteButton() {
+    return ValueListenableBuilder<bool>(
+      valueListenable: ClipboardStateCache.mindMapNodesCopied,
+      builder: (context, copied, _) {
+        if (!copied) return const SizedBox.shrink();
+        final ColorScheme colorScheme = widget.colorScheme;
+        return Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Tooltip(
+            message: '粘贴主题',
+            child: InkWell(
+              onTap: widget.delegate.onPaste,
+              canRequestFocus: false,
+              customBorder: const CircleBorder(),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Icon(
+                  Icons.paste_rounded,
+                  size: 18,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildControls(MindMapLayout layout) {
-    return Material(
-      color: widget.colorScheme.surface,
-      elevation: 4,
-      borderRadius: BorderRadius.circular(10),
+    return Container(
+      decoration: BoxDecoration(
+        color: widget.colorScheme.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: widget.colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1857,15 +1955,45 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   Widget _buildControlButton(IconData icon, String tooltip, VoidCallback onTap) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.all(7),
-          child: Icon(icon, size: 18, color: widget.colorScheme.onSurfaceVariant),
+    final ColorScheme colorScheme = widget.colorScheme;
+    bool hovered = false;
+    bool pressed = false;
+    return StatefulBuilder(
+      builder: (context, setState) => Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          onTapDown: (_) => setState(() => pressed = true),
+          onTapUp: (_) => setState(() => pressed = false),
+          onTapCancel: () => setState(() => pressed = false),
+          child: MouseRegion(
+            onEnter: (_) => setState(() => hovered = true),
+            onExit: (_) => setState(() => hovered = false),
+            // 热区保持 32px，视觉外框内缩为 26px
+            child: SizedBox(
+              width: 32,
+              height: 32,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 100),
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: colorScheme.onSurface.withValues(
+                      alpha: pressed ? 0.12 : (hovered ? 0.08 : 0),
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

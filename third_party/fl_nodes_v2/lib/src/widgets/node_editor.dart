@@ -89,6 +89,10 @@ class NodeEditor extends StatefulWidget {
     this.canvasDragBehavior = CanvasDragBehavior.marquee,
     this.useHostDragHandles = false,
     this.resizeGripColor,
+    this.resizeGripHitSize,
+    this.portHitRadius,
+    this.unselectedNodeTranslucent = false,
+    this.portLongPressDuration = const Duration(milliseconds: 400),
     this.enableKeyboardShortcuts = true,
     this.autofocus = true,
     this.zoomSensitivity = 0.0022,
@@ -102,6 +106,8 @@ class NodeEditor extends StatefulWidget {
     this.onCanvasTap,
     this.onCanvasSecondaryTap,
     this.onPortSecondaryTap,
+    this.onPortTap,
+    this.selectedPort,
     this.portTooltip,
     this.connectionAppearance,
     this.descriptionBuilder,
@@ -147,6 +153,20 @@ class NodeEditor extends StatefulWidget {
   /// function each build.
   final Color Function(GraphNode node)? resizeGripColor;
 
+  /// 缩放手柄的感应热区边长，null 表示与视觉尺寸一致。
+  final double? resizeGripHitSize;
+
+  /// 锚点的感应热区半径（屏幕逻辑像素），null 表示使用主题的画布半径。
+  final double? portHitRadius;
+
+  /// 未选中的卡片是否允许底层画布同时接收手势。
+  ///
+  /// 移动端打开后，从卡片内容区拖拽可直接平移画布；标题等宿主拖动区仍优先。
+  final bool unselectedNodeTranslucent;
+
+  /// 触摸锚点后进入移动状态的等待时长。
+  final Duration portLongPressDuration;
+
   /// Delete, undo/redo, select-all, escape and arrow-key nudging.
   final bool enableKeyboardShortcuts;
 
@@ -183,6 +203,12 @@ class NodeEditor extends StatefulWidget {
   onCanvasSecondaryTap;
 
   final void Function(PortRef port, Offset globalPosition)? onPortSecondaryTap;
+
+  /// 点按锚点（而非拖出连线）时触发，供宿主展示该锚点的操作。
+  final void Function(PortRef port)? onPortTap;
+
+  /// 高亮显示的锚点，独立于悬停与连线目标。
+  final PortRef? selectedPort;
 
   /// What to say about a port the pointer has come to rest on, or null for
   /// nothing.
@@ -335,6 +361,9 @@ class NodeEditorState extends State<NodeEditor>
   /// that can never compare equal to the last one.
   late final VoidCallback _requestCanvasFocus = _focusNode.requestFocus;
 
+  /// 把焦点交还画布，供宿主结束卡片内编辑时调用
+  void requestCanvasFocus() => _focusNode.requestFocus();
+
   /// Made only when the host supplies none, and disposed only if made here.
   MinimapController? _ownedMinimap;
 
@@ -458,6 +487,17 @@ class NodeEditorState extends State<NodeEditor>
 
   /// 正在沿节点边缘移动的端口
   PortRef? _movingPort;
+
+  /// 长按拖动端口所用指针
+  int? _movingPortPointer;
+
+  /// 长按锚点的计时器与按下位置
+  Timer? _portLongPressTimer;
+  int? _portLongPressPointer;
+  Offset? _portLongPressOrigin;
+
+  /// 长按移动锚点后吞掉本次抬手产生的点按
+  bool _suppressTapAfterPortMove = false;
 
   String? _hoveredConnectionId;
   PortRef? _hoveredPort;
@@ -620,6 +660,7 @@ class NodeEditorState extends State<NodeEditor>
   void dispose() {
     // Before the mixin's own dispose, which asserts that nothing is ticking.
     _edgeScrollTicker.dispose();
+    _portLongPressTimer?.cancel();
     _gridShader?.dispose();
     _sketchRefresh?.removeListener(_handleSketchRefresh);
     _focusNode.dispose();
@@ -650,7 +691,11 @@ class NodeEditorState extends State<NodeEditor>
   /// worse than one that is plainly not there yet.
   PortRef? _portAt(Offset scenePoint) {
     if (_viewport.scale < _theme.portMinScale) return null;
-    return _controller.layout.portAt(scenePoint, radius: _theme.portHitRadius);
+    final double radius =
+        widget.portHitRadius != null
+            ? widget.portHitRadius! / _viewport.scale
+            : _theme.portHitRadius;
+    return _controller.layout.portAt(scenePoint, radius: radius);
   }
 
   GraphNode? _nodeAt(Offset scenePoint) =>
@@ -999,6 +1044,8 @@ class NodeEditorState extends State<NodeEditor>
   }
 
   void _handleCanvasTapUp(TapUpDetails details) {
+    // 长按移动锚点后的抬手不应再触发点按选择
+    if (_suppressTapAfterPortMove) return;
     // A tap is not a drag, so `_handleScaleStart` never runs for one and
     // nothing else on this path would take focus. Without this, clicking a
     // connection selects it and then Delete does nothing — or worse, reaches
@@ -1019,6 +1066,16 @@ class NodeEditorState extends State<NodeEditor>
     _lastCanvasTap = doubled ? null : (at: now, local: details.localPosition);
 
     final scene = _viewport.toScene(details.localPosition);
+
+    // 点按锚点时交由宿主处理，而不是穿透到卡片、连线或画布
+    final onPortTap = widget.onPortTap;
+    if (onPortTap != null) {
+      final port = _portAt(scene);
+      if (port != null) {
+        onPortTap(port);
+        return;
+      }
+    }
 
     // A sketch is on top of the wires as its card would be, and selects and
     // double-taps as the card does — see `NodeView._handleTap`.
@@ -1209,6 +1266,19 @@ class NodeEditorState extends State<NodeEditor>
 
   void _handleNodeTap(GraphNode node, bool additive) {
     if (_touchNavigating) return;
+    // 长按移动锚点后的抬手不应再触发卡片选中
+    if (_suppressTapAfterPortMove) return;
+    // 点按落在锚点上时交由宿主处理，而不是选中卡片
+    final onPortTap = widget.onPortTap;
+    final down = _pointerDownPosition;
+    if (onPortTap != null && down != null) {
+      final port = _portAt(_viewport.toScene(down));
+      if (port != null) {
+        _focusNode.requestFocus();
+        onPortTap(port);
+        return;
+      }
+    }
     // Clicking the node's own chrome takes focus back from anything inside it,
     // so canvas shortcuts apply again.
     _focusNode.requestFocus();
@@ -1689,12 +1759,18 @@ class NodeEditorState extends State<NodeEditor>
   void _handleTouchDown(PointerDownEvent event) {
     if (event.kind != PointerDeviceKind.touch) return;
     _touches[event.pointer] = event.localPosition;
-    if (_touches.length == 2) _beginPinch();
+    if (_touches.length == 2) {
+      _cancelPortLongPress();
+      _beginPinch();
+      return;
+    }
+    if (_touches.length == 1) _schedulePortLongPress(event);
   }
 
   void _handleTouchMove(PointerMoveEvent event) {
     if (!_touches.containsKey(event.pointer)) return;
     _touches[event.pointer] = event.localPosition;
+    _updatePortLongPress(event.localPosition);
     final pinch = _pinch;
     if (pinch == null) return;
     final (:centroid, :span) = _spread();
@@ -1715,10 +1791,66 @@ class NodeEditorState extends State<NodeEditor>
 
   void _handleTouchUp(PointerEvent event) {
     if (_touches.remove(event.pointer) == null) return;
+    _cancelPortLongPress();
+    // 长按移动锚点尚未经过拖动识别器时，在这里结束这次编辑
+    if (_movingPort != null && event.pointer == _movingPortPointer) {
+      _handlePortDragEnd();
+    }
     // A third finger leaving keeps the pinch; the second ends it, and a
     // finger set down again starts a fresh one from where the camera is.
     if (_touches.length < 2) _pinch = null;
     if (_touches.isEmpty) _touchNavigating = false;
+  }
+
+  /// 触摸长按锚点后开始移动锚点，短按与拖动仍按原逻辑处理
+  void _schedulePortLongPress(PointerDownEvent event) {
+    _cancelPortLongPress();
+    final port = _portAt(_viewport.toScene(event.localPosition));
+    if (port == null) return;
+    _portLongPressPointer = event.pointer;
+    _portLongPressOrigin = event.localPosition;
+    _portLongPressTimer = Timer(widget.portLongPressDuration, () {
+      _portLongPressTimer = null;
+      final pointer = _portLongPressPointer;
+      if (!mounted ||
+          pointer == null ||
+          _touchNavigating ||
+          _touches.length > 1 ||
+          !_touches.containsKey(pointer)) {
+        return;
+      }
+      _startPortMove(port);
+    });
+  }
+
+  /// 手指移动超过触摸阈值后取消长按，让位给拉线或拖拽
+  void _updatePortLongPress(Offset localPosition) {
+    final origin = _portLongPressOrigin;
+    if (origin == null) return;
+    if ((localPosition - origin).distance > kTouchSlop) {
+      _cancelPortLongPress();
+    }
+  }
+
+  void _cancelPortLongPress() {
+    _portLongPressTimer?.cancel();
+    _portLongPressTimer = null;
+    _portLongPressPointer = null;
+    _portLongPressOrigin = null;
+  }
+
+  /// 进入锚点移动状态：放弃可能已开始的拉线，并合并为一次撤销记录
+  void _startPortMove(PortRef port) {
+    if (_controller.graph.nodes[port.nodeId]?.portById(port.portId) == null) {
+      return;
+    }
+    _clearPendingConnection();
+    _movingPort = port;
+    _movingPortPointer = _portLongPressPointer;
+    _suppressTapAfterPortMove = true;
+    _controller.history.beginTransaction();
+    unawaited(HapticFeedback.mediumImpact());
+    setState(() {});
   }
 
   ({Offset centroid, double span}) _spread() {
@@ -1758,6 +1890,11 @@ class NodeEditorState extends State<NodeEditor>
       _controller.history.cancelTransaction();
       _resize = null;
     }
+    if (_movingPort != null) {
+      _controller.history.cancelTransaction();
+      _movingPort = null;
+      _movingPortPointer = null;
+    }
   }
 
   // --------------------------------------------------- connection gestures
@@ -1769,6 +1906,8 @@ class NodeEditorState extends State<NodeEditor>
   /// outside. Handles are no longer widgets, so neither of those knows it was
   /// aiming at a port until it asks.
   void _handlePortDragStart(PortRef ref) {
+    // 长按已进入移动状态，后续拖动只移动端口，不再拉线
+    if (_movingPort != null) return;
     final origin = _controller.layout.portPosition(ref);
     final port = _controller.graph.nodes[ref.nodeId]?.portById(ref.portId);
     if (origin == null || port == null) return;
@@ -1831,6 +1970,7 @@ class NodeEditorState extends State<NodeEditor>
 
     if (_movingPort != null) {
       _movingPort = null;
+      _movingPortPointer = null;
       _controller.history.commitTransaction();
       return;
     }
@@ -2384,6 +2524,8 @@ class NodeEditorState extends State<NodeEditor>
       onKeyEvent: _handleKeyEvent,
       child: Listener(
         onPointerDown: (event) {
+          // 新的按下开始，恢复点按选择
+          _suppressTapAfterPortMove = false;
           _pointerButtons = event.buttons;
           _pointerKind = event.kind;
           _pointerDownPosition = event.localPosition;
@@ -2500,6 +2642,7 @@ class NodeEditorState extends State<NodeEditor>
                         ),
                         hovered: _hoveredPort,
                         highlighted: _pendingTarget,
+                        selected: widget.selectedPort,
                         // Handles draw above the whole node layer, scrim
                         // included, so a dimmed card would otherwise keep a
                         // row of bright dots floating over the wash.
@@ -3042,6 +3185,8 @@ class _NodeSlot {
   bool _hasSecondaryTap = false;
   bool _useHostDragHandles = false;
   Color Function(GraphNode)? _resizeGripColor;
+  double? _resizeGripHitSize;
+  bool _translucent = false;
   MouseCursor? _draggingCursor;
   Widget? _view;
 
@@ -3105,6 +3250,9 @@ class _NodeSlot {
         editor.widget.contextMenus != null;
     final draggingCursor = editor.widget.dragCursor;
     final resizeGripColor = editor.widget.resizeGripColor;
+    final resizeGripHitSize = editor.widget.resizeGripHitSize;
+    final translucent =
+        editor.widget.unselectedNodeTranslucent && !selected;
 
     final cached = _view;
     if (cached != null &&
@@ -3123,6 +3271,8 @@ class _NodeSlot {
         _hasDoubleTap == hasDoubleTap &&
         _hasSecondaryTap == hasSecondaryTap &&
         identical(_resizeGripColor, resizeGripColor) &&
+        _resizeGripHitSize == resizeGripHitSize &&
+        _translucent == translucent &&
         _useHostDragHandles == editor.widget.useHostDragHandles) {
       return cached;
     }
@@ -3137,6 +3287,8 @@ class _NodeSlot {
     _hasDoubleTap = hasDoubleTap;
     _hasSecondaryTap = hasSecondaryTap;
     _resizeGripColor = resizeGripColor;
+    _resizeGripHitSize = resizeGripHitSize;
+    _translucent = translucent;
     _useHostDragHandles = editor.widget.useHostDragHandles;
     _draggingCursor = draggingCursor;
 
@@ -3152,6 +3304,8 @@ class _NodeSlot {
         connectedPorts: connected,
         useHostDragHandles: editor.widget.useHostDragHandles,
         resizeGripColor: resizeGripColor,
+        resizeGripHitSize: resizeGripHitSize,
+        passthrough: translucent,
         onContentSized: _onContentSized,
         onTap: _onTap,
         onDoubleTap: hasDoubleTap ? _onDoubleTap : null,

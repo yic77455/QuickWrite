@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/word_count_floating_mode.dart';
 import 'package:quick_write/core/models/quick_phrase.dart';
 import 'package:quick_write/core/models/text_replacement_rule.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 
 /// 应用全局设置模型类
 /// 
@@ -391,9 +392,11 @@ class AppSettings {
 
   /// 移动端默认设置常量
   ///
-  /// 与桌面端的差异仅在大纲编辑器左右边距：移动端大纲编辑器自带左侧留白，
-  /// 右侧为贴边显示的行尾竖条，无需额外的左右边距，故默认值为 0
-  static const AppSettings mobileDefaults = AppSettings(outlineHorizontalMargin: 0.0);
+  /// 大纲编辑器左右边距为 0，图谱导航默认关闭
+  static const AppSettings mobileDefaults = AppSettings(
+    outlineHorizontalMargin: 0.0,
+    settingGraphMinimapEnabled: false,
+  );
 
 
   // ================= 构造函数 =================
@@ -595,7 +598,9 @@ class AppSettings {
 
       // 设定图谱设置（编辑器）
       settingGraphMinimapEnabled: settingGraphLayoutJson['minimapEnabled'] as bool? ??
-          defaults.settingGraphMinimapEnabled,
+          (PlatformCapabilities.isMobile
+              ? mobileDefaults.settingGraphMinimapEnabled
+              : defaults.settingGraphMinimapEnabled),
       settingGraphShowGrid:
           settingGraphLayoutJson['showGrid'] as bool? ?? defaults.settingGraphShowGrid,
       settingGraphSnapToGrid: settingGraphLayoutJson['snapToGrid'] as bool? ??

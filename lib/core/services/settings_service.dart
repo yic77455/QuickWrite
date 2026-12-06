@@ -1200,7 +1200,7 @@ class SettingsService extends ChangeNotifier {
       mindMapBottomHintEnabled: AppSettings.defaults.mindMapBottomHintEnabled,
       mindMapRootColorHex: null,
       mindMapColorScheme: AppSettings.defaults.mindMapColorScheme,
-      settingGraphMinimapEnabled: AppSettings.defaults.settingGraphMinimapEnabled,
+      settingGraphMinimapEnabled: _platformDefaults.settingGraphMinimapEnabled,
       settingGraphShowGrid: AppSettings.defaults.settingGraphShowGrid,
       settingGraphSnapToGrid: AppSettings.defaults.settingGraphSnapToGrid,
       settingGraphConnectionStyle: AppSettings.defaults.settingGraphConnectionStyle,

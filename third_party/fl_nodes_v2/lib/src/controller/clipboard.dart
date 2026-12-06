@@ -60,6 +60,9 @@ class NodeEditorClipboard {
   GraphFragment? _buffer;
   int _pasteCount = 0;
 
+  /// 剪贴板内容变化通知，供宿主展示粘贴入口
+  final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
   /// What was last copied, or null if nothing has been.
   GraphFragment? get buffer => _buffer;
 
@@ -93,6 +96,7 @@ class NodeEditorClipboard {
     }
     _buffer = fragment;
     _pasteCount = 0;
+    changes.value++;
     _writeSystem(fragment);
     return true;
   }
@@ -162,6 +166,7 @@ class NodeEditorClipboard {
     }
     _buffer = fragment;
     _pasteCount = 0;
+    changes.value++;
     return _paste(fragment, scenePosition: scenePosition, step: ++_pasteCount);
   }
 
@@ -169,6 +174,7 @@ class NodeEditorClipboard {
   void clear() {
     _buffer = null;
     _pasteCount = 0;
+    changes.value++;
   }
 
   // ---------------------------------------------------------------- copying

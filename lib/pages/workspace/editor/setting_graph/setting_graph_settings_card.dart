@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/app_settings.dart';
 import 'package:quick_write/core/services/settings_service.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
 import 'package:quick_write/shared/widgets/segmented_control.dart';
 import 'package:quick_write/shared/widgets/settings_card.dart';
@@ -121,16 +122,19 @@ class SettingGraphSettingsCard extends StatelessWidget {
               value: settings.settingGraphShowArrows,
               onChanged: settings.updateSettingGraphShowArrows,
             ),
-            SettingsCard.divider(context),
-            SettingsCard.groupLabel(context, '提示'),
-            const SizedBox(height: SettingsCard.labelSpacing),
-            _buildSwitchRow(
-              context,
-              icon: Icons.info_outline_rounded,
-              label: '底部提示',
-              value: settings.settingGraphBottomHintEnabled,
-              onChanged: settings.updateSettingGraphBottomHintEnabled,
-            ),
+            // 移动端不显示底部提示，对应设置项一并隐藏
+            if (!PlatformCapabilities.isMobile) ...[
+              SettingsCard.divider(context),
+              SettingsCard.groupLabel(context, '提示'),
+              const SizedBox(height: SettingsCard.labelSpacing),
+              _buildSwitchRow(
+                context,
+                icon: Icons.info_outline_rounded,
+                label: '底部提示',
+                value: settings.settingGraphBottomHintEnabled,
+                onChanged: settings.updateSettingGraphBottomHintEnabled,
+              ),
+            ],
           ],
         );
       },

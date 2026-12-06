@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -320,6 +321,10 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 导图选中主题的变更通知（供移动端快捷操作栏监听）
   final ValueNotifier<int> _mindMapRevision = ValueNotifier(0);
 
+  /// 移动端底部胶囊与二级面板展开状态，供画布浮层避让
+  final ValueNotifier<bool> _mobileBottomCapsuleVisible = ValueNotifier(false);
+  final ValueNotifier<bool> _mobileSecondaryPanelVisible = ValueNotifier(false);
+
   /// Ctrl/Cmd+A 全选状态：0=未全选，1=已全选主题，2=已全选文档
   int _selectAllLevel = 0;
 
@@ -610,6 +615,8 @@ class OutlineEditorState extends State<OutlineEditor>
     _scrollController.dispose();
     _batchRevision.dispose();
     _mindMapRevision.dispose();
+    _mobileBottomCapsuleVisible.dispose();
+    _mobileSecondaryPanelVisible.dispose();
     _reorderPointerPosition.dispose();
     super.dispose();
   }
@@ -4183,6 +4190,9 @@ class OutlineEditorState extends State<OutlineEditor>
     noteEditingActive: _noteEditingNodeId != null,
     editingNodeId: _mindMapEditingNodeId,
     onExitEdit: _exitMindMapEdit,
+    onPaste: widget.readOnly ? null : () => unawaited(_pasteMindMapNodes()),
+    bottomCapsuleVisible: _mobileBottomCapsuleVisible,
+    secondaryPanelVisible: _mobileSecondaryPanelVisible,
   );
 
   /// 节点图片的绝对路径（空字符串表示没有图片）
@@ -6245,6 +6255,24 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 导图选中主题的变更通知
   Listenable get mindMapRevision => _mindMapRevision;
 
+  /// 移动端底部胶囊是否显示
+  ValueListenable<bool> get mobileBottomCapsuleVisible =>
+      _mobileBottomCapsuleVisible;
+
+  /// 移动端二级面板是否展开
+  ValueListenable<bool> get mobileSecondaryPanelVisible =>
+      _mobileSecondaryPanelVisible;
+
+  void setMobileBottomCapsuleVisible(bool value) {
+    if (_mobileBottomCapsuleVisible.value == value) return;
+    _mobileBottomCapsuleVisible.value = value;
+  }
+
+  void setMobileSecondaryPanelVisible(bool value) {
+    if (_mobileSecondaryPanelVisible.value == value) return;
+    _mobileSecondaryPanelVisible.value = value;
+  }
+
   /// 导图选中主题的数量
   int get mindMapSelectionCount => _mindMapSelectedIds.length;
 
@@ -6657,6 +6685,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 复制导图选中主题（包含全部子主题）
   void _copyMindMapNodes() {
     _writeNodesToClipboard(_getSelectedFlatNodesWithDescendants(ids: _mindMapSelectedIds));
+    ClipboardStateCache.markMindMapNodesCopied();
   }
 
   /// 剪切导图选中主题：复制后删除
@@ -6664,6 +6693,7 @@ class OutlineEditorState extends State<OutlineEditor>
     final selectedNodes = _getSelectedFlatNodesWithDescendants(ids: _mindMapSelectedIds);
     if (selectedNodes.isEmpty) return;
     _writeNodesToClipboard(selectedNodes);
+    ClipboardStateCache.markMindMapNodesCopied();
     _deleteSelectedNodes(targetIds: _mindMapSelectedIds, mindMap: true);
   }
 

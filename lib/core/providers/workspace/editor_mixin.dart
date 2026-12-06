@@ -2376,6 +2376,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
   }
 
+  /// 通知图谱选区变化，供移动端快捷栏刷新
+  void notifySettingGraphSelectionChanged() => notifyListeners();
+
   /// 通知字数统计更新
   ///
   /// 当编辑器内容变化时调用，通过 [wordCountNotifier] 局部通知底部状态栏

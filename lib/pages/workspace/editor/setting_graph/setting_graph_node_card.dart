@@ -289,9 +289,10 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final Color? customColor = settingGraphNodeCardColor(widget.node);
     final double opacity = settingGraphNodeOpacity(widget.node);
     final bool isMobile = PlatformCapabilities.isMobile;
-    final bool isTextCard = type == SettingGraphNodeType.text;
-    // 移动端只从标题区拖动；桌面文本卡片从标题与底部来源区拖动，其余整卡可拖
-    final bool limitedDragZones = isMobile || isTextCard;
+    // 移动端只从标题区拖动；桌面端整卡可拖
+    final bool limitedDragZones = isMobile;
+    // 移动端隐藏标题栏时拖动柄浮在卡片上，不占内容高度
+    final bool overlayDragGrip = isMobile && chromeHidden;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -341,9 +342,6 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 sourceLabel,
                 cardStyle,
               );
-              if (isTextCard && !isMobile) {
-                footer = NodeDragHandle(child: footer);
-              }
             }
             if (widget.onContentDoubleTap != null) {
               body = Listener(
@@ -353,11 +351,17 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 child: body,
               );
             }
+            // 移动端未选中时内容区与背景都让出命中，手势穿透给画布
+            final bool passThrough = isMobile && !widget.state.isSelected;
+            if (passThrough) body = IgnorePointer(child: body);
+            if (passThrough && footer != null) {
+              footer = IgnorePointer(child: footer);
+            }
 
-            return AnimatedContainer(
+            // 背景单独成层：未选中时忽略命中，避免卡片底色挡住画布手势
+            final Widget surface = AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               curve: Curves.easeOut,
-              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: cardColor,
                 borderRadius: BorderRadius.circular(12),
@@ -373,19 +377,44 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                   ),
                 ],
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (header != null) ...[
-                    header,
-                    _buildDividerLine(cardColor, cardStyle),
-                  ] else if (limitedDragZones && title == null)
-                    NodeDragHandle(child: _buildDragGrip(cardContext)),
-                  ?title,
-                  Expanded(child: body),
-                  ?footer,
-                ],
-              ),
+            );
+
+            return Stack(
+              clipBehavior: Clip.none,
+              fit: StackFit.expand,
+              children: [
+                IgnorePointer(ignoring: passThrough, child: surface),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (header != null) ...[
+                        header,
+                        _buildDividerLine(cardColor, cardStyle),
+                      ] else if (limitedDragZones &&
+                          title == null &&
+                          !overlayDragGrip)
+                        NodeDragHandle(child: _buildDragGrip(cardContext)),
+                      ?title,
+                      Expanded(child: body),
+                      ?footer,
+                    ],
+                  ),
+                ),
+                if (overlayDragGrip)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: Opacity(
+                      opacity: widget.state.isSelected ? 1 : 0,
+                      child: NodeDragHandle(
+                        child: _buildDragGrip(cardContext),
+                      ),
+                    ),
+                  ),
+              ],
             );
           },
         );
@@ -906,20 +935,24 @@ class _HoverScrollbarState extends State<_HoverScrollbar> {
             );
           }
         },
-        child: Scrollbar(
-          controller: widget.controller,
-          thumbVisibility: _hovered && _canScroll,
-          thickness: 5,
-          radius: const Radius.circular(3),
-          // 屏蔽桌面端自动附带的滚动条，只保留这里的悬停滚动条
-          child: ScrollConfiguration(
-            behavior: CleanEditorScrollBehavior(),
-            child: NotificationListener<ScrollMetricsNotification>(
-              onNotification: (_) {
-                _scheduleCheck();
-                return false;
-              },
-              child: widget.child,
+        // 不继承系统安全区，避免滚动条轨道上下留出空白
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero),
+          child: Scrollbar(
+            controller: widget.controller,
+            thumbVisibility: _hovered && _canScroll,
+            thickness: 5,
+            radius: const Radius.circular(3),
+            // 屏蔽桌面端自动附带的滚动条，只保留这里的悬停滚动条
+            child: ScrollConfiguration(
+              behavior: CleanEditorScrollBehavior(),
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  _scheduleCheck();
+                  return false;
+                },
+                child: widget.child,
+              ),
             ),
           ),
         ),

@@ -86,12 +86,16 @@ class SettingGraphMarkdownPreviewState
       );
     }
 
-    Widget result = GestureDetector(
-      onTapUp: (TapUpDetails details) {
-        widget.onTapSourceOffset?.call(_sourceOffsetAt(details.localPosition));
-      },
-      child: content,
-    );
+    Widget result = content;
+    final ValueChanged<int?>? onTapSourceOffset = widget.onTapSourceOffset;
+    if (onTapSourceOffset != null) {
+      result = GestureDetector(
+        onTapUp: (TapUpDetails details) {
+          onTapSourceOffset(_sourceOffsetAt(details.localPosition));
+        },
+        child: result,
+      );
+    }
 
     if (hasHighlight) {
       // 高亮垫在文字下方，避免半透明色块盖住字形
@@ -127,6 +131,13 @@ class SettingGraphMarkdownPreviewState
       _cachedTheme = theme;
     }
     return result;
+  }
+
+  /// 把预览中的点击位置换算回 Markdown 源码偏移
+  int? sourceOffsetAt(Offset globalPosition) {
+    final RenderBox? root = context.findRenderObject() as RenderBox?;
+    if (root == null || !root.attached) return null;
+    return _sourceOffsetAt(root.globalToLocal(globalPosition));
   }
 
   /// 当前命中在预览中的局部纵坐标，供滚动定位

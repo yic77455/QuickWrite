@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_search.dart';
@@ -34,7 +35,10 @@ class SettingGraphCommentView extends StatefulWidget {
     required this.node,
     required this.controller,
     required this.editRequest,
+    this.isSelected = false,
     this.searchHit,
+    this.onEditBegin,
+    this.onEditEnd,
   });
 
   final GraphNode node;
@@ -43,8 +47,15 @@ class SettingGraphCommentView extends StatefulWidget {
   /// 编辑器发出的编辑请求
   final SettingGraphCommentEditRequest editRequest;
 
+  /// 是否为当前选中的注释
+  final bool isSelected;
+
   /// 查找或全文搜索命中，用于高亮关键词
   final SettingGraphSearchHit? searchHit;
+
+  /// 编辑状态变化回调，供宿主切换底部工具栏
+  final VoidCallback? onEditBegin;
+  final VoidCallback? onEditEnd;
 
   @override
   State<SettingGraphCommentView> createState() =>
@@ -110,6 +121,8 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
   bool _isEditing = false;
   DateTime? _lastTapAt;
+  Offset? _pressPosition;
+  bool _focusGuard = false;
 
   @override
   void initState() {
@@ -129,7 +142,10 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
   @override
   void dispose() {
-    if (_focusNode.hasFocus) widget.controller.endCommentEdit();
+    if (_focusNode.hasFocus) {
+      widget.controller.endCommentEdit();
+      widget.onEditEnd?.call();
+    }
     widget.editRequest.removeListener(_handleEditRequest);
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
@@ -139,8 +155,13 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
   void _handleFocusChanged() {
     if (_focusNode.hasFocus || !_isEditing) return;
+    if (_focusGuard) {
+      _focusNode.requestFocus();
+      return;
+    }
     setState(() => _isEditing = false);
     widget.controller.endCommentEdit();
+    widget.onEditEnd?.call();
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -174,7 +195,21 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
     widget.controller.setCommentText(widget.node.id, _textController.text);
   }
 
+  void _handlePointerDown(PointerDownEvent event) {
+    _pressPosition = event.localPosition;
+  }
+
   void _handlePointerUp(PointerUpEvent event) {
+    final Offset? press = _pressPosition;
+    _pressPosition = null;
+    final bool moved = press != null &&
+        (event.localPosition - press).distance > kTouchSlop;
+    // 移动端选中后单击才进入编辑，拖动不进入
+    if (PlatformCapabilities.isMobile && widget.isSelected && !moved) {
+      _startEdit();
+      return;
+    }
+    if (moved) return;
     final DateTime now = DateTime.now();
     final DateTime? last = _lastTapAt;
     if (last != null && now.difference(last) <= kDoubleTapTimeout) {
@@ -193,13 +228,21 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
   void _startEdit() {
     if (_isEditing) return;
+    _focusGuard = true;
     setState(() => _isEditing = true);
+    widget.onEditBegin?.call();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _focusNode.requestFocus();
       _textController.selection = TextSelection.collapsed(
         offset: _textController.text.length,
       );
+      // 节点点按会在手势结束时抢回画布焦点，稍后补一次以保住输入框焦点
+      Future<void>.delayed(const Duration(milliseconds: 80), () {
+        if (!mounted) return;
+        if (_isEditing && !_focusNode.hasFocus) _focusNode.requestFocus();
+        _focusGuard = false;
+      });
     });
   }
 
@@ -210,24 +253,30 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
         ? _CommentPalette.forCanvas(NodeEditorScope.of(context).theme.background)
         : _CommentPalette.forColor(customColor);
 
-    Widget comment = NodeDragHandle(
-      child: Material(
-        color: palette.fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_radius),
-          side: BorderSide(color: palette.edge),
-        ),
-        child: Padding(
-          padding: _padding,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: _minHeight),
-            child: _isEditing
-                ? _buildField(context, palette)
-                : _buildText(context, palette),
-          ),
+    Widget content = Material(
+      color: palette.fill,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_radius),
+        side: BorderSide(color: palette.edge),
+      ),
+      child: Padding(
+        padding: _padding,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: _minHeight),
+          child: _isEditing
+              ? _buildField(context, palette)
+              : _buildText(context, palette),
         ),
       ),
     );
+    // 移动端未选中时内容不响应点击，第一下点击用于选中注释
+    if (PlatformCapabilities.isMobile && !widget.isSelected) {
+      content = IgnorePointer(child: content);
+    }
+    // 移动端未选中时整块让位给画布拖动，选中后才可移动与编辑
+    Widget comment = PlatformCapabilities.isMobile && !widget.isSelected
+        ? content
+        : NodeDragHandle(child: content);
     final double opacity = settingGraphNodeOpacity(widget.node);
     if (opacity < 1) comment = Opacity(opacity: opacity, child: comment);
     return comment;
@@ -267,6 +316,7 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
 
     return Listener(
       behavior: HitTestBehavior.opaque,
+      onPointerDown: _handlePointerDown,
       onPointerUp: _handlePointerUp,
       child: child,
     );

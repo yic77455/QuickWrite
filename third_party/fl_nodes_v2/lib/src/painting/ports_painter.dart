@@ -38,6 +38,7 @@ class PortsPainter extends CustomPainter {
     required this.coversOf,
     this.hovered,
     this.highlighted,
+    this.selected,
     this.lifted,
   });
 
@@ -68,6 +69,9 @@ class PortsPainter extends CustomPainter {
   /// The handle under the pointer, and the one a dragged wire would land on.
   final PortRef? hovered;
   final PortRef? highlighted;
+
+  /// 被宿主选中的锚点，与悬停、连线目标同样放大绘制。
+  final PortRef? selected;
 
   /// The nodes a [GraphEmphasis] has lifted above the focus scrim, or null
   /// when nothing is focused.
@@ -114,7 +118,7 @@ class PortsPainter extends CustomPainter {
         final centre = NodeGeometry.portPosition(node, port, nodeSize);
         final base = port.color ?? theme.portColor;
         final ref = PortRef(node.id, port.id);
-        if (ref == hovered || ref == highlighted) {
+        if (ref == hovered || ref == highlighted || ref == selected) {
           active.add((centre, theme.shapeOf(port.kind), covers));
           continue;
         }
@@ -182,6 +186,7 @@ class PortsPainter extends CustomPainter {
       oldDelegate.theme != theme ||
       oldDelegate.hovered != hovered ||
       oldDelegate.highlighted != highlighted ||
+      oldDelegate.selected != selected ||
       oldDelegate.selectionRevision != selectionRevision ||
       !identical(oldDelegate.connectedPorts, connectedPorts) ||
       !identical(oldDelegate.lifted, lifted);

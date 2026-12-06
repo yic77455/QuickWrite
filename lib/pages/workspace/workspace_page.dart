@@ -26,6 +26,8 @@ import 'widgets/cloud_sync_status_icon.dart';
 import 'widgets/mobile_workspace_app_bar.dart';
 import 'widgets/mobile_quick_input_bar.dart';
 import 'widgets/mobile_outline_toolbar.dart';
+import 'widgets/mobile_setting_graph_toolbar.dart';
+import 'widgets/mobile_setting_graph_quick_input_bar.dart';
 import 'widgets/mobile_edge_swipe_hint.dart';
 
 /// 工作台页面
@@ -634,6 +636,12 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
                           constraints: BoxConstraints(maxHeight: barsMaxHeight),
                           child: const MobileOutlineToolbar(),
                         ),
+
+                        // 设定图谱文本编辑快捷输入栏（编辑卡片文本时显示）
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: barsMaxHeight),
+                          child: const MobileSettingGraphQuickInputBar(),
+                        ),
                       ],
                     );
                   },
@@ -716,7 +724,26 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
       ),
       // 裁剪子组件，确保圆角生效
       clipBehavior: Clip.antiAlias,
-      child: EditorContainer(hideTabBar: hideTabBar),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(child: EditorContainer(hideTabBar: hideTabBar)),
+          // 非输入态胶囊叠在编辑器上方，不占用底部输入栏空间
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                MobileOutlineToolbar(overlay: true),
+                MobileSettingGraphToolbar(),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
