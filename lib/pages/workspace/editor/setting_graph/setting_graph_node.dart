@@ -1,12 +1,11 @@
 import 'dart:math' as math;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
-import 'package:markdown/markdown.dart' as md;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
-import 'package:quick_write/shared/widgets/markdown_extensions.dart';
+import 'package:quick_write/shared/markdown/markdown_parser.dart';
 
 /// 设定图谱节点类型
 enum SettingGraphNodeType {
@@ -240,13 +239,11 @@ String settingGraphEscapeMarkdown(String text) {
 /// 取 Markdown 的纯文本投影，供搜索与来源定位使用
 String settingGraphMarkdownToPlainText(String markdown) {
   if (markdown.trim().isEmpty) return '';
-  final List<md.Node> nodes = md.Document(
-    extensionSet: markdownExtensionSet,
-  ).parse(markdown);
+  final nodes = parseQwMarkdown(markdown);
   final StringBuffer buffer = StringBuffer();
-  for (final md.Node node in nodes) {
+  for (final node in nodes) {
     if (buffer.isNotEmpty) buffer.write('\n');
-    buffer.write(node.textContent);
+    buffer.write(restoreMarkdownFullWidthSpaces(node.textContent));
   }
   return buffer.toString();
 }
@@ -443,7 +440,10 @@ Color settingGraphCardAccent(SettingGraphNodeType type, Color? customColor) {
       high = mid;
     }
   }
-  return hsl.withSaturation(saturation).withLightness((low + high) / 2).toColor();
+  return hsl
+      .withSaturation(saturation)
+      .withLightness((low + high) / 2)
+      .toColor();
 }
 
 /// 卡片预设底色：低饱和浅色，适合作为背景承载正文
@@ -470,7 +470,7 @@ const List<String> settingGraphGroupColorNames = [
 
 /// 添加锚点时可选的边
 const List<({String label, PortSide side, IconData icon})>
-    settingGraphPortSideOptions = [
+settingGraphPortSideOptions = [
   (label: '上方', side: PortSide.top, icon: MaterialIcons.swipe_up_alt),
   (label: '下方', side: PortSide.bottom, icon: MaterialIcons.swipe_down_alt),
   (label: '左侧', side: PortSide.left, icon: MaterialIcons.swipe_left_alt),

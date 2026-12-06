@@ -65,8 +65,8 @@ dependencies:
   win32: ^5.15.0  # 调用 Windows 原生剪贴板接口，实现大纲富文本复制粘贴
   custom_mouse_cursor: ^1.1.3  # 自定义系统鼠标光标，Windows 端系统 grab 光标不可用，改用图标生成抓取光标
   fl_nodes_v2: ^1.5.0  # 设定图谱画布：节点、连线、缩放等
-  flutter_markdown_plus: ^1.0.12  # 文本卡片 Markdown 预览
-  markdown: ^7.3.1  # Markdown 解析与行内语法扩展
+  dart_markdown: ^3.1.7  # CommonMark / GFM 解析，AST 带源码位置
+  flutter_math_fork: ^0.7.4
 
 dev_dependencies:
   flutter_test:
