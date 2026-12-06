@@ -108,6 +108,8 @@ class PortsPainter extends CustomPainter {
       if (focus != null && focus.isNotEmpty && !focus.contains(node.id)) {
         continue;
       }
+      // 锁定节点不绘制锚点
+      if (!node.draggable) continue;
       if (node.ports.isEmpty) continue;
       final covers = coversOf(node);
       final into = covers.isEmpty ? batched : _Handles();

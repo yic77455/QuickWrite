@@ -317,6 +317,7 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
           isSelected: chromeHidden,
           onPressed: state.toggleSelectedNodeChrome,
         ),
+        _buildLockButton(state),
       ],
       right: [
         _buildActionButton(
@@ -369,6 +370,7 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
           _GraphToolbarPanel.cardOpacity,
           panel,
         ),
+        _buildLockButton(state),
       ],
       right: [
         _buildActionButton(
@@ -732,6 +734,15 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
       tooltip: tooltip,
       isSelected: current == entry,
       onTap: () => _togglePanel(entry),
+    );
+  }
+
+  /// 锁定选中卡片
+  Widget _buildLockButton(SettingGraphEditorState state) {
+    return _buildActionButton(
+      icon: Icons.lock_outline_rounded,
+      tooltip: '锁定',
+      onPressed: state.lockSelectedNodes,
     );
   }
 

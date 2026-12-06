@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/utils/clean_scroll.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'setting_graph_text_editor.dart';
 
@@ -50,6 +51,7 @@ class _SettingGraphEditDialogContentState
 
   late final TextEditingController _controller;
   final FocusNode _focusNode = FocusNode(debugLabel: 'SettingGraphEditDialog');
+  final ScrollController _scrollController = ScrollController();
   final SettingGraphTextUndoManager _undoManager =
       SettingGraphTextUndoManager();
   late SettingGraphTextSnapshot _snapshot;
@@ -73,6 +75,7 @@ class _SettingGraphEditDialogContentState
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _focusNode.dispose();
     _controller.removeListener(_handleControllerChanged);
     _controller.dispose();
@@ -148,23 +151,48 @@ class _SettingGraphEditDialogContentState
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: SettingGraphEditField(
-              controller: _controller,
-              focusNode: _focusNode,
-              textColor: colorScheme.onSurface,
-              hintColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-              expands: true,
-              autofocus: true,
-              hintText: widget.hintText,
-              onChanged: _handleTextChanged,
+      // 右侧只留出滚动条区域，文本宽度与无滚动条时一致
+      padding: const EdgeInsets.fromLTRB(20, 4, 4, 20),
+      child: MediaQuery(
+        // 不继承安全区，滚动条轨道才能贴满上下
+        data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero),
+        child: Scrollbar(
+          controller: _scrollController,
+          thickness: 5,
+          radius: const Radius.circular(3),
+          // 屏蔽输入框自带的滚动条与边界发光，只保留这里的滚动条
+          child: ScrollConfiguration(
+            behavior: CleanEditorScrollBehavior(),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: SettingGraphEditField(
+                    controller: _controller,
+                    focusNode: _focusNode,
+                    scrollController: _scrollController,
+                    textColor: colorScheme.onSurface,
+                    hintColor: colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.5,
+                    ),
+                    expands: true,
+                    autofocus: true,
+                    hintText: widget.hintText,
+                    onChanged: _handleTextChanged,
+                  ),
+                ),
+                // 独立命中区，避免滚动条手势被输入框抢走
+                const SizedBox(
+                  width: 16,
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    child: SizedBox.expand(),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

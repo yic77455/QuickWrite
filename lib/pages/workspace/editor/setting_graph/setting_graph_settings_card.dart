@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/app_settings.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
@@ -110,7 +111,7 @@ class SettingGraphSettingsCard extends StatelessWidget {
               const SizedBox(height: SettingsCard.labelSpacing),
               _buildSwitchRow(
                 context,
-                icon: Icons.open_in_full_rounded,
+                icon: MaterialIcons.edit_square,
                 label: '在弹窗中编辑',
                 value: settings.settingGraphEditInDialog,
                 onChanged: settings.updateSettingGraphEditInDialog,

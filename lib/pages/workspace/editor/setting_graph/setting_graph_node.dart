@@ -327,6 +327,20 @@ double? settingGraphNodeImageAspectRatio(GraphNode node) =>
 String settingGraphNodeSourceLabel(GraphNode node) =>
     node.fieldOr('sourceLabel', '');
 
+/// 卡片是否已锁定
+bool settingGraphNodeLocked(GraphNode node) => node.fieldOr('locked', false);
+
+/// 设置卡片锁定状态
+GraphNode settingGraphNodeWithLocked(GraphNode node, bool locked) {
+  final Map<String, Object?> data = Map<String, Object?>.of(node.data);
+  if (locked) {
+    data['locked'] = true;
+  } else {
+    data.remove('locked');
+  }
+  return node.copyWith(data: data, draggable: !locked, selectable: !locked);
+}
+
 /// 卡片是否隐藏了标题栏与底部来源栏
 bool settingGraphNodeChromeHidden(GraphNode node) =>
     node.fieldOr('chromeHidden', false);

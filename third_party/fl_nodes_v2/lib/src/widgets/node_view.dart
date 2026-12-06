@@ -469,6 +469,8 @@ class _NodeViewState extends State<NodeView> {
     GraphNode node,
     NodeRenderState state,
   ) {
+    // 锁定节点手势穿透给画布
+    final bool locked = !node.draggable && !node.selectable;
     // Host drag handles own the gesture; otherwise the whole card is the pan
     // area and the handlers decide from where the press landed.
     final pans = (node.draggable || _resizable) && !widget.useHostDragHandles;
@@ -534,8 +536,8 @@ class _NodeViewState extends State<NodeView> {
         // touch slop.
         dragStartBehavior: DragStartBehavior.down,
         supportedDevices: canvasDragDevices,
-        onTap: _handleTap,
-        onSecondaryTapUp: widget.onSecondaryTap == null
+        onTap: locked ? null : _handleTap,
+        onSecondaryTapUp: widget.onSecondaryTap == null || locked
             ? null
             : (details) => widget.onSecondaryTap!(details.globalPosition),
         onPanStart: pans ? _handlePanStart : null,

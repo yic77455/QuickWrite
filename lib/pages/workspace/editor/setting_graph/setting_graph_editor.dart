@@ -1343,6 +1343,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 使用项目右键菜单展示图谱的全部菜单项
   void _showContextMenu(NodeMenuTarget target, Offset position) {
+    // 锁定卡片不弹出节点菜单
+    if (target is NodeMenuNodeTarget && settingGraphNodeLocked(target.node)) {
+      return;
+    }
     // 在编组框内部右键时使用编组菜单，画布右键取消选择
     NodeMenuTarget effectiveTarget = target;
     if (target is NodeMenuCanvasTarget) {
@@ -1597,7 +1601,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   ) {
     final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
     return [
-      // 编组与锚点同组，卡片外观设置另起一组
+      // 编组、锚点与锁定同组，卡片外观设置另起一组
       if (byId[NodeMenuEntryId.group] != null)
         _toContextItem(byId[NodeMenuEntryId.group]!),
       _toContextItem(
@@ -1613,6 +1617,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           ],
         ),
       ),
+      _nodeLockMenuItem(node),
       const ContextMenuItem.divider(),
       _nodeColorMenuItem(node),
       // 注释不支持卡片风格
@@ -1700,6 +1705,54 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         ),
       ],
     );
+  }
+
+  /// 锁定选中卡片
+  ContextMenuItem _nodeLockMenuItem(GraphNode node) {
+    return ContextMenuItem(
+      labelText: '锁定',
+      icon: Icons.lock_outline_rounded,
+      onTap: () {
+        final Set<String> ids = _controller.selection.nodeIds.contains(node.id)
+            ? {..._controller.selection.nodeIds}
+            : <String>{node.id};
+        _setNodesLocked(ids, true);
+      },
+    );
+  }
+
+  /// 设置锁定状态，锁定后移出选区
+  void _setNodesLocked(Iterable<String> ids, bool locked) {
+    final List<String> targets = [
+      for (final String id in ids)
+        if (_controller.graph.nodes[id] case final GraphNode node
+            when settingGraphNodeLocked(node) != locked)
+          id,
+    ];
+    if (targets.isEmpty) return;
+
+    if (locked) {
+      _endNodeEdit();
+      _endCommentEdit();
+    }
+    _controller.history.beginTransaction();
+    for (final String id in targets) {
+      _controller.updateNode(
+        id,
+        (node) => settingGraphNodeWithLocked(node, locked),
+      );
+    }
+    _controller.history.commitTransaction();
+
+    if (locked) {
+      _batchSelectedIds.removeWhere(targets.contains);
+      _controller.selection.selectNodes([
+        for (final String id in _controller.selection.nodeIds)
+          if (!targets.contains(id)) id,
+      ]);
+      _notifySelectionChanged();
+    }
+    if (mounted) setState(() {});
   }
 
   void _setNodeCardColor(String nodeId, Color? color) {
@@ -1991,6 +2044,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   // ================= 快捷键 =================
 
+  /// Ctrl/Cmd+L 锁定选中卡片，卡片内输入时不触发
+  void _handleLockShortcut() {
+    if (_isEditingText) return;
+    lockSelectedNodes();
+  }
+
   /// 画布快捷键：空格编辑注释，H 显隐卡片标题与底部区，Alt+方向键添加锚点
   KeyEventResult _handleGraphKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -2247,6 +2306,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       selectedCards.isNotEmpty &&
       selectedCards.every(settingGraphNodeChromeHidden);
 
+  /// 锁定选中节点
+  void lockSelectedNodes() {
+    final List<GraphNode> nodes = selectedNodes;
+    if (nodes.isEmpty) return;
+    _setNodesLocked(nodes.map((node) => node.id), true);
+  }
+
   /// 切换选中卡片的标题栏与底部区域
   bool toggleSelectedNodeChrome() => _toggleSelectedNodeChrome();
 
@@ -2402,6 +2468,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         const SingleActivator(LogicalKeyboardKey.keyS, control: true):
             _handleSave,
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _handleSave,
+        const SingleActivator(LogicalKeyboardKey.keyL, control: true):
+            _handleLockShortcut,
+        const SingleActivator(LogicalKeyboardKey.keyL, meta: true):
+            _handleLockShortcut,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
           context.read<WorkspaceProvider>().openFindReplace();
         },
@@ -2770,7 +2840,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       builder: (context, hit, _) => SettingGraphNodeCard(
         node: node,
         state: state,
-        editable: !_isBatchSelectionMode,
+        editable: !_isBatchSelectionMode && !settingGraphNodeLocked(node),
         imageFilePath: imagePath,
         sourcePreview: _sourcePreviews[node.id],
         searchHit: hit?.nodeId == node.id ? hit : null,
@@ -2799,6 +2869,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
             PlatformCapabilities.isMobile &&
             SettingsService.instance.settingGraphEditInDialog,
         onEditInDialog: () => unawaited(_openTextEditDialog(node)),
+        onUnlock: () => _setNodesLocked(<String>[node.id], false),
       ),
     );
   }
@@ -2810,8 +2881,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         node: node,
         controller: _controller,
         editRequest: _commentEditRequest,
-        editable: !_isBatchSelectionMode,
+        editable: !_isBatchSelectionMode && !settingGraphNodeLocked(node),
         isSelected: state.isSelected,
+        isHovered: state.isHovered,
         searchHit: hit?.nodeId == node.id ? hit : null,
         onEditBegin: () => _beginCommentEdit(node.id),
         onEditEnd: _endCommentEdit,
@@ -2819,6 +2891,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
             PlatformCapabilities.isMobile &&
             SettingsService.instance.settingGraphEditInDialog,
         onEditInDialog: () => unawaited(_openCommentEditDialog(node)),
+        onUnlock: () => _setNodesLocked(<String>[node.id], false),
       ),
     );
   }

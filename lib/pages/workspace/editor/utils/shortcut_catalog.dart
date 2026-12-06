@@ -178,6 +178,7 @@ const List<ShortcutGroup> settingGraphShortcutGroups = [
     entries: [
       ShortcutEntry(description: '编组选中节点', keys: 'Ctrl+G'),
       ShortcutEntry(description: '编辑选中的注释', keys: '空格'),
+      ShortcutEntry(description: '锁定卡片', keys: 'Ctrl+L'),
       ShortcutEntry(description: '显示/隐藏标题与底部区', keys: 'H'),
       ShortcutEntry(description: '在对应方向添加锚点', keys: 'Alt+↑/↓/←/→'),
       ShortcutEntry(description: '删除节点或连线', keys: 'Delete / X'),

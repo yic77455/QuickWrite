@@ -41,4 +41,5 @@ class MaterialIcons {
   static const IconData conversion_path = IconData(0xf0c1, fontFamily: 'MaterialIconsRounded');
   static const IconData ad_off = IconData(0xf7b2, fontFamily: 'MaterialIconsRounded');
   static const IconData ad = IconData(0xe65a, fontFamily: 'MaterialIconsRounded');
+  static const IconData edit_square = IconData(0xf88d, fontFamily: 'MaterialIconsRounded');
 }

@@ -224,6 +224,8 @@ class NodeEditorLayout {
       if (lifted.isNotEmpty && !lifted.contains(id)) continue;
       final node = _controller._graph.nodes[id];
       if (node == null) continue;
+      // 锁定节点锚点不可命中
+      if (!node.draggable) continue;
       if (_rank(node, raised, order) < topRank) continue;
       final size = anchorSizeOf(node);
       for (final port in node.ports) {

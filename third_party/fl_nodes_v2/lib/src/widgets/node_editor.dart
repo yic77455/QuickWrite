@@ -775,7 +775,7 @@ class NodeEditorState extends State<NodeEditor>
     }
 
     final node = _nodeAt(scenePoint);
-    if (node == null) return null;
+    if (node == null || !node.draggable) return null;
     return _firstCompatiblePort(node, source);
   }
 
@@ -3157,7 +3157,11 @@ class NodeEditorState extends State<NodeEditor>
   GraphNode? _sketchedNodeAt(Offset scenePoint) {
     if (widget.sketches == null) return null;
     final node = _nodeAt(scenePoint);
-    if (node == null || _slots.containsKey(node.id)) return null;
+    if (node == null ||
+        (!node.draggable && !node.selectable) ||
+        _slots.containsKey(node.id)) {
+      return null;
+    }
     return node;
   }
 
@@ -3309,7 +3313,8 @@ class _NodeSlot {
     final resizeGripColor = editor.widget.resizeGripColor;
     final resizeGripHitSize = editor.widget.resizeGripHitSize;
     final translucent =
-        editor.widget.unselectedNodeTranslucent && !selected;
+        (!node.draggable && !node.selectable) ||
+        (editor.widget.unselectedNodeTranslucent && !selected);
 
     final cached = _view;
     if (cached != null &&
@@ -3374,7 +3379,8 @@ class _NodeSlot {
         // cache already keys on the node, and the registry does not change
         // under a controller.
         resizable:
-            editor._controller.definitions[node.type]?.resizable ?? false,
+            node.draggable &&
+            (editor._controller.definitions[node.type]?.resizable ?? false),
         onResizeStart: _onResizeStart,
         onResizeUpdate: _editor._handleNodeResizeUpdate,
         onResizeEnd: _editor._handleNodeResizeEnd,

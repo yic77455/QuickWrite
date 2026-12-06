@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +14,7 @@ import 'package:quick_write/core/utils/rich_text_controller.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 import 'package:quick_write/shared/widgets/qw_tooltip.dart';
+import 'setting_graph_lock_badge.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_outline_data.dart';
 import 'setting_graph_outline_preview.dart';
@@ -19,6 +23,9 @@ import 'setting_graph_text_editor.dart';
 
 /// 隐藏标题栏时保留的拖动条高度
 const double settingGraphDragGripHeight = 18;
+
+/// 图片右上角颜色缓存
+final Map<String, Color?> _imageLockBackdropCache = <String, Color?>{};
 
 /// 设定图谱节点卡片
 class SettingGraphNodeCard extends StatefulWidget {
@@ -42,6 +49,7 @@ class SettingGraphNodeCard extends StatefulWidget {
     this.editable = true,
     this.editInDialog = false,
     this.onEditInDialog,
+    this.onUnlock,
   });
 
   final GraphNode node;
@@ -78,6 +86,9 @@ class SettingGraphNodeCard extends StatefulWidget {
   /// 请求在弹窗中编辑文本内容
   final VoidCallback? onEditInDialog;
 
+  /// 点击卡片右上角的小锁解除锁定
+  final VoidCallback? onUnlock;
+
   @override
   State<SettingGraphNodeCard> createState() => _SettingGraphNodeCardState();
 }
@@ -111,16 +122,26 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
   DateTime? _lastContentTapAt;
   Offset? _contentPointerDownPosition;
 
+  /// 小锁下方图片区域的颜色
+  Color? _imageLockBackdrop;
+  String? _imageLockBackdropPath;
+
+  /// 移动端点击或拖动画布后临时显示小锁
+  bool _lockBadgeRevealed = false;
+  Timer? _lockBadgeTimer;
+
   @override
   void initState() {
     super.initState();
     _titleFocusNode.addListener(_handleTitleFocusChanged);
     _scheduleScrollToHit();
+    _scheduleImageLockBackdrop();
   }
 
   @override
   void didUpdateWidget(covariant SettingGraphNodeCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _scheduleImageLockBackdrop();
     if (!identical(widget.searchHit, oldWidget.searchHit)) {
       _scheduleScrollToHit();
     }
@@ -206,6 +227,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
 
   @override
   void dispose() {
+    _lockBadgeTimer?.cancel();
     if (_titleFocusNode.hasFocus) widget.onEditEnd?.call();
     _titleFocusNode.removeListener(_handleTitleFocusChanged);
     _titleController.dispose();
@@ -318,10 +340,11 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     final Color? customColor = settingGraphNodeCardColor(widget.node);
     final double opacity = settingGraphNodeOpacity(widget.node);
     final bool isMobile = PlatformCapabilities.isMobile;
+    final bool locked = settingGraphNodeLocked(widget.node);
     // 移动端只从标题区拖动；桌面端整卡可拖
     final bool limitedDragZones = isMobile;
     // 移动端隐藏标题栏时拖动柄浮在卡片上，不占内容高度
-    final bool overlayDragGrip = isMobile && chromeHidden;
+    final bool overlayDragGrip = isMobile && chromeHidden && !locked;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -341,7 +364,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             final Color accent = settingGraphCardAccent(type, customColor);
             final Color borderColor = highlighted
                 ? scheme.primary
-                : widget.state.isHovered
+                : !locked && widget.state.isHovered
                 ? accent.withValues(alpha: 0.55)
                 : customColor != null
                 ? scheme.onSurface.withValues(alpha: 0.1)
@@ -352,12 +375,16 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             Widget? header;
             if (showChrome) {
               header = _buildHeader(cardContext, type, accent);
-              if (limitedDragZones) header = NodeDragHandle(child: header);
+              if (limitedDragZones && !locked) {
+                header = NodeDragHandle(child: header);
+              }
             }
             Widget? title;
             if (showTitleBlock) {
               title = _buildMinimalTitle(cardContext);
-              if (limitedDragZones) title = NodeDragHandle(child: title);
+              if (limitedDragZones && !locked) {
+                title = NodeDragHandle(child: title);
+              }
             }
             Widget? footer;
             if (showChrome && sourceLabel.isNotEmpty) {
@@ -377,7 +404,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                 child: body,
               );
             }
-            // 移动端未选中或批量选择时让出命中，点击穿透给画布切换选中
+            // 移动端未选中、锁定或批量选择时让出命中，点击穿透给画布
             final bool passThrough =
                 isMobile && (!widget.state.isSelected || !widget.editable);
             if (passThrough) body = IgnorePointer(child: body);
@@ -385,7 +412,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               footer = IgnorePointer(child: footer);
             }
 
-            // 背景单独成层：未选中时忽略命中，避免卡片底色挡住画布手势
+            // 背景单独成层：未选中或锁定时忽略命中，避免挡住画布手势
             final Widget surface = AnimatedContainer(
               duration: const Duration(milliseconds: 140),
               curve: Curves.easeOut,
@@ -410,25 +437,41 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
               clipBehavior: Clip.none,
               fit: StackFit.expand,
               children: [
-                IgnorePointer(ignoring: passThrough, child: surface),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (header != null) ...[
-                        header,
-                        _buildDividerLine(cardColor, cardStyle),
-                      ] else if (limitedDragZones &&
-                          title == null &&
-                          !overlayDragGrip)
-                        NodeDragHandle(child: _buildDragGrip(cardContext)),
-                      ?title,
-                      Expanded(child: body),
-                      ?footer,
-                    ],
+                IgnorePointer(
+                  ignoring: passThrough || locked,
+                  child: surface,
+                ),
+                IgnorePointer(
+                  ignoring: locked,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (header != null) ...[
+                          header,
+                          _buildDividerLine(cardColor, cardStyle),
+                        ] else if (limitedDragZones &&
+                            title == null &&
+                            !overlayDragGrip)
+                          NodeDragHandle(child: _buildDragGrip(cardContext)),
+                        ?title,
+                        Expanded(child: body),
+                        ?footer,
+                      ],
+                    ),
                   ),
                 ),
+                if (locked && PlatformCapabilities.isMobile)
+                  Positioned.fill(
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (_) => _revealLockBadge(),
+                      onPointerMove: (_) => _revealLockBadge(),
+                      onPointerUp: (_) => _revealLockBadge(),
+                      onPointerCancel: (_) => _revealLockBadge(),
+                    ),
+                  ),
                 if (overlayDragGrip)
                   Positioned(
                     top: 0,
@@ -441,6 +484,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                       ),
                     ),
                   ),
+                if (locked) _buildLockBadge(_lockIconColor(cardColor)),
               ],
             );
           },
@@ -465,9 +509,76 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         if (opacity < 1) card = Opacity(opacity: opacity, child: card);
 
         Widget result = SizedBox(height: height, child: card);
-        if (!limitedDragZones) result = NodeDragHandle(child: result);
+        if (!limitedDragZones && !locked) {
+          result = NodeDragHandle(child: result);
+        }
         return result;
       },
+    );
+  }
+
+  /// 图片卡片锁定且隐藏标题栏时，采样图片右上角颜色用于小锁反色
+  void _scheduleImageLockBackdrop() {
+    final bool need = settingGraphNodeLocked(widget.node) &&
+        SettingGraphNodeType.fromValue(widget.node.type) ==
+            SettingGraphNodeType.image &&
+        settingGraphNodeChromeHidden(widget.node);
+    final String path = need ? (widget.imageFilePath ?? '') : '';
+    if (path.isEmpty) {
+      _imageLockBackdropPath = null;
+      _imageLockBackdrop = null;
+      return;
+    }
+    if (path == _imageLockBackdropPath) return;
+    _imageLockBackdropPath = path;
+    if (_imageLockBackdropCache.containsKey(path)) {
+      _imageLockBackdrop = _imageLockBackdropCache[path];
+      return;
+    }
+    unawaited(_loadImageLockBackdrop(path));
+  }
+
+  Future<void> _loadImageLockBackdrop(String path) async {
+    final Color? color = await _readImageTopRightColor(path);
+    if (!mounted || _imageLockBackdropPath != path) return;
+    _imageLockBackdropCache[path] = color;
+    setState(() => _imageLockBackdrop = color);
+  }
+
+  /// 小锁颜色，亮底用黑、深底用白
+  Color _lockIconColor(Color cardColor) {
+    final bool overImage = SettingGraphNodeType.fromValue(widget.node.type) ==
+            SettingGraphNodeType.image &&
+        settingGraphNodeChromeHidden(widget.node);
+    final Color background = overImage
+        ? (_imageLockBackdrop ?? cardColor)
+        : cardColor;
+    return background.computeLuminance() > 0.5 ? Colors.black : Colors.white;
+  }
+
+  /// 移动端点击或拖动画布时临时显示小锁，超时自动隐藏
+  void _revealLockBadge() {
+    if (!PlatformCapabilities.isMobile) return;
+    if (!_lockBadgeRevealed) setState(() => _lockBadgeRevealed = true);
+    _lockBadgeTimer?.cancel();
+    _lockBadgeTimer = Timer(settingGraphLockBadgeLinger, () {
+      if (mounted) setState(() => _lockBadgeRevealed = false);
+    });
+  }
+
+  /// 锁定卡片右上角的小锁，移动端临时显示，桌面端悬停时显示
+  Widget _buildLockBadge(Color color) {
+    final bool visible = PlatformCapabilities.isMobile
+        ? _lockBadgeRevealed
+        : widget.state.isHovered;
+    return Positioned(
+      top: 0,
+      right: 0,
+      child: SettingGraphLockBadge(
+        onUnlock: widget.onUnlock,
+        color: color,
+        visible: visible,
+      ),
     );
   }
 
@@ -564,7 +675,8 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             ),
             const SizedBox(width: 9),
             Expanded(child: _buildTitle(context, titleStyle)),
-            if (widget.state.isHovered || widget.state.isSelected) ...[
+            if (!settingGraphNodeLocked(widget.node) &&
+                (widget.state.isHovered || widget.state.isSelected)) ...[
               const SizedBox(width: 4),
               CursorTooltipTarget(
                 tooltipContent: const Text('编辑标题'),
@@ -929,6 +1041,63 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         ],
       ),
     );
+  }
+}
+
+/// 采样图片右上角区域的平均颜色，失败时为 null
+Future<Color?> _readImageTopRightColor(String path) async {
+  ui.ImmutableBuffer? buffer;
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    buffer = await ui.ImmutableBuffer.fromFilePath(path);
+    descriptor = await ui.ImageDescriptor.encoded(buffer);
+    const int targetWidth = 32;
+    final int targetHeight = (targetWidth * descriptor.height / descriptor.width)
+        .round()
+        .clamp(4, 64);
+    codec = await descriptor.instantiateCodec(
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+    );
+    image = (await codec.getNextFrame()).image;
+    final ByteData? data = await image.toByteData(
+      format: ui.ImageByteFormat.rawRgba,
+    );
+    if (data == null) return null;
+
+    final int width = image.width;
+    final int height = image.height;
+    final int startX = (width * 0.7).floor();
+    final int endY = (height * 0.3).ceil().clamp(1, height);
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+    int count = 0;
+    for (int y = 0; y < endY; y++) {
+      for (int x = startX; x < width; x++) {
+        final int offset = (y * width + x) * 4;
+        red += data.getUint8(offset);
+        green += data.getUint8(offset + 1);
+        blue += data.getUint8(offset + 2);
+        count++;
+      }
+    }
+    if (count == 0) return null;
+    return Color.fromARGB(
+      255,
+      red ~/ count,
+      green ~/ count,
+      blue ~/ count,
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer?.dispose();
   }
 }
 
