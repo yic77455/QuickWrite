@@ -40,6 +40,9 @@ enum _GraphToolbarPanel {
   /// 连线：定位起点与终点
   connectionLocate,
 
+  /// 连线：颜色
+  connectionColor,
+
   /// 编组：颜色
   groupColor,
 }
@@ -117,6 +120,7 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
       },
       _GraphToolbarMode.connection => const <_GraphToolbarPanel>{
         _GraphToolbarPanel.connectionLocate,
+        _GraphToolbarPanel.connectionColor,
       },
       _GraphToolbarMode.group => const <_GraphToolbarPanel>{
         _GraphToolbarPanel.groupColor,
@@ -392,10 +396,25 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
     SettingGraphEditorState state,
     _GraphToolbarPanel? panel,
   ) {
-    final bool hasWaypoints =
-        state.selectedConnection?.waypoints.isNotEmpty ?? false;
+    final NodeConnection? connection = state.selectedConnection;
+    final bool hasWaypoints = connection?.waypoints.isNotEmpty ?? false;
     return (
       left: [
+        _buildActionButton(
+          icon: Icons.label_outline,
+          tooltip: '标签',
+          onPressed: () {
+            if (connection != null) state.editConnectionLabel(connection);
+          },
+        ),
+        _buildPanelButton(
+          Icons.format_color_fill_rounded,
+          '连线颜色',
+          _GraphToolbarPanel.connectionColor,
+          panel,
+          indicatorColor:
+              connection?.color ?? Theme.of(context).colorScheme.outline,
+        ),
         _buildPanelButton(
           Icons.my_location_outlined,
           '定位',
@@ -512,6 +531,8 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
         return _buildPortDirectionPanel(state);
       case _GraphToolbarPanel.connectionLocate:
         return _buildConnectionLocatePanel(state);
+      case _GraphToolbarPanel.connectionColor:
+        return _buildConnectionColorPanel(state);
       case _GraphToolbarPanel.groupColor:
         return _buildGroupColorPanel(state);
     }
@@ -679,6 +700,31 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
             tooltip: '定位终点',
             onPressed: () =>
                 state.goToSelectedConnectionEndpoint(source: false),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConnectionColorPanel(SettingGraphEditorState state) {
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final Color? current = state.selectedConnection?.color;
+    return _buildPanelContainer(
+      MobileToolbarList(
+        children: [
+          MobileToolbarColorStrip(
+            currentColor: current,
+            isMixed: false,
+            presets: settingGraphConnectionColorPresets,
+            scene: CustomColorCacheService.sceneSettingGraphConnection,
+            pickerInitialColor: current ?? colorScheme.outline,
+            pickerTitle: '自定义连线颜色',
+            onSelected: (color) {
+              final NodeConnection? connection = state.selectedConnection;
+              if (connection != null) {
+                state.setConnectionColor(connection.id, color);
+              }
+            },
           ),
         ],
       ),

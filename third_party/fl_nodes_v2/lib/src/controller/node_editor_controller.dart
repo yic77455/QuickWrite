@@ -766,6 +766,20 @@ class NodeEditorController extends ChangeNotifier {
     );
   }
 
+  /// Recolours a connection, or restores the theme colour when [color] is null.
+  void setConnectionColor(String id, Color? color) {
+    final connection = _graph.connections[id];
+    if (connection == null || connection.color == color) return;
+    _mutate(
+      _graph.putConnection(connection.copyWith(color: color)),
+      GraphEdit(
+        kind: GraphEditKind.styleConnection,
+        nodeIds: <String>{connection.from.nodeId, connection.to.nodeId},
+        connectionIds: <String>{id},
+      ),
+    );
+  }
+
   /// Swaps a wire's endpoints, reversing the drawn direction and its route.
   void reverseConnection(String id) {
     final connection = _graph.connections[id];

@@ -5,6 +5,7 @@ import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/text_style_range.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
 import 'package:quick_write/shared/markdown/markdown_parser.dart';
 
 /// 设定图谱节点类型
@@ -470,6 +471,12 @@ const List<({Color color, String name})> settingGraphCardColorPresets = [
   (color: Color(0xFFD2E8E3), name: '薄荷'),
   (color: Color(0xFFD5E0F0), name: '雾蓝'),
   (color: Color(0xFFE3DBF3), name: '藕荷'),
+];
+
+/// 连线预设颜色：使用高对比前景色，保证在画布背景上可见
+final List<({Color color, String name})> settingGraphConnectionColorPresets = [
+  for (final swatch in OutlineColorPalette.colors)
+    (color: swatch.foreground, name: swatch.name),
 ];
 
 /// 编组颜色名，与 NodeGroup.palette 同序

@@ -1462,7 +1462,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
-  /// 连线右键菜单：定位收进子菜单，并提供方向切换
+  /// 连线右键菜单：标签与颜色在前，定位收进子菜单，并提供方向切换
   List<ContextMenuItem> _connectionMenuItems(
     List<NodeMenuEntry> defaults,
     NodeConnection connection,
@@ -1471,6 +1471,36 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final NodeMenuEntry? source = byId[NodeMenuEntryId.goToSource];
     final NodeMenuEntry? destination = byId[NodeMenuEntryId.goToDestination];
     return [
+      ContextMenuItem(
+        labelText: connection.label == null ? '添加标签' : '编辑标签',
+        icon: Icons.label_outline,
+        onTap: () => editConnectionLabel(connection),
+      ),
+      ContextMenuItem(
+        labelText: '颜色',
+        iconBuilder: (color) => OutlineColorPalette.buildColorBarIcon(
+          Icons.format_color_fill_rounded,
+          color,
+          connection.color ?? Theme.of(context).colorScheme.outline,
+        ),
+        children: [
+          ContextMenuItem(
+            label: OutlineColorSwatchMenu(
+              scene: CustomColorCacheService.sceneSettingGraphConnection,
+              presetSwatches: settingGraphConnectionColorPresets,
+              pickerInitialColor:
+                  connection.color ?? Theme.of(context).colorScheme.outline,
+              currentColor: connection.color,
+              enabled: true,
+              pickerTitle: '自定义连线颜色',
+              onSelected: (color) => setConnectionColor(connection.id, color),
+            ),
+            labelPadding: outlineColorSwatchPadding,
+            highlightOnHover: false,
+            enabled: false,
+          ),
+        ],
+      ),
       if (source != null || destination != null)
         ContextMenuItem(
           labelText: '定位',
@@ -2454,6 +2484,28 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 删除选中内容
   void deleteSelection() => _controller.selection.deleteSelected();
+
+  /// 编辑连线标签，留空即移除
+  void editConnectionLabel(NodeConnection connection) {
+    showInputDialog(
+      context: context,
+      title: '连线标签',
+      hintText: '留空则移除标签',
+      initialValue: connection.label ?? '',
+      confirmText: '保存',
+      onConfirm: (label) async {
+        _controller.setConnectionLabel(connection.id, label.trim());
+        _notifySelectionChanged();
+        return null;
+      },
+    );
+  }
+
+  /// 修改连线颜色，null 表示恢复默认
+  void setConnectionColor(String id, Color? color) {
+    _controller.setConnectionColor(id, color);
+    _notifySelectionChanged();
+  }
 
   /// 反向选中的连线
   void reverseSelectedConnection() {

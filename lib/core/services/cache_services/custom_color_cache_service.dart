@@ -29,6 +29,9 @@ class CustomColorCacheService extends CacheService<CustomColorCacheData> {
   /// 设定图谱卡片颜色场景
   static const String sceneSettingGraphCard = 'settingGraphCard';
 
+  /// 设定图谱连线颜色场景
+  static const String sceneSettingGraphConnection = 'settingGraphConnection';
+
   // ================= 变更通知 =================
 
   /// 自定义颜色增删后自增，供已打开的颜色选单同步
