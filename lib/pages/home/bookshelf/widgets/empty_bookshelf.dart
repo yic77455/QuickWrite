@@ -82,7 +82,7 @@ class EmptyBookshelf extends StatelessWidget {
                         ),
                       ),
                       onPressed: () => showImportBookDialog(context),
-                      icon: const Icon(Icons.file_upload_outlined, size: 24),
+                      icon: const Icon(Icons.file_download_outlined, size: 24),
                       label: Text(
                         '导入作品',
                         style: const TextStyle(

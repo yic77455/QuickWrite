@@ -4,11 +4,31 @@ import 'package:path/path.dart' as p;
 import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
+import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
+
+/// 设定导入文件类型
+enum SettingImportKind {
+  /// 原格式大纲设定
+  setting,
+  /// 原格式设定图谱
+  graph,
+}
+
+/// 按扩展名识别可导入的设定文件
+SettingImportKind? settingImportKindOf(String path) {
+  final lower = path.toLowerCase();
+  if (lower.endsWith(GlobalConstants.settingGraphFileExtension)) return SettingImportKind.graph;
+  if (lower.endsWith(GlobalConstants.settingFileExtension)) return SettingImportKind.setting;
+  return null;
+}
 
 /// 设定导入前的检查结果
 class SettingImportPreview {
   /// 由文件名推断的设定标题
   final String title;
+
+  /// 是否为设定图谱
+  final bool isGraph;
 
   /// 是否找到同名伴生文件
   final bool hasCompanion;
@@ -21,10 +41,48 @@ class SettingImportPreview {
 
   const SettingImportPreview({
     required this.title,
+    required this.isGraph,
     required this.hasCompanion,
     required this.imageCount,
     required this.warnings,
   });
+
+  SettingImportKind get kind => isGraph ? SettingImportKind.graph : SettingImportKind.setting;
+}
+
+/// 文件夹导入中的单个设定文件
+class SettingFolderImportItem {
+  /// 源文件路径
+  final String path;
+
+  /// 所属分组名，空字符串表示未分组
+  final String groupName;
+
+  /// 设定标题
+  final String title;
+
+  /// 文件类型
+  final SettingImportKind kind;
+
+  const SettingFolderImportItem({
+    required this.path,
+    required this.groupName,
+    required this.title,
+    required this.kind,
+  });
+
+  bool get isGraph => kind == SettingImportKind.graph;
+}
+
+/// 文件夹扫描结果
+class SettingFolderImportPlan {
+  /// 可导入的文件
+  final List<SettingFolderImportItem> items;
+
+  /// 跳过项与格式问题说明
+  final List<String> warnings;
+
+  const SettingFolderImportPlan({required this.items, required this.warnings});
 }
 
 /// 设定导入结果
@@ -68,8 +126,8 @@ class SettingImportResult {
 
 /// 设定文件导入服务
 ///
-/// 只处理「原格式」导出的 .md 文件：设定内容原样写回设定项目录，
-/// 同名 .json 伴生文件与 image 图片一并恢复。
+/// 只处理「原格式」导出的 .md 设定文件与 .graph.json 图谱文件，
+/// 正文原样写回设定项目录，伴生文件与图片一并恢复。
 class SettingImportService {
   SettingImportService._();
 
@@ -82,69 +140,116 @@ class SettingImportService {
   Future<SettingImportPreview> inspect(String filePath) async {
     final file = File(filePath);
     if (!await file.exists()) throw const FormatException('文件不存在');
-    if (!filePath.toLowerCase().endsWith(GlobalConstants.settingFileExtension)) {
-      throw const FormatException('仅支持导入原格式导出的 .md 设定文件');
-    }
+    final kind = settingImportKindOf(filePath);
+    if (kind == null) throw const FormatException('仅支持导入原格式导出的 .md 设定文件或 .graph.json 图谱文件');
 
     final stat = await file.stat();
     if (stat.size > maxFileBytes) throw const FormatException('文件过大（上限 20MB）');
 
+    String content;
     try {
-      utf8.decode(await file.readAsBytes());
+      content = utf8.decode(await file.readAsBytes());
     } on FormatException {
       throw const FormatException('文件不是有效的 UTF-8 文本');
     }
 
     final warnings = <String>[];
-    final String basePath = _stripExtension(filePath);
-    final File companionFile = File('$basePath${BookFolderService.outlineMetaFileSuffix}');
-    bool hasCompanion = false;
+    final String basePath = _stripImportExtension(filePath);
+    final String title = p.basename(basePath);
     int imageCount = 0;
+    bool hasCompanion = false;
 
-    if (await companionFile.exists()) {
-      final Map<String, dynamic> json = await _readJsonMap(companionFile);
-      hasCompanion = true;
-      if (json['version'] == null) warnings.add('伴生文件缺少版本号，仍按当前版本解析');
-      for (final key in const ['keywords', 'links', 'notes']) {
-        final value = json[key];
-        if (value != null && value is! Map) {
-          throw FormatException('伴生文件中 $key 字段格式错误');
+    if (kind == SettingImportKind.graph) {
+      final Set<String> imageNames = _graphImageNames(content, warnings);
+      imageCount = await _countExistingImages(filePath, imageNames);
+    } else {
+      final File companionFile = File('$basePath${BookFolderService.outlineMetaFileSuffix}');
+      if (await companionFile.exists()) {
+        final Map<String, dynamic> json = await _readJsonMap(companionFile);
+        hasCompanion = true;
+        if (json['version'] == null) warnings.add('伴生文件缺少版本号，仍按当前版本解析');
+        for (final key in const ['keywords', 'links', 'notes']) {
+          final value = json[key];
+          if (value != null && value is! Map) {
+            throw FormatException('伴生文件中 $key 字段格式错误');
+          }
         }
-      }
-
-      final imageNames = <String>{};
-      _collectImageNames(json, imageNames);
-      final String? sourceImageDir = BookFolderService.settingImageDirectory(filePath);
-      for (final name in imageNames) {
-        final safeName = _safeFileName(name);
-        if (safeName.isEmpty) continue;
-        if (sourceImageDir == null || !await File(p.join(sourceImageDir, safeName)).exists()) {
-          warnings.add('图片 $safeName 缺失');
-        } else {
-          imageCount++;
-        }
+        final imageNames = <String>{};
+        _collectImageNames(json, imageNames);
+        imageCount = await _countExistingImages(filePath, imageNames);
       }
     }
 
     return SettingImportPreview(
-      title: p.basenameWithoutExtension(filePath),
+      title: title,
+      isGraph: kind == SettingImportKind.graph,
       hasCompanion: hasCompanion,
       imageCount: imageCount,
       warnings: warnings,
     );
   }
 
+  /// 扫描文件夹，按一级子文件夹归组，收集可导入的设定与图谱文件
+  Future<SettingFolderImportPlan> scanFolder(String folderPath) async {
+    final Directory folder = Directory(folderPath);
+    if (!await folder.exists()) throw const FormatException('文件夹不存在');
+
+    final items = <SettingFolderImportItem>[];
+    final warnings = <String>[];
+
+    Future<void> collect(Directory dir, String groupName) async {
+      await for (final entity in dir.list(followLinks: false)) {
+        final name = p.basename(entity.path);
+        if (name.startsWith('.')) continue;
+        if (entity is Directory) {
+          if (groupName.isEmpty) {
+            await collect(entity, name);
+          } else {
+            warnings.add('已跳过多级子目录 ${p.join(groupName, name)}，仅支持一级子文件夹分组');
+          }
+          continue;
+        }
+        if (entity is! File) continue;
+        final kind = settingImportKindOf(entity.path);
+        if (kind == null) continue;
+        try {
+          final preview = await inspect(entity.path);
+          items.add(SettingFolderImportItem(
+            path: entity.path,
+            groupName: groupName,
+            title: preview.title,
+            kind: kind,
+          ));
+          for (final warning in preview.warnings) {
+            warnings.add('${p.join(groupName, name)}：$warning');
+          }
+        } on FormatException catch (e) {
+          warnings.add('跳过 ${p.join(groupName, name)}：${e.message}');
+        }
+      }
+    }
+
+    await collect(folder, '');
+    items.sort((a, b) {
+      final groupCompare = a.groupName.compareTo(b.groupName);
+      if (groupCompare != 0) return groupCompare;
+      return a.title.compareTo(b.title);
+    });
+    return SettingFolderImportPlan(items: items, warnings: warnings);
+  }
+
   /// 把检查通过的文件写入目标设定项
   ///
-  /// [targetFilePath] 由 Provider 新建设定项时生成；任一步骤失败时清理
-  /// 本次已写入的文件（不触碰目标目录中原有的其它文件）。
+  /// [targetFilePath] 由 Provider 新建设定项时生成；任一步骤失败时恢复
+  /// 本次覆盖的原有文件，并清理本次新建的文件。
   Future<SettingImportResult> apply({
     required String sourceFilePath,
     required String targetFilePath,
   }) async {
     final createdPaths = <String>[];
+    final originals = <String, List<int>>{};
     try {
-      await _inspectBeforeApply(sourceFilePath);
+      final kind = await _inspectBeforeApply(sourceFilePath);
 
       final targetFile = File(targetFilePath);
       if (!await targetFile.parent.exists()) {
@@ -152,59 +257,113 @@ class SettingImportService {
       }
 
       final String content = await _readUtf8(File(sourceFilePath));
-      if (await targetFile.exists()) createdPaths.add(targetFilePath);
+      await _backupIfExists(targetFilePath, originals);
       await targetFile.writeAsString(content);
 
       int imageCount = 0;
-      final String sourceBase = _stripExtension(sourceFilePath);
-      final File sourceCompanion = File('$sourceBase${BookFolderService.outlineMetaFileSuffix}');
-      if (await sourceCompanion.exists()) {
-        final Map<String, dynamic> json = await _readJsonMap(sourceCompanion);
-        final String targetCompanionPath =
-            '${_stripExtension(targetFilePath)}${BookFolderService.outlineMetaFileSuffix}';
-        if (await File(targetCompanionPath).exists()) createdPaths.add(targetCompanionPath);
-        await File(targetCompanionPath).writeAsString(
-          const JsonEncoder.withIndent('  ').convert(json),
-        );
+      if (kind == SettingImportKind.graph) {
         imageCount = await _copyImages(
           sourceFilePath: sourceFilePath,
           targetFilePath: targetFilePath,
-          json: json,
+          names: _graphImageNames(content),
           createdPaths: createdPaths,
+          originals: originals,
         );
+      } else {
+        final String sourceBase = _stripImportExtension(sourceFilePath);
+        final File sourceCompanion = File('$sourceBase${BookFolderService.outlineMetaFileSuffix}');
+        if (await sourceCompanion.exists()) {
+          final Map<String, dynamic> json = await _readJsonMap(sourceCompanion);
+          final String targetCompanionPath =
+              '${_stripImportExtension(targetFilePath)}${BookFolderService.outlineMetaFileSuffix}';
+          await _backupIfExists(targetCompanionPath, originals);
+          await File(targetCompanionPath).writeAsString(
+            const JsonEncoder.withIndent('  ').convert(json),
+          );
+          final imageNames = <String>{};
+          _collectImageNames(json, imageNames);
+          imageCount = await _copyImages(
+            sourceFilePath: sourceFilePath,
+            targetFilePath: targetFilePath,
+            names: imageNames,
+            createdPaths: createdPaths,
+            originals: originals,
+          );
+        }
       }
 
       return SettingImportResult(success: true, imageCount: imageCount);
     } on FormatException catch (e) {
-      await _cleanup(createdPaths);
+      await _cleanup(createdPaths, originals);
       return SettingImportResult.failure(e.message);
     } catch (e) {
-      await _cleanup(createdPaths);
+      await _cleanup(createdPaths, originals);
       return SettingImportResult.failure('导入文件失败: $e');
     }
   }
 
   /// 写入前再做一次基础检查，避免检查与写入之间文件被替换
-  Future<void> _inspectBeforeApply(String sourceFilePath) async {
+  Future<SettingImportKind> _inspectBeforeApply(String sourceFilePath) async {
     final file = File(sourceFilePath);
     if (!await file.exists()) throw const FormatException('源文件不存在');
-    if (!sourceFilePath.toLowerCase().endsWith(GlobalConstants.settingFileExtension)) {
-      throw const FormatException('仅支持导入 .md 设定文件');
-    }
+    final kind = settingImportKindOf(sourceFilePath);
+    if (kind == null) throw const FormatException('仅支持导入设定或图谱原格式文件');
     final stat = await file.stat();
     if (stat.size > maxFileBytes) throw const FormatException('文件过大（上限 20MB）');
-    await _readUtf8(file);
+    final content = await _readUtf8(file);
+    if (kind == SettingImportKind.graph) _graphImageNames(content);
+    return kind;
   }
 
-  /// 复制伴生文件中引用且实际存在的图片
+  /// 从图谱 JSON 中收集图片名，格式错误时抛出异常
+  Set<String> _graphImageNames(String content, [List<String>? warnings]) {
+    if (content.trim().isEmpty) {
+      warnings?.add('图谱文件为空，将导入空图谱');
+      return const <String>{};
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(content);
+    } on FormatException {
+      throw const FormatException('图谱文件不是有效的 JSON');
+    }
+    if (decoded is! Map) throw const FormatException('图谱文件根节点必须是 JSON 对象');
+    if (decoded['nodes'] is! List) {
+      warnings?.add('图谱文件缺少节点列表，将按空图谱导入');
+      return const <String>{};
+    }
+    return SettingGraphStore.imageFileNamesOf(content);
+  }
+
+  /// 统计源目录中实际存在的图片数量
+  Future<int> _countExistingImages(String filePath, Set<String> names) async {
+    final String? sourceImageDir = BookFolderService.settingImageDirectory(filePath);
+    if (sourceImageDir == null) return 0;
+    int count = 0;
+    for (final name in names) {
+      final safeName = _safeFileName(name);
+      if (safeName.isEmpty) continue;
+      if (await File(p.join(sourceImageDir, safeName)).exists()) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// 记录被覆盖文件的原始内容，供失败时回滚
+  Future<void> _backupIfExists(String path, Map<String, List<int>> originals) async {
+    final file = File(path);
+    if (await file.exists()) originals[path] = await file.readAsBytes();
+  }
+
+  /// 复制伴生（图谱内嵌）文件中引用且实际存在的图片
   Future<int> _copyImages({
     required String sourceFilePath,
     required String targetFilePath,
-    required Map<String, dynamic> json,
+    required Set<String> names,
     required List<String> createdPaths,
+    required Map<String, List<int>> originals,
   }) async {
-    final names = <String>{};
-    _collectImageNames(json, names);
     if (names.isEmpty) return 0;
 
     final String? sourceDir = BookFolderService.settingImageDirectory(sourceFilePath);
@@ -219,7 +378,8 @@ class SettingImportService {
       if (!await source.exists()) continue;
       await Directory(targetDir).create(recursive: true);
       final String targetPath = p.join(targetDir, safeName);
-      if (await File(targetPath).exists()) createdPaths.add(targetPath);
+      if (!await File(targetPath).exists()) createdPaths.add(targetPath);
+      await _backupIfExists(targetPath, originals);
       await source.copy(targetPath);
       copied++;
     }
@@ -256,25 +416,33 @@ class SettingImportService {
   /// 严格按 UTF-8 读取文本
   Future<String> _readUtf8(File file) async => utf8.decode(await file.readAsBytes());
 
-  /// 去除设定文件扩展名
-  String _stripExtension(String path) {
-    const extension = GlobalConstants.settingFileExtension;
-    return path.toLowerCase().endsWith(extension)
-        ? path.substring(0, path.length - extension.length)
-        : path;
+  /// 去除设定或图谱文件扩展名
+  String _stripImportExtension(String path) {
+    final kind = settingImportKindOf(path);
+    final extension = kind == SettingImportKind.graph
+        ? GlobalConstants.settingGraphFileExtension
+        : GlobalConstants.settingFileExtension;
+    return path.toLowerCase().endsWith(extension) ? path.substring(0, path.length - extension.length) : path;
   }
 
   /// 仅保留文件名，避免伴生字段造成路径越界
   String _safeFileName(String name) => name.split(RegExp(r'[\\/]')).last.trim();
 
-  /// 清理本次导入写入的文件
-  Future<void> _cleanup(List<String> paths) async {
+  /// 失败时恢复被覆盖文件，并移除本次新建的文件
+  Future<void> _cleanup(List<String> paths, Map<String, List<int>> originals) async {
     for (final path in paths.reversed) {
       try {
         final file = File(path);
         if (await file.exists()) await file.delete();
       } catch (_) {
         // 清理失败不影响错误提示
+      }
+    }
+    for (final entry in originals.entries) {
+      try {
+        await File(entry.key).writeAsBytes(entry.value);
+      } catch (_) {
+        // 回滚失败不影响错误提示
       }
     }
   }

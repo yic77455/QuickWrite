@@ -1569,38 +1569,89 @@ mixin BookDataMixin on WorkspaceStateBase {
     return item;
   }
 
-  /// 导入原格式导出的设定文件
+  /// 按类型与分组生成设定项相对路径
+  String _settingRelativePath(String title, String groupUuid, bool isGraph) {
+    final extension = isGraph ? GlobalConstants.settingGraphFileExtension : GlobalConstants.settingFileExtension;
+    final groupName = getSettingGroupName(groupUuid);
+    return groupName.isNotEmpty
+        ? joinRelativePath([_sanitizeFileName(groupName), '${_sanitizeFileName(title)}$extension'])
+        : '${_sanitizeFileName(title)}$extension';
+  }
+
+  /// 导入原格式导出的设定文件或图谱文件
   ///
-  /// 先按标题创建设定项，再写入设定内容、伴生文件与图片；
+  /// [targetItemUuid] 非空时覆盖已有设定项，否则创建新设定项；
   /// 写入失败时回滚新建的记录与文件。
   Future<SettingImportResult> importSettingItem({
     required String sourceFilePath,
     required String title,
     String groupUuid = '',
+    String? targetItemUuid,
   }) async {
     if (_currentBook == null) return SettingImportResult.failure('尚未打开书籍');
 
-    final duplicate = _settingItems.any((i) => i.title == title && i.groupUuid == groupUuid);
-    if (duplicate) return SettingImportResult.failure('当前分组已存在同名设定');
+    final kind = settingImportKindOf(sourceFilePath);
+    if (kind == null) return SettingImportResult.failure('仅支持导入设定或图谱原格式文件');
+    final isGraph = kind == SettingImportKind.graph;
 
-    final item = await addSettingItem(title: title, groupUuid: groupUuid);
-    if (item == null) return SettingImportResult.failure('创建设定项失败');
+    SettingItemModel? item;
+    String? oldFilePath;
+    String? oldRelativePath;
+    if (targetItemUuid != null) {
+      item = _settingItems.where((i) => i.uuid == targetItemUuid).firstOrNull;
+      if (item == null) return SettingImportResult.failure('目标设定不存在');
+      oldFilePath = getSettingItemFilePath(item);
+      oldRelativePath = item.filePath;
+      final newRelativePath = _settingRelativePath(title, groupUuid, isGraph);
+      if (newRelativePath != item.filePath) {
+        item
+          ..filePath = newRelativePath
+          ..updatedAt = DateTime.now();
+        await _isar.writeTxn(() async {
+          await _isar.settingItemModels.put(item!);
+        });
+        await _loadSettingItems();
+      }
+    } else {
+      final duplicate = _settingItems.any((i) => i.title == title && i.groupUuid == groupUuid);
+      if (duplicate) return SettingImportResult.failure('当前分组已存在同名设定');
+      item = await addSettingItem(title: title, groupUuid: groupUuid, isGraph: isGraph);
+      if (item == null) return SettingImportResult.failure('创建设定项失败');
+    }
 
+    final targetFilePath = getSettingItemFilePath(item);
     final result = await SettingImportService.instance.apply(
       sourceFilePath: sourceFilePath,
-      targetFilePath: getSettingItemFilePath(item),
+      targetFilePath: targetFilePath,
     );
     if (!result.success) {
-      await _isar.writeTxn(() async {
-        await _isar.settingItemModels.delete(item.id);
-      });
+      if (targetItemUuid == null) {
+        await _isar.writeTxn(() async {
+          await _isar.settingItemModels.delete(item!.id);
+        });
+      } else if (item.filePath != oldRelativePath) {
+        item
+          ..filePath = oldRelativePath!
+          ..updatedAt = DateTime.now();
+        await _isar.writeTxn(() async {
+          await _isar.settingItemModels.put(item!);
+        });
+      }
       await _loadSettingItems();
       notifyListeners();
       return result;
     }
 
-    final content = await File(getSettingItemFilePath(item)).readAsString();
-    await saveSettingItemContent(item, content);
+    if (oldFilePath != null && oldFilePath != targetFilePath) {
+      final oldFile = File(oldFilePath);
+      if (await oldFile.exists()) await oldFile.delete();
+    }
+    if (isGraph) {
+      await markSettingGraphSaved(item.uuid);
+    } else {
+      final content = await File(targetFilePath).readAsString();
+      await saveSettingItemContent(item, content);
+    }
     return result.withItem(item);
   }
 

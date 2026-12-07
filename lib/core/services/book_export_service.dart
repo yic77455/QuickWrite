@@ -8,7 +8,9 @@ import 'package:quick_write/core/models/setting_group.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/models/volume.dart';
 import 'package:quick_write/core/services/app_paths.dart';
+import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/outline_companion_store.dart';
+import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/docx_builder.dart';
 import 'package:quick_write/core/utils/relative_path_utils.dart';
 import 'package:quick_write/core/utils/setting_docx_exporter.dart';
@@ -964,21 +966,70 @@ class BookExportService {
         }
       }
 
-      // 原格式导出：逐项复制设定文件与伴生文件，不做合并
-      if (settingFormat == SettingExportFormat.original) {
-        return await _exportSettingsOriginal(
-          settingItems: settingItems,
+      final graphItems = settingItems.where((i) => i.isGraph).toList();
+      final textItems = settingItems.where((i) => !i.isGraph).toList();
+      final bool hasGraphs = graphItems.isNotEmpty;
+      final bool hasText = textItems.isNotEmpty;
+      final bool needsSplit = hasGraphs && settingFormat != SettingExportFormat.original;
+
+      // 图谱仅支持原格式导出；混合选择时格式只作用于普通设定项
+      if (needsSplit && hasText) {
+        void textProgress(int current, int total, String status) {
+          onProgress?.call(current, settingItems.length, status);
+        }
+        final ExportResult textResult;
+        if (settingFormat == SettingExportFormat.markdown) {
+          textResult = await _exportSettingsMarkdown(
+            settingItems: textItems,
+            bookTitle: bookTitle,
+            groupName: groupName,
+            groupMap: groupMap,
+            bookFolderPath: bookFolderPath,
+            exportDir: exportDir,
+            onProgress: textProgress,
+          );
+        } else if (settingFormat == SettingExportFormat.docx) {
+          textResult = await _exportSettingsDocx(
+            settingItems: textItems,
+            bookTitle: bookTitle,
+            groupName: groupName,
+            groupMap: groupMap,
+            bookFolderPath: bookFolderPath,
+            exportDir: exportDir,
+            onProgress: textProgress,
+          );
+        } else {
+          textResult = await _exportSettingsLegacy(
+            settingItems: textItems,
+            bookTitle: bookTitle,
+            groupName: groupName,
+            groupMap: groupMap,
+            bookFolderPath: bookFolderPath,
+            exportDir: exportDir,
+            extension: extension,
+            format: format,
+            mergeIntoOneFile: mergeIntoOneFile,
+            onProgress: textProgress,
+          );
+        }
+        if (!textResult.success) return textResult;
+
+        final graphResult = await _exportSettingsOriginal(
+          settingItems: graphItems,
           bookTitle: bookTitle,
           groupName: groupName,
           groupMap: groupMap,
           bookFolderPath: bookFolderPath,
           exportDir: exportDir,
-          onProgress: onProgress,
+          onProgress: (current, total, status) {
+            onProgress?.call(textItems.length + current, settingItems.length, status);
+          },
         );
+        if (!graphResult.success) return graphResult;
+        return ExportResult(success: true, exportPath: textResult.exportPath ?? graphResult.exportPath, bookCount: 1);
       }
 
-      // Markdown 导出：伴生备注、图片与表格写入 MD 文件
-      if (settingFormat == SettingExportFormat.markdown) {
+      if (!hasGraphs && settingFormat == SettingExportFormat.markdown) {
         return await _exportSettingsMarkdown(
           settingItems: settingItems,
           bookTitle: bookTitle,
@@ -990,8 +1041,7 @@ class BookExportService {
         );
       }
 
-      // DOCX 导出：还原节点样式与层级，嵌入备注、图片和表格
-      if (settingFormat == SettingExportFormat.docx) {
+      if (!hasGraphs && settingFormat == SettingExportFormat.docx) {
         return await _exportSettingsDocx(
           settingItems: settingItems,
           bookTitle: bookTitle,
@@ -1003,45 +1053,31 @@ class BookExportService {
         );
       }
 
-      // 单个设定项导出：直接导出为单个文件
-      if (settingItems.length == 1) {
-        return await _exportSingleSetting(
-          settingItem: settingItems.first,
+      if (!hasGraphs && settingFormat == null) {
+        return await _exportSettingsLegacy(
+          settingItems: settingItems,
+          bookTitle: bookTitle,
+          groupName: groupName,
+          groupMap: groupMap,
           bookFolderPath: bookFolderPath,
           exportDir: exportDir,
           extension: extension,
           format: format,
+          mergeIntoOneFile: mergeIntoOneFile,
           onProgress: onProgress,
         );
       }
 
-      if (mergeIntoOneFile) {
-        // 合并为一个文件导出
-        return await _exportSettingsMerged(
-          settingItems: settingItems,
-          bookTitle: bookTitle,
-          groupName: groupName,
-          groupMap: groupMap,
-          bookFolderPath: bookFolderPath,
-          exportDir: exportDir,
-          extension: extension,
-          format: format,
-          onProgress: onProgress,
-        );
-      } else {
-        // 按目录结构导出
-        return await _exportSettingsStructured(
-          settingItems: settingItems,
-          bookTitle: bookTitle,
-          groupName: groupName,
-          groupMap: groupMap,
-          bookFolderPath: bookFolderPath,
-          exportDir: exportDir,
-          extension: extension,
-          format: format,
-          onProgress: onProgress,
-        );
-      }
+      // 原格式导出：逐项复制设定文件、伴生文件与图片，不做合并
+      return await _exportSettingsOriginal(
+        settingItems: settingItems,
+        bookTitle: bookTitle,
+        groupName: groupName,
+        groupMap: groupMap,
+        bookFolderPath: bookFolderPath,
+        exportDir: exportDir,
+        onProgress: onProgress,
+      );
     } catch (e) {
       debugPrint('导出设定项失败: $e');
       return ExportResult(
@@ -1049,6 +1085,55 @@ class BookExportService {
         errorMessage: '导出失败: $e',
       );
     }
+  }
+
+  /// 旧版 TXT/DOCX 设定导出：单文件、合并或按目录结构
+  Future<ExportResult> _exportSettingsLegacy({
+    required List<SettingItemModel> settingItems,
+    required String bookTitle,
+    String? groupName,
+    required Map<String, String> groupMap,
+    required String bookFolderPath,
+    required String exportDir,
+    required String extension,
+    required ExportFormat format,
+    required bool mergeIntoOneFile,
+    ExportProgressCallback? onProgress,
+  }) async {
+    if (settingItems.length == 1) {
+      return await _exportSingleSetting(
+        settingItem: settingItems.first,
+        bookFolderPath: bookFolderPath,
+        exportDir: exportDir,
+        extension: extension,
+        format: format,
+        onProgress: onProgress,
+      );
+    }
+    if (mergeIntoOneFile) {
+      return await _exportSettingsMerged(
+        settingItems: settingItems,
+        bookTitle: bookTitle,
+        groupName: groupName,
+        groupMap: groupMap,
+        bookFolderPath: bookFolderPath,
+        exportDir: exportDir,
+        extension: extension,
+        format: format,
+        onProgress: onProgress,
+      );
+    }
+    return await _exportSettingsStructured(
+      settingItems: settingItems,
+      bookTitle: bookTitle,
+      groupName: groupName,
+      groupMap: groupMap,
+      bookFolderPath: bookFolderPath,
+      exportDir: exportDir,
+      extension: extension,
+      format: format,
+      onProgress: onProgress,
+    );
   }
 
   /// 原格式导出：逐项复制设定文件、伴生文件与用到的图片
@@ -1094,14 +1179,19 @@ class BookExportService {
       }
 
       final String baseName = _sanitizeFileName(item.title);
-      await sourceFile.copy(
-        p.join(settingDir, '$baseName${GlobalConstants.settingFileExtension}'),
-      );
-      await OutlineCompanionStore.copyTo(
-        sourceSettingItemFilePath: sourcePath,
-        targetDir: settingDir,
-        targetBaseName: baseName,
-      );
+      final String extension = item.isGraph
+          ? GlobalConstants.settingGraphFileExtension
+          : GlobalConstants.settingFileExtension;
+      await sourceFile.copy(p.join(settingDir, '$baseName$extension'));
+      if (item.isGraph) {
+        await _copyGraphImages(sourcePath, settingDir, await sourceFile.readAsString());
+      } else {
+        await OutlineCompanionStore.copyTo(
+          sourceSettingItemFilePath: sourcePath,
+          targetDir: settingDir,
+          targetBaseName: baseName,
+        );
+      }
       onProgress?.call(i + 1, settingItems.length, '正在导出: ${item.title}');
     }
 
@@ -1112,6 +1202,23 @@ class BookExportService {
       );
     }
     return ExportResult(success: true, exportPath: rootDir, bookCount: 1);
+  }
+
+  /// 复制图谱文件中引用且实际存在的图片
+  Future<void> _copyGraphImages(String sourcePath, String targetDir, String content) async {
+    final names = SettingGraphStore.imageFileNamesOf(content);
+    final String? sourceImageDir = BookFolderService.settingImageDirectory(sourcePath);
+    if (names.isEmpty || sourceImageDir == null) return;
+
+    final String targetImageDir = p.join(targetDir, BookFolderService.settingImageDirName);
+    for (final name in names) {
+      final safeName = name.split(RegExp(r'[\\/]')).last.trim();
+      if (safeName.isEmpty) continue;
+      final File source = File(p.join(sourceImageDir, safeName));
+      if (!await source.exists()) continue;
+      await Directory(targetImageDir).create(recursive: true);
+      await source.copy(p.join(targetImageDir, safeName));
+    }
   }
 
   /// Markdown 导出：按设定项逐个写出 MD 文件与用到的图片

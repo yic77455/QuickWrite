@@ -161,6 +161,15 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
   bool get _isSettingMode =>
       widget.mode == ExportMode.setting || widget.mode == ExportMode.settingGroup;
 
+  /// 是否包含设定图谱
+  bool get _hasGraphItems => widget.settingItems?.any((item) => item.isGraph) ?? false;
+
+  /// 是否包含普通设定项
+  bool get _hasTextItems => widget.settingItems?.any((item) => !item.isGraph) ?? false;
+
+  /// 全部为设定图谱（图谱仅支持原格式导出）
+  bool get _onlyGraphItems => _hasGraphItems && !_hasTextItems;
+
   /// 是否为单章导出（不显示导出方式选项）
   bool get _isSingleChapter => widget.mode == ExportMode.chapter && (widget.chapters?.length ?? 0) == 1;
 
@@ -398,7 +407,7 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
       groupName: widget.groupName,
       exportDir: _exportDir!,
       format: _exportFormat,
-      settingFormat: _settingFormat,
+      settingFormat: _onlyGraphItems ? SettingExportFormat.original : _settingFormat,
       mergeIntoOneFile: _isSingleSetting ? true : _mergeIntoOneFile,
       isar: context.read<BookshelfProvider>().isar,
       onProgress: (current, total, status) {
@@ -466,7 +475,7 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
                 // 导出格式选择
                 _buildFormatSelector(colorScheme),
                 // 导出方式选项（单条导出时不显示）
-                if (!_isSingleItem) ...[const SizedBox(height: 20), _buildMergeOption(colorScheme)],
+                if (!_isSingleItem && !_onlyGraphItems) ...[const SizedBox(height: 20), _buildMergeOption(colorScheme)],
                 // 导出目录选择（移动端经系统保存框选定位置，无需预先选择）
                 if (!_isMobile) ...[const SizedBox(height: 20), _buildDirSelector(colorScheme)],
                 // 进度条
@@ -543,7 +552,16 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
       children: [
         Text('导出格式', style: context.titleSmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.7))),
         const SizedBox(height: 8),
-        if (_isSettingMode)
+        if (_isSettingMode && _onlyGraphItems)
+          _buildFormatOption(
+            colorScheme: colorScheme,
+            icon: Icons.folder_copy_outlined,
+            label: '原格式',
+            description: '将设定文件按原格式导出，支持再次导入',
+            isSelected: true,
+            onTap: null,
+          )
+        else if (_isSettingMode)
           Column(
             children: [
               _buildFormatOption(
@@ -572,6 +590,10 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
                 isSelected: _settingFormatIndex == 2,
                 onTap: () => setState(() => _settingFormatIndex = 2),
               ),
+              if (_hasGraphItems) ...[
+                const SizedBox(height: 8),
+                _buildGraphFormatNotice(colorScheme),
+              ],
             ],
           )
         else
@@ -601,6 +623,29 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
             ],
           ),
       ],
+    );
+  }
+
+  /// 图谱固定原格式导出的说明
+  Widget _buildGraphFormatNotice(ColorScheme colorScheme) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.info_outline, size: 16, color: colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _onlyGraphItems ? '设定图谱仅支持原格式导出，将保留图谱图片' : '格式选择仅对设定项生效，图谱始终按原格式导出',
+              style: context.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -673,17 +718,19 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
   /// 构建导出方式选项
   Widget _buildMergeOption(ColorScheme colorScheme) {
     // 根据导出模式调整描述文字
-    final String structureDesc;
+    String structureDesc;
     final String mergeDesc;
     if (widget.mode == ExportMode.settingGroup) {
       structureDesc = _settingFormat == SettingExportFormat.original
           ? '按分组名建文件夹，每个设定项一个文件（含伴生文件与图片）'
           : '按分组名建文件夹，每个设定项一个文件';
+      if (_hasGraphItems) structureDesc += '；图谱按原格式导出';
       mergeDesc = '设定导出按项逐个进行，不合并';
     } else if (widget.mode == ExportMode.setting) {
       structureDesc = _settingFormat == SettingExportFormat.original
           ? '每个设定项一个文件（含伴生文件与图片）'
           : '每个设定项一个文件';
+      if (_hasGraphItems) structureDesc += '；图谱按原格式导出';
       mergeDesc = '设定导出按项逐个进行，不合并';
     } else if (widget.mode == ExportMode.volume) {
       structureDesc = '按分卷名建文件夹，每章一个文件';
