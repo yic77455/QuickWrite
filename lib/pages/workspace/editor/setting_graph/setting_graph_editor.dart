@@ -432,7 +432,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         widget.filePath,
       );
       if (!mounted) return;
-      final GraphDocument prepared = await _withImageAspectRatios(document);
+      final GraphDocument prepared = await _withImageAspectRatios(
+        _withCommentWidths(document),
+      );
       if (!mounted) return;
 
       _suppressDirty = true;
@@ -455,6 +457,21 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         _loadError = '图谱读取失败';
       });
     }
+  }
+
+  /// 载入时按注释字数收紧卡片宽度，不写入历史
+  GraphDocument _withCommentWidths(GraphDocument document) {
+    final List<GraphNode> updated = <GraphNode>[];
+    for (final GraphNode node in document.graph.nodes.values) {
+      if (!NodeComment.isComment(node)) continue;
+      final double width = settingGraphCommentWidthForText(
+        NodeComment.textOf(node),
+      );
+      if ((node.width - width).abs() <= 0.5) continue;
+      updated.add(node.copyWith(width: width));
+    }
+    if (updated.isEmpty) return document;
+    return document.copyWith(graph: document.graph.putNodes(updated));
   }
 
   /// 旧图谱的图片节点没有比例数据，载入时补齐，让卡片能跟随图片比例
@@ -722,6 +739,15 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   void _beginCommentEdit(String id) {
     _commentEditingId = id;
+    // 编辑态恢复旧逻辑：注释始终占满默认宽度，不再随字数伸缩
+    final GraphNode? node = _controller.graph.nodes[id];
+    if (node != null && NodeComment.isComment(node)) {
+      _controller.setCommentText(
+        id,
+        NodeComment.textOf(node),
+        width: NodeComment.defaultWidth,
+      );
+    }
     if (_commentEditing) return;
     _commentEditing = true;
     _notifySelectionChanged();
@@ -729,6 +755,18 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   void _endCommentEdit() {
     if (!_commentEditing) return;
+    final String? id = _commentEditingId;
+    if (id != null) {
+      final GraphNode? node = _controller.graph.nodes[id];
+      if (node != null && NodeComment.isComment(node)) {
+        final String text = NodeComment.textOf(node);
+        _controller.setCommentText(
+          id,
+          text,
+          width: settingGraphCommentWidthForText(text),
+        );
+      }
+    }
     _commentEditing = false;
     _commentEditingId = null;
     _notifySelectionChanged();
@@ -783,8 +821,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       );
     } finally {
       _editDialogOpen = false;
-      _controller.endCommentEdit();
       _endCommentEdit();
+      _controller.endCommentEdit();
     }
   }
 
@@ -1126,6 +1164,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               GraphNode.fallbackHeight,
             ),
           ),
+      width: settingGraphCommentWidthForText(''),
     );
     _controller.selection.selectNode(id);
   }

@@ -114,8 +114,8 @@ class UpdateService {
   /// GitHub 仓库名称（CNB 沿用同名仓库）
   static const String _githubRepo = 'QuickWrite';
 
-  /// 版本发布页地址
-  static const String releasesPageUrl = 'https://cnb.cool/$_owner/$_githubRepo/-/releases';
+  /// 版本发布页地址，统一指向 GitHub，不受检查更新所用源影响
+  static const String releasesPageUrl = 'https://github.com/$_owner/$_githubRepo/releases';
 
   /// 更新源列表
   ///

@@ -723,11 +723,15 @@ class NodeEditorController extends ChangeNotifier {
   /// that happened while the caret was elsewhere.
   ///
   /// No-op for an id that is not a note's, so a host cannot use this to write
-  /// a `text` field onto one of its own nodes.
-  void setCommentText(String id, String text) {
+  /// a `text` field onto one of its own nodes. An optional [width] rides in
+  /// the same edit, so a note reflowed for its text stays one undo step.
+  void setCommentText(String id, String text, {double? width}) {
     final node = _graph.nodes[id];
     if (node == null || !NodeComment.isComment(node)) return;
-    final next = NodeComment.withText(node, text);
+    GraphNode next = NodeComment.withText(node, text);
+    if (width != null && (next.width - width).abs() > 0.5) {
+      next = next.copyWith(width: width);
+    }
     if (identical(next, node)) return;
 
     final continuing = _commentBeingTyped == id;

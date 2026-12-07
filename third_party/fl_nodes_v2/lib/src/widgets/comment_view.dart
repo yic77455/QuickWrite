@@ -80,7 +80,7 @@ class _CommentPalette {
 
 const double _radius = 8;
 const double _padding = 12;
-const double _fontSize = 13;
+const double _fontSize = 12;
 const double _lineHeight = 1.35;
 
 /// A note zoomed out, from the same palette and measurements as the

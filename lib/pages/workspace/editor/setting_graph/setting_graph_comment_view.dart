@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,45 @@ import 'package:quick_write/shared/widgets/qw_text_field.dart';
 import 'setting_graph_lock_badge.dart';
 import 'setting_graph_node.dart';
 import 'setting_graph_search.dart';
+
+/// 注释字号与行高，卡片宽度按同一套排版测量
+const double _commentFontSize = 12;
+const double _commentLineHeight = 1.35;
+const double _commentHorizontalInset = 24;
+const double _commentBorder = 2;
+
+/// 注释卡片宽度：随最长一行文字在一个字宽与默认宽度之间伸缩
+double settingGraphCommentWidthForText(String text) {
+  final TextStyle style = settingGraphTextStyle(
+    TextStyle(height: _commentLineHeight),
+    fontSize: _commentFontSize,
+  );
+  final double minText = _measureCommentText('字', style);
+  final double maxText =
+      NodeComment.defaultWidth - _commentHorizontalInset - _commentBorder;
+  double widest = 0;
+  for (final String line in text.split('\n')) {
+    widest = math.max(
+      widest,
+      _measureCommentText(line.replaceAll('\t', '    '), style),
+    );
+  }
+  final double content = widest.clamp(minText, maxText);
+  return (content + _commentHorizontalInset + _commentBorder).clamp(
+    minText + _commentHorizontalInset + _commentBorder,
+    NodeComment.defaultWidth,
+  );
+}
+
+double _measureCommentText(String text, TextStyle style) {
+  final TextPainter painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final double width = painter.width;
+  painter.dispose();
+  return width;
+}
 
 /// 让选中的注释卡片进入编辑的一次性请求
 ///
@@ -132,8 +172,8 @@ class _CommentPalette {
 class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   static const double _radius = 8;
   static const EdgeInsets _padding = EdgeInsets.fromLTRB(12, 8, 12, 8);
-  static const double _fontSize = 13;
-  static const double _lineHeight = 1.35;
+  static const double _fontSize = _commentFontSize;
+  static const double _lineHeight = _commentLineHeight;
   static const double _minHeight = _fontSize * _lineHeight;
 
   late final TextEditingController _textController = TextEditingController(
@@ -170,8 +210,8 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
   void dispose() {
     _lockBadgeTimer?.cancel();
     if (_focusNode.hasFocus) {
-      widget.controller.endCommentEdit();
       widget.onEditEnd?.call();
+      widget.controller.endCommentEdit();
     }
     widget.editRequest.removeListener(_handleEditRequest);
     _focusNode.removeListener(_handleFocusChanged);
@@ -187,8 +227,9 @@ class _SettingGraphCommentViewState extends State<SettingGraphCommentView> {
       return;
     }
     setState(() => _isEditing = false);
-    widget.controller.endCommentEdit();
+    // 先应用退出编辑时的宽度，再结束输入合并，宽度与文字同属一步撤销
     widget.onEditEnd?.call();
+    widget.controller.endCommentEdit();
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
