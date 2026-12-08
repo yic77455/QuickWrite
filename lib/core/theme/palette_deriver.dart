@@ -78,6 +78,15 @@ class PaletteDeriver {
     final onErrorContainer =
         error != base.error ? _onColor(errorContainer) : base.onErrorContainer;
 
+    // 标签页锚点
+    final tabSelectedBg = _shift(base.surface, base.tabSelectedBg, surface);
+    final tabUnselectedBg = _shift(base.surface, base.tabUnselectedBg, surface);
+    final tabBorder = _shift(base.outline, base.tabBorder, border);
+    final tabHoverBg = _shift(base.hover, base.tabHoverBg, hover);
+    final tabHoverFg = _shift(base.text, base.tabHoverFg, text);
+    final tabModifiedMark = _shift(base.text, base.tabModifiedMark, text);
+    final tabCloseHoverBg = _shift(base.text, base.tabCloseHoverBg, text);
+
     return ThemePalette(
       brightness: base.brightness,
       seedColor: base.seedColor,
@@ -158,6 +167,13 @@ class PaletteDeriver {
       tooltipShadowAlpha: base.tooltipShadowAlpha,
       checkboxBorder: checkboxBorder,
       radioUnselected: base.radioUnselected,
+      tabSelectedBg: tabSelectedBg,
+      tabUnselectedBg: tabUnselectedBg,
+      tabBorder: tabBorder,
+      tabHoverBg: tabHoverBg,
+      tabHoverFg: tabHoverFg,
+      tabModifiedMark: tabModifiedMark,
+      tabCloseHoverBg: tabCloseHoverBg,
     );
   }
 

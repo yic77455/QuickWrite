@@ -151,6 +151,22 @@ class ThemePalette {
   /// 单选按钮未选中颜色
   final Color radioUnselected;
 
+  // ================= 标签页专用色 =================
+  /// 选中标签背景色
+  final Color tabSelectedBg;
+  /// 未选中标签背景色
+  final Color tabUnselectedBg;
+  /// 标签边框色
+  final Color tabBorder;
+  /// 标签悬停背景色
+  final Color tabHoverBg;
+  /// 标签悬停前景色
+  final Color tabHoverFg;
+  /// 标签修改标记色
+  final Color tabModifiedMark;
+  /// 标签关闭按钮悬停背景色
+  final Color tabCloseHoverBg;
+
   const ThemePalette({
     required this.brightness,
     required this.seedColor,
@@ -209,6 +225,13 @@ class ThemePalette {
     required this.tooltipShadowAlpha,
     required this.checkboxBorder,
     required this.radioUnselected,
+    required this.tabSelectedBg,
+    required this.tabUnselectedBg,
+    required this.tabBorder,
+    required this.tabHoverBg,
+    required this.tabHoverFg,
+    required this.tabModifiedMark,
+    required this.tabCloseHoverBg,
   });
 
   /// 是否支持 Tooltip 边框
@@ -287,6 +310,13 @@ class ThemePalette {
     tooltipShadowAlpha: 0.2,
     checkboxBorder: Color(0xFFC3C7CF),
     radioUnselected: Color(0xFF6E6E6E),
+    tabSelectedBg: Color(0xFFFFFFFF),
+    tabUnselectedBg: Color(0xFFF3F3F3),
+    tabBorder: Color(0xFFE0E0E0),
+    tabHoverBg: Color(0xFFE8E8E8),
+    tabHoverFg: Color(0xFF4A4A4A),
+    tabModifiedMark: Color(0xFF9E9E9E),
+    tabCloseHoverBg: Color(0xFF666666),
   );
 
   /// 暗色主题调色板
@@ -361,6 +391,13 @@ class ThemePalette {
     tooltipShadowAlpha: 0.35,
     checkboxBorder: Color(0xFF6B6D76),
     radioUnselected: Color(0xFF6B6D76),
+    tabSelectedBg: Color(0xFF242528),
+    tabUnselectedBg: Color(0xFF1A1B1D),
+    tabBorder: Color(0xFF2E2F34),
+    tabHoverBg: Color(0xFF212226),
+    tabHoverFg: Color(0xFFE4E5E9),
+    tabModifiedMark: Color(0xFF8A8C95),
+    tabCloseHoverBg: Color(0xFF4A4C54),
   );
 
   /// 全部字段的取值集合
@@ -424,6 +461,13 @@ class ThemePalette {
         tooltipShadowAlpha,
         checkboxBorder,
         radioUnselected,
+        tabSelectedBg,
+        tabUnselectedBg,
+        tabBorder,
+        tabHoverBg,
+        tabHoverFg,
+        tabModifiedMark,
+        tabCloseHoverBg,
       ];
 
   @override
