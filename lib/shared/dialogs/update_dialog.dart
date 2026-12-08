@@ -76,6 +76,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
   /// 当前下载任务的中止令牌
   UpdateCancelToken? _cancelToken;
 
+  /// 安装程序是否正在启动，结果未确定前不展示失败提示
+  bool _installerLaunching = false;
+
   /// 安装程序是否已成功启动
   bool _installerLaunched = false;
 
@@ -143,15 +146,18 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         },
       );
       if (!mounted) return;
+      final autoLaunch =
+          !PlatformCapabilities.isAndroid && _isInstaller(asset.name);
       setState(() {
         _stage = _UpdateStage.downloaded;
         _savedPath = path;
         _installerLaunched = false;
+        _installerLaunching = autoLaunch;
       });
 
       // 桌面端下载的是可运行安装包时直接拉起安装程序，省去用户手动查找；
       // 安卓端拉起安装程序需先取得「安装未知应用」授权，改由「立即安装」按钮触发
-      if (!PlatformCapabilities.isAndroid && _isInstaller(asset.name)) {
+      if (autoLaunch) {
         await _launchInstaller();
       }
     } on UpdateCancelledException {
@@ -179,34 +185,45 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
     final path = _savedPath;
     if (path == null) return;
 
-    if (PlatformCapabilities.isAndroid) {
-      if (!await AndroidNative.canInstallPackages()) {
-        await AndroidNative.openInstallPermissionSettings();
+    if (mounted) {
+      setState(() {
+        _installerLaunching = true;
+        _installerLaunched = false;
+      });
+    }
+
+    try {
+      if (PlatformCapabilities.isAndroid) {
+        if (!await AndroidNative.canInstallPackages()) {
+          await AndroidNative.openInstallPermissionSettings();
+          if (mounted) {
+            SnackBarService.show(context, '请先允许「快码字」安装未知应用，返回后可再次点击「立即安装」');
+          }
+          return;
+        }
+
+        final success = await AndroidNative.installApk(path);
         if (!mounted) return;
-        setState(() => _installerLaunched = false);
-        SnackBarService.show(context, '请先允许「快码字」安装未知应用，返回后可再次点击「立即安装」');
+        setState(() => _installerLaunched = success);
         return;
       }
 
-      final success = await AndroidNative.installApk(path);
-      if (!mounted) return;
-      setState(() => _installerLaunched = success);
-      return;
-    }
+      final launched = await UrlOpener.open(path);
 
-    final launched = await UrlOpener.open(path);
-
-    // Linux 上 xdg-open 依赖 .deb 的 MIME 关联，部分系统没有注册处理程序会直接失败；
-    // 此时退回到文件管理器，让用户双击安装包手动完成安装
-    if (!launched && PlatformCapabilities.isLinux) {
-      final revealed = await FileExplorer.revealAll([path]);
-      if (revealed && mounted) {
-        SnackBarService.show(context, '未能自动启动安装程序，已打开所在文件夹，请双击安装包完成安装');
+      // Linux 上 xdg-open 依赖 .deb 的 MIME 关联，部分系统没有注册处理程序会直接失败；
+      // 此时退回到文件管理器，让用户双击安装包手动完成安装
+      if (!launched && PlatformCapabilities.isLinux) {
+        final revealed = await FileExplorer.revealAll([path]);
+        if (revealed && mounted) {
+          SnackBarService.show(context, '未能自动启动安装程序，已打开所在文件夹，请双击安装包完成安装');
+        }
       }
-    }
 
-    if (!mounted) return;
-    setState(() => _installerLaunched = launched);
+      if (!mounted) return;
+      setState(() => _installerLaunched = launched);
+    } finally {
+      if (mounted) setState(() => _installerLaunching = false);
+    }
   }
 
   /// 判断下载的文件是否为可直接运行的安装程序
@@ -552,7 +569,9 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
         ),
         const SizedBox(height: 10),
         Text(
-          _installerLaunched
+          _installerLaunching
+              ? '正在启动安装程序…'
+              : _installerLaunched
               ? (PlatformCapabilities.isLinux
                     ? '已启动安装程序，请在应用中心完成安装；安装后请重新启动「快码字」。'
                     : '已启动安装程序，请按提示完成安装。')
@@ -587,7 +606,7 @@ class _UpdateDialogContentState extends State<_UpdateDialogContent> {
             if (isInstaller) ...[
               if (!PlatformCapabilities.isMobile) const SizedBox(width: 10),
               FilledButton.icon(
-                onPressed: _launchInstaller,
+                onPressed: _installerLaunching ? null : _launchInstaller,
                 icon: Icon(
                   isAndroid
                       ? Icons.install_mobile_outlined
