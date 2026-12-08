@@ -332,11 +332,39 @@ class _ConnectionSectionState extends State<ConnectionSection> {
 
   /// 底部操作按钮行：未连接时提供测试与连接，已连接时提供断开
   Widget _buildActionRow(BuildContext context, bool isConnected, bool isBusy) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     /// 操作进行中显示的加载指示器
     const loadingIndicator = SizedBox(
       width: 16,
       height: 16,
       child: CircularProgressIndicator(strokeWidth: 2),
+    );
+
+    // 忙碌态沿用主色而非主题的默认禁用底色，避免按钮在连接测试时闪白
+    final filledStyle = ButtonStyle(
+      backgroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+        return states.contains(WidgetState.disabled)
+            ? colorScheme.primary.withValues(alpha: 0.72)
+            : colorScheme.primary;
+      }),
+      foregroundColor: WidgetStateProperty.all<Color>(colorScheme.onPrimary),
+      overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+        if (states.contains(WidgetState.disabled)) return Colors.transparent;
+        if (states.contains(WidgetState.pressed)) {
+          return colorScheme.onPrimary.withValues(alpha: 0.24);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return colorScheme.onPrimary.withValues(alpha: 0.12);
+        }
+        return Colors.transparent;
+      }),
+      shape: WidgetStateProperty.all<OutlinedBorder>(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+      ),
+      padding: WidgetStateProperty.all<EdgeInsetsGeometry>(
+        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      ),
     );
 
     if (isConnected) {
@@ -369,6 +397,7 @@ class _ConnectionSectionState extends State<ConnectionSection> {
           ),
           const SizedBox(width: 12),
           FilledButton.icon(
+            style: filledStyle,
             onPressed: isBusy ? null : () => _connect(context),
             icon: const Icon(Icons.link, size: 16),
             label: const Text('连接'),
@@ -383,18 +412,21 @@ class _ConnectionSectionState extends State<ConnectionSection> {
   /// 由当前表单内容构造连接参数
   CloudConnectionConfig get _formConfig => CloudConnectionConfig(
     kind: _kind,
-    endpoint: _kind == RemoteStorageKind.webDav
-        ? _serverUrlController.text
-        : _s3EndpointController.text,
-    account: _kind == RemoteStorageKind.webDav
-        ? _usernameController.text
-        : _s3AccessKeyController.text,
-    secret: _kind == RemoteStorageKind.webDav
-        ? _passwordController.text
-        : _s3SecretKeyController.text,
-    remoteDir: _remoteDirController.text,
-    region: _s3RegionController.text,
-    bucket: _s3BucketController.text,
+    endpoint: (_kind == RemoteStorageKind.webDav
+            ? _serverUrlController.text
+            : _s3EndpointController.text)
+        .trimRight(),
+    account: (_kind == RemoteStorageKind.webDav
+            ? _usernameController.text
+            : _s3AccessKeyController.text)
+        .trimRight(),
+    secret: (_kind == RemoteStorageKind.webDav
+            ? _passwordController.text
+            : _s3SecretKeyController.text)
+        .trimRight(),
+    remoteDir: _remoteDirController.text.trimRight(),
+    region: _s3RegionController.text.trimRight(),
+    bucket: _s3BucketController.text.trimRight(),
     pathStyle: _s3PathStyle,
   );
 

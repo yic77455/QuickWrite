@@ -70,6 +70,11 @@ class WritingSessionTracker extends ChangeNotifier {
   /// 关闭时两者均不计入
   bool get includeSettingWords => SettingsService.instance.statsIncludeSettingWords;
 
+  /// 由工作台注入的统计屏蔽判定（设定图谱标签页下返回 true）
+  ///
+  /// 屏蔽时字数与活动时间均不记录，图谱编辑不计入码字统计与码字时长。
+  bool Function()? isStatsSuppressed;
+
   /// 空闲判定阈值（秒）：超过此时间无编辑活动则视为空闲
   ///
   /// 每次判定都读取当前设置，使用户在统计设置中修改后立即生效
@@ -140,7 +145,7 @@ class WritingSessionTracker extends ChangeNotifier {
   /// 同时累积到内存（即时刷新 UI）和 pending（防抖写入数据库）。
   /// 撤销/恢复不调用本方法，因此不影响今日码字与码字速度。
   void onWordsChanged({int typedDelta = 0, int pastedDelta = 0}) {
-    if (_isDisposed) return;
+    if (_isDisposed || isStatsSuppressed?.call() == true) return;
     if (typedDelta == 0 && pastedDelta == 0) return;
 
     // 累积到内存（即时刷新 UI）
@@ -165,6 +170,7 @@ class WritingSessionTracker extends ChangeNotifier {
   ///
   /// 每次用户输入时调用，刷新最近活动时间以维持"活跃"状态。
   void onActivity() {
+    if (_isDisposed || isStatsSuppressed?.call() == true) return;
     _hasStartedWriting = true;
     _lastActivityTime = DateTime.now();
   }
@@ -187,8 +193,8 @@ class WritingSessionTracker extends ChangeNotifier {
       _currentDate = today;
     }
 
-    // 时长统计：用户开始码字后才计时，活跃时累加码字时长并累积落库，空闲时累加空闲时长
-    if (_hasStartedWriting) {
+    // 时长统计：用户开始码字后才计时，设定图谱标签页下不计时
+    if (_hasStartedWriting && isStatsSuppressed?.call() != true) {
       final idleSeconds = now.difference(_lastActivityTime).inSeconds;
       if (idleSeconds <= _idleThresholdSeconds) {
         _sessionDurationSeconds++;

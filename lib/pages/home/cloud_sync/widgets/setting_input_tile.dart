@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -33,6 +34,9 @@ class SettingInputTile extends StatelessWidget {
   /// 图标强调色，为 null 时使用主题主色
   final Color? accentColor;
 
+  /// 是否清理粘贴时误带的尾部空白
+  final bool trimTrailingWhitespace;
+
   const SettingInputTile({
     super.key,
     required this.icon,
@@ -43,6 +47,7 @@ class SettingInputTile extends StatelessWidget {
     this.obscureText = false,
     this.suffixIcon,
     this.accentColor,
+    this.trimTrailingWhitespace = true,
   });
 
   @override
@@ -132,6 +137,9 @@ class SettingInputTile extends StatelessWidget {
     return QwTextField(
       controller: controller,
       obscureText: obscureText,
+      inputFormatters: trimTrailingWhitespace
+          ? const [_TrimTrailingWhitespaceFormatter()]
+          : null,
       // 点击输入框以外的区域（如测试连接、连接、立即同步等按钮）时取消输入框焦点，
       // 移动端平台默认不处理点击外部区域的行为
       onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
@@ -139,6 +147,30 @@ class SettingInputTile extends StatelessWidget {
         hintText: hintText,
         suffixIcon: suffixIcon,
       ),
+    );
+  }
+}
+
+/// 清理输入内容末尾的空格与换行
+///
+/// 粘贴密钥时容易带入复制时多出的空白，这类字符在地址与凭据中通常没有意义。
+class _TrimTrailingWhitespaceFormatter extends TextInputFormatter {
+  const _TrimTrailingWhitespaceFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final trimmed = newValue.text.trimRight();
+    if (trimmed == newValue.text) return newValue;
+
+    return newValue.copyWith(
+      text: trimmed,
+      selection: TextSelection.collapsed(
+        offset: newValue.selection.baseOffset.clamp(0, trimmed.length),
+      ),
+      composing: TextRange.empty,
     );
   }
 }

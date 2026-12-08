@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/clipboard_state_cache.dart';
+import 'package:quick_write/core/utils/edge_pan_velocity.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
@@ -137,7 +138,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   static const double _minScale = 0.2;
   static const double _maxScale = 2.5;
   static const double _autoPanEdge = 56;
-  static const double _autoPanSpeed = 11;
+  static const double _autoPanSpeed = 600;
   static const Duration _reflowDuration = Duration(milliseconds: 150);
   static const Curve _reflowCurve = Curves.easeOutCubic;
 
@@ -230,6 +231,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   bool _isPanning = false;
   bool _isSelecting = false;
   Offset _selectionStart = Offset.zero;
+  Offset _selectionPointerViewport = Offset.zero;
   Rect? _selectionRect;
   String? _pointerDownNodeId;
 
@@ -253,6 +255,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   Offset _dragPointerViewport = Offset.zero;
   Offset _autoPanVelocity = Offset.zero;
+  Duration _autoPanElapsed = Duration.zero;
   late final Ticker _autoPanTicker;
 
   final Map<String, TextEditingController> _textControllers = {};
@@ -2187,6 +2190,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _gestureStartScale = _scale;
     _lastFocalPoint = details.localFocalPoint;
     if (_drag != null) return;
+    _stopAutoPan();
     if (PlatformCapabilities.isMobile) {
       // 移动端手势同时承担平移与缩放，触摸即接管画布
       _stopOffsetAnimation();
@@ -2198,6 +2202,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       _focusNode.requestFocus();
       _isSelecting = true;
       _selectionStart = details.localFocalPoint;
+      _selectionPointerViewport = details.localFocalPoint;
       setState(() => _selectionRect = Rect.fromPoints(_selectionStart, _selectionStart));
       return;
     }
@@ -2219,13 +2224,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return;
     }
     if (_isSelecting) {
-      final Rect rect = Rect.fromPoints(_selectionStart, focal);
-      setState(() => _selectionRect = rect);
-      // 拖动过程中实时命中，选框扫过的节点立即进入选中态
-      if (_isSelectionMeaningful(rect)) {
-        _marqueeDragged = true;
-        _updateSelection(_hitNodesInRect(rect));
-      }
+      _selectionPointerViewport = focal;
+      _applySelectionPointer(focal);
+      _updateAutoPan(focal);
       return;
     }
     if (PlatformCapabilities.isMobile) {
@@ -2241,6 +2242,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   }
 
   void _onScaleEnd(ScaleEndDetails details) {
+    _stopAutoPan();
     if (_isPanning) {
       setState(() => _isPanning = false);
       return;
@@ -2252,6 +2254,16 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     setState(() => _selectionRect = null);
 
     if (rect == null || !_isSelectionMeaningful(rect)) return;
+    _updateSelection(_hitNodesInRect(rect));
+  }
+
+  /// 按指针位置刷新选框并实时命中节点
+  void _applySelectionPointer(Offset viewportPoint) {
+    if (!_isSelecting) return;
+    final Rect rect = Rect.fromPoints(_selectionStart, viewportPoint);
+    if (_selectionRect != rect) setState(() => _selectionRect = rect);
+    if (!_isSelectionMeaningful(rect)) return;
+    _marqueeDragged = true;
     _updateSelection(_hitNodesInRect(rect));
   }
 
@@ -2352,41 +2364,44 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   /// 指针靠近视口边缘时持续平移画布
   void _updateAutoPan(Offset viewportPoint) {
-    final Size size = _viewportSize;
-    double vx = 0;
-    double vy = 0;
-    if (size.width > _autoPanEdge * 2) {
-      if (viewportPoint.dx < _autoPanEdge) {
-        vx = (viewportPoint.dx - _autoPanEdge) / _autoPanEdge;
-      } else if (viewportPoint.dx > size.width - _autoPanEdge) {
-        vx = (viewportPoint.dx - (size.width - _autoPanEdge)) / _autoPanEdge;
-      }
-    }
-    if (size.height > _autoPanEdge * 2) {
-      if (viewportPoint.dy < _autoPanEdge) {
-        vy = (viewportPoint.dy - _autoPanEdge) / _autoPanEdge;
-      } else if (viewportPoint.dy > size.height - _autoPanEdge) {
-        vy = (viewportPoint.dy - (size.height - _autoPanEdge)) / _autoPanEdge;
-      }
-    }
-
-    // 向边缘外侧推，内容反向移动
-    _autoPanVelocity = Offset(-vx, -vy) * _autoPanSpeed;
+    // 辅助函数返回朝边缘的速度，内容要反向移动
+    _autoPanVelocity = -edgePanVelocity(
+      viewportPoint,
+      _viewportSize,
+      margin: _autoPanEdge,
+      speed: _autoPanSpeed,
+    );
     if (_autoPanVelocity == Offset.zero) {
       if (_autoPanTicker.isActive) _autoPanTicker.stop();
     } else if (!_autoPanTicker.isActive) {
+      _autoPanElapsed = Duration.zero;
       _autoPanTicker.start();
     }
   }
 
   void _onAutoPanTick(Duration elapsed) {
-    if (_drag == null) {
-      _autoPanTicker.stop();
+    if (_drag == null && !_isSelecting) {
+      _stopAutoPan();
       return;
     }
     if (_autoPanVelocity == Offset.zero) return;
-    setState(() => _offset += _autoPanVelocity);
-    _applyDragPointer(_dragPointerViewport);
+    final double seconds =
+        (elapsed - _autoPanElapsed).inMicroseconds / Duration.microsecondsPerSecond;
+    _autoPanElapsed = elapsed;
+    // 卡顿时最多按 50 毫秒推进，避免视图突然跳很远
+    final double step = math.min(seconds, 1 / 20);
+    if (step <= 0) return;
+    setState(() => _offset += _autoPanVelocity * step);
+    if (_drag != null) {
+      _applyDragPointer(_dragPointerViewport);
+    } else {
+      _applySelectionPointer(_selectionPointerViewport);
+    }
+  }
+
+  void _stopAutoPan() {
+    if (_autoPanTicker.isActive) _autoPanTicker.stop();
+    _autoPanVelocity = Offset.zero;
   }
 
   /// 解析落点：先就近选行，再按指针落在卡片上的位置决定插入方式
@@ -2528,8 +2543,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final _DragSession? drag = _drag;
     if (drag == null) return;
     final MindMapDropTarget? target = commit ? drag.target : null;
-    if (_autoPanTicker.isActive) _autoPanTicker.stop();
-    _autoPanVelocity = Offset.zero;
+    _stopAutoPan();
     _lastDragEndAt = DateTime.now();
 
     setState(() {

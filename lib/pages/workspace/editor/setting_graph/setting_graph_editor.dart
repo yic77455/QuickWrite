@@ -85,6 +85,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   bool _isLoading = true;
   String? _loadError;
 
+  /// 最近一次保存失败的原因
+  String? _saveError;
+
   /// 载入图谱期间抑制「已修改」标记
   bool _suppressDirty = true;
   bool _needInitialFit = false;
@@ -397,16 +400,24 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     context.read<WorkspaceProvider>().notifyEditHistoryChanged();
   }
 
-  /// 保存并给出结果提示
+  /// 保存并在失败时给出提示
   Future<void> _handleSave() async {
+    _saveError = null;
     final bool success = await (widget.onSave?.call() ?? saveNow());
-    if (!mounted) return;
-    SnackBarService.show(context, success ? '图谱已保存' : '保存失败');
+    if (!mounted || success) return;
+    SnackBarService.show(context, '保存失败：${_saveError ?? '未知错误'}');
   }
 
   /// 立即保存图谱，返回是否成功
   Future<bool> saveNow() async {
-    if (_isLoading || _loadError != null) return false;
+    if (_isLoading) {
+      _saveError = '图谱尚未载入完成';
+      return false;
+    }
+    if (_loadError != null) {
+      _saveError = _loadError;
+      return false;
+    }
     final bool success = await SettingGraphStore.instance.write(
       widget.filePath,
       GraphDocument(
@@ -414,7 +425,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         viewport: _controller.camera.viewport,
       ),
     );
-    if (success) _controller.project.markSaved();
+    if (success) {
+      _saveError = null;
+      _controller.project.markSaved();
+    } else {
+      _saveError = SettingGraphStore.instance.lastWriteError ?? '文件写入失败';
+    }
     return success;
   }
 

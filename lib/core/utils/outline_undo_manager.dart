@@ -162,6 +162,33 @@ class OutlineUndoManager {
   /// 是否正在批量操作中
   bool get isBatching => _isBatching;
 
+  /// 撤销/重做快照中引用的图片文件名
+  ///
+  /// 清理附加图片时保留这些文件，保证撤销/重做能恢复图片显示。
+  Set<String> get retainedImageFileNames {
+    final Set<String> result = {};
+    void collect(OutlineTreeSnapshot snapshot) {
+      void walk(OutlineNode node) {
+        if (node.imageFileName.isNotEmpty) result.add(node.imageFileName);
+        for (final child in node.children) {
+          walk(child);
+        }
+      }
+      for (final root in snapshot.roots) {
+        walk(root);
+      }
+    }
+    for (final action in _undoStack) {
+      collect(action.before);
+      collect(action.after);
+    }
+    for (final action in _redoStack) {
+      collect(action.before);
+      collect(action.after);
+    }
+    return result;
+  }
+
   /// 注册控制器到管理器
   ///
   /// 注册后，管理器会监听该控制器的文本变化并自动记录撤销项。

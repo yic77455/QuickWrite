@@ -1,10 +1,13 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:isar/isar.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/recycle_item.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/services/database_service.dart';
+import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/cloud_sync/metadata_sync.dart';
+import 'package:quick_write/core/services/cloud_sync/metadata_types.dart';
 import 'package:quick_write/core/services/cloud_sync/remote_storage.dart';
 import 'package:quick_write/core/services/cloud_sync/sync_models.dart';
 import 'package:quick_write/core/services/cloud_sync/sync_planner.dart';
@@ -75,6 +78,88 @@ class SyncEngine {
     return _buildPlanFrom(index);
   }
 
+  /// 从云端恢复数据
+  ///
+  /// 先恢复云端仍存在的元数据并撤回删除记录，再补齐本地缺失的文件。
+  /// 恢复由用户主动触发，因此不再重复弹出风险确认
+  Future<CloudRestoreSummary> restoreFromCloud() async {
+    final isar = await _requireIsar();
+    final restoreResult = await _metadataSync.restoreDeletedEntities(
+      isar: isar,
+    );
+
+    // 待清理队列中的文件可能正是本次要恢复的内容，先撤销这些登记
+    _stateStore.clearPendingRemoteDeletes();
+
+    await _storage.ensureDirectory(_storage.remoteDir);
+    final remoteFiles = await _storage.listFilesRecursive();
+    final index = await _buildIndex();
+    final cloudWinsKeys = <String>{};
+
+    for (final file in remoteFiles) {
+      final restored = _isRestoredFileKey(
+        file.key,
+        restoreResult.restoredKeys,
+      );
+      final localPath = index.localPathOf(file.key);
+      final localExists =
+          localPath != null && await File(localPath).exists();
+      // 已恢复的实体以云端内容为准，避免回收站副本与云端版本产生冲突副本
+      if (localExists && !restored) continue;
+
+      cloudWinsKeys.add(file.key);
+      _stateStore.removeBaseline(file.key);
+    }
+    await _stateStore.save();
+
+    final summary = await sync(
+      onConfirmRisk: (_) async => true,
+      cloudWinsKeys: cloudWinsKeys,
+    );
+    return CloudRestoreSummary(
+      restoredEntityCount: restoreResult.entityCount,
+      sync: summary,
+    );
+  }
+
+  /// 判断远端文件是否属于本次恢复的实体
+  bool _isRestoredFileKey(
+    String key,
+    Map<String, Set<String>> restoredKeys,
+  ) {
+    if (key.startsWith(kBooksKeyPrefix)) {
+      final parts = key.split('/');
+      if (parts.length < 3) return false;
+      final bookUuid = parts[1];
+      if (restoredKeys[kBooksCollection]?.contains(bookUuid) == true) {
+        return true;
+      }
+      if (parts.length < 4) return false;
+      final uuid = parts[3].split('.').first;
+      if (parts[2] == 'chapters') {
+        return restoredKeys[kChaptersCollection]?.contains(uuid) ?? false;
+      }
+      if (parts[2] == 'settings') {
+        return restoredKeys[kSettingItemsCollection]?.contains(uuid) ?? false;
+      }
+      return false;
+    }
+
+    if (key.startsWith(kDictKeyPrefix)) {
+      final id = key
+          .substring(kDictKeyPrefix.length)
+          .replaceFirst(kDictFileExtension, '');
+      return restoredKeys[kDictsCollection]?.contains(id) ?? false;
+    }
+    if (key.startsWith(kThemeKeyPrefix)) {
+      final id = key
+          .substring(kThemeKeyPrefix.length)
+          .replaceFirst(kThemeFileExtension, '');
+      return restoredKeys[kThemesCollection]?.contains(id) ?? false;
+    }
+    return false;
+  }
+
   // ================= 同步执行 =================
 
   /// 执行一次完整同步
@@ -85,6 +170,7 @@ class SyncEngine {
   Future<SyncSummary> sync({
     void Function(int done, int total)? onProgress,
     Future<bool> Function(SyncRiskAssessment risk)? onConfirmRisk,
+    Set<String> cloudWinsKeys = const {},
   }) async {
     final isar = await _requireIsar();
 
@@ -107,7 +193,15 @@ class SyncEngine {
     // 避免重复请求
     await _storage.ensureDirectory(_storage.remoteDir);
     final remoteFiles = await _storage.listFilesRecursive();
-    final plan = _planFrom(index, remoteFiles);
+    final rawPlan = _planFrom(
+      index,
+      remoteFiles,
+      cloudWinsKeys: cloudWinsKeys,
+    );
+    // 首次同步时本机设置仍是默认值，云端设置可直接覆盖，无需另存冲突副本
+    final plan = isFirstSync && SettingsService.instance.isAtPlatformDefaults
+        ? _preferRemoteAppSettings(rawPlan, remoteFiles)
+        : rawPlan;
 
     // 查找待清理的远端书籍正文目录：删除不可逆，需在执行前纳入风险预检
     final deletableBookDirs = await _metadataSync.findDeletableBookDirs(
@@ -255,8 +349,34 @@ class SyncEngine {
     return _planFrom(index, remoteFiles);
   }
 
+  /// 首次同步时让云端的设置文件覆盖本机默认设置
+  SyncPlan _preferRemoteAppSettings(
+    SyncPlan plan,
+    List<RemoteSyncFile> remoteFiles,
+  ) {
+    final key = appSettingsSyncKeyForCurrentPlatform();
+    if (!remoteFiles.any((file) => file.key == key)) return plan;
+
+    return SyncPlan([
+      for (final item in plan.items)
+        if (item.key == key && item.action == SyncAction.keepBoth)
+          SyncPlanItem(
+            key: item.key,
+            action: SyncAction.download,
+            local: item.local,
+            remote: item.remote,
+          )
+        else
+          item,
+    ]);
+  }
+
   /// 依据本地索引与远端清单生成差异计划
-  SyncPlan _planFrom(WorkspaceIndex index, List<RemoteSyncFile> remoteFiles) {
+  SyncPlan _planFrom(
+    WorkspaceIndex index,
+    List<RemoteSyncFile> remoteFiles, {
+    Set<String> cloudWinsKeys = const {},
+  }) {
     // 只处理能在本地定位的文件：远端存在但本地数据库尚无对应实体的文件，
     // 需等待元数据同步在本机建立实体后才能落到具体路径
     final locatableFiles = [
@@ -264,11 +384,27 @@ class SyncEngine {
         if (index.localPathOf(file.key) != null) file,
     ];
 
-    return _planner.buildPlan(
+    final plan = _planner.buildPlan(
       localFiles: index.files,
       remoteFiles: locatableFiles,
       baselines: _stateStore.baselines,
     );
+    if (cloudWinsKeys.isEmpty) return plan;
+
+    // 恢复时刻意以云端为准，两端同时存在但本地文件缺失的项不再保留双份
+    return SyncPlan([
+      for (final item in plan.items)
+        if (item.action == SyncAction.keepBoth &&
+            cloudWinsKeys.contains(item.key))
+          SyncPlanItem(
+            key: item.key,
+            action: SyncAction.download,
+            local: item.local,
+            remote: item.remote,
+          )
+        else
+          item,
+    ]);
   }
 
   /// 清理回收站中章节与设定项对应的远端文件

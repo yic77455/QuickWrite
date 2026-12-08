@@ -119,6 +119,11 @@ class MobileToolsCard extends StatelessWidget {
   /// 大纲模式下段落整理不可用，导图模式下则由平衡布局替代
   final bool isOutlineTab;
 
+  /// 当前标签页是否为设定图谱
+  ///
+  /// 设定图谱与大纲一样不支持段落整理
+  final bool isSettingGraphTab;
+
   /// 当前大纲编辑器是否处于思维导图视图
   final bool isMindMapMode;
 
@@ -133,6 +138,7 @@ class MobileToolsCard extends StatelessWidget {
     required this.onSelected,
     required this.isChapterTab,
     required this.isOutlineTab,
+    required this.isSettingGraphTab,
     required this.isMindMapMode,
     required this.maxHeight,
   });
@@ -177,6 +183,7 @@ class MobileToolsCard extends StatelessWidget {
 
   /// 构建一行工具项，并为不足一行的部分补空位，保证各行图标纵向对齐
   Widget _buildRow(List<_ToolEntry> entries) {
+    final bool paragraphUnavailable = isOutlineTab || isSettingGraphTab;
     return Row(
       children: [
         for (final entry in entries)
@@ -184,10 +191,12 @@ class MobileToolsCard extends StatelessWidget {
             child: _ToolItem(
               entry: entry,
               enabled: (!entry.chapterOnly || isChapterTab) &&
-                  (!entry.textEditorOnly || !isOutlineTab),
-              tooltip: entry.textEditorOnly && isOutlineTab
-                  ? '大纲编辑器不支持段落整理'
-                  : entry.tooltip,
+                  (!entry.textEditorOnly || !paragraphUnavailable),
+              tooltip: entry.textEditorOnly && isSettingGraphTab
+                  ? '设定图谱不支持段落整理'
+                  : entry.textEditorOnly && isOutlineTab
+                      ? '大纲编辑器不支持段落整理'
+                      : entry.tooltip,
               onTap: () => onSelected(entry.action),
             ),
           ),

@@ -104,6 +104,9 @@ class CloudSyncProvider extends ChangeNotifier {
   /// 执行一次完整同步
   Future<CloudSyncResult> syncNow() => _service.syncNow();
 
+  /// 从云端恢复数据并撤回云端删除记录
+  Future<CloudSyncResult> restoreFromCloud() => _service.restoreFromCloud();
+
   /// 清空云端同步数据
   Future<CloudSyncResult> clearRemoteData() => _service.clearRemoteData();
 

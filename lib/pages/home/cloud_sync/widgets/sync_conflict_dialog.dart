@@ -44,18 +44,23 @@ const Set<String> _textExtensions = {
 /// [conflicts] 本次另存出的冲突副本
 Future<void> showSyncConflictDialog(
   GlobalKey<NavigatorState> navigatorKey,
-  List<SyncConflictCopy> conflicts,
-) async {
+  List<SyncConflictCopy> conflicts, {
+  String title = '同步保留了冲突副本',
+  bool historical = false,
+}) async {
   final context = navigatorKey.currentContext;
-  if (context == null || conflicts.isEmpty) return;
+  if (context == null) return;
 
   await showDialogBase<void>(
     context: context,
-    title: '同步保留了冲突副本',
+    title: title,
     width: 460,
     height: 540,
     barrierDismissible: false,
-    content: _SyncConflictDialogContent(conflicts: conflicts),
+    content: _SyncConflictDialogContent(
+      conflicts: conflicts,
+      historical: historical,
+    ),
   );
 }
 
@@ -64,7 +69,13 @@ class _SyncConflictDialogContent extends StatefulWidget {
   /// 本次待处理的冲突副本
   final List<SyncConflictCopy> conflicts;
 
-  const _SyncConflictDialogContent({required this.conflicts});
+  /// 是否为主动查看的历史冲突副本
+  final bool historical;
+
+  const _SyncConflictDialogContent({
+    required this.conflicts,
+    this.historical = false,
+  });
 
   @override
   State<_SyncConflictDialogContent> createState() =>
@@ -83,7 +94,10 @@ class _SyncConflictDialogContentState
       title: '冲突文件对比',
       width: 560,
       height: 560,
-      content: _ConflictCompareContent(conflict: conflict),
+      content: _ConflictCompareContent(
+        conflict: conflict,
+        historical: widget.historical,
+      ),
     );
     if (!mounted || replaced != true) return;
 
@@ -102,9 +116,14 @@ class _SyncConflictDialogContentState
           // 冲突说明：说明冲突来源与可执行的处理方式
           Text(
             _conflicts.isEmpty
-                ? '所有冲突副本都已处理完毕。'
+                ? (widget.historical
+                    ? '当前没有冲突文件。'
+                    : '所有冲突副本都已处理完毕。')
+                : widget.historical
+                ? '本机当前有 ${_conflicts.length} 个未处理的冲突副本（含之前同步留下的）。'
+                      '点击文件可对比两版内容，并用副本替换当前文件或删除副本。'
                 : '本次同步有 ${_conflicts.length} 处内容两端都做过修改，'
-                      '已把本机版本另存为冲突副本。点按文件可查看两版内容，'
+                      '已把本机版本另存为冲突副本。点击文件可查看两版内容，'
                       '并决定是否用副本替换当前文件。',
             style: context.bodyMedium?.copyWith(
               height: 1.5,
@@ -117,7 +136,7 @@ class _SyncConflictDialogContentState
             child: _conflicts.isEmpty
                 ? Center(
                     child: Text(
-                      '暂无待处理的冲突副本',
+                      widget.historical ? '暂无冲突文件' : '暂无待处理的冲突副本',
                       style: context.bodyMedium?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -204,9 +223,18 @@ class _ConflictItem extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
+                      _syncTimeLabelOf(conflict.createdAt),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.bodySmall?.copyWith(
+                        color: colorScheme.tertiary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
                       contextLabel == null
-                          ? '点按查看当前文件与冲突副本的内容'
-                          : '$contextLabel · 点按查看两版内容',
+                          ? '点击查看当前文件与冲突副本的内容'
+                          : '$contextLabel · 点击查看两版内容',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.bodySmall?.copyWith(
@@ -235,7 +263,13 @@ class _ConflictCompareContent extends StatefulWidget {
   /// 待对比的冲突副本
   final SyncConflictCopy conflict;
 
-  const _ConflictCompareContent({required this.conflict});
+  /// 是否为主动查看的历史冲突副本
+  final bool historical;
+
+  const _ConflictCompareContent({
+    required this.conflict,
+    this.historical = false,
+  });
 
   @override
   State<_ConflictCompareContent> createState() =>
@@ -336,6 +370,32 @@ class _ConflictCompareContentState extends State<_ConflictCompareContent> {
     }
   }
 
+  /// 删除冲突副本，保留当前正式文件
+  Future<void> _deleteCopy() async {
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: '删除冲突副本？',
+      description: '将删除「${_fileNameOf(widget.conflict.copyPath)}」，'
+          '当前文件保持不变，此操作不可恢复。',
+      type: ConfirmType.delete,
+      confirmText: '删除',
+      cancelText: '取消',
+    );
+    if (!confirmed || !mounted) return;
+
+    final overlay = Overlay.of(context, rootOverlay: true);
+    try {
+      await SyncConflictResolver.deleteCopy(widget.conflict);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+      SnackBarService.showOnOverlay(overlay, '已删除冲突副本');
+    } catch (e) {
+      debugPrint('删除冲突副本失败: $e');
+      if (!mounted) return;
+      SnackBarService.showError(context, '删除失败，请稍后重试');
+    }
+  }
+
   /// 在系统文件管理器中定位冲突副本（仅桌面端可用）
   Future<void> _revealCopy() async {
     final revealed = await FileExplorer.revealAll([widget.conflict.copyPath]);
@@ -364,7 +424,9 @@ class _ConflictCompareContentState extends State<_ConflictCompareContent> {
           ),
           const SizedBox(height: 4),
           Text(
-            '「当前文件」为本次同步写入的版本，「冲突副本」为本机修改过的版本',
+            widget.historical
+                ? '「当前文件」为同步写入的版本，「冲突副本」为该次冲突保存的本机版本'
+                : '「当前文件」为本次同步写入的版本，「冲突副本」为本机修改过的版本',
             style: context.bodySmall?.copyWith(
               height: 1.4,
               color: colorScheme.onSurfaceVariant,
@@ -397,6 +459,12 @@ class _ConflictCompareContentState extends State<_ConflictCompareContent> {
                   icon: const Icon(Icons.folder_open_outlined, size: 18),
                   label: const Text('定位副本文件'),
                 ),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: colorScheme.error),
+                onPressed: _replacing || copyMissing ? null : _deleteCopy,
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('删除副本'),
+              ),
               const Spacer(),
               TextButton(
                 onPressed: _replacing
@@ -524,6 +592,14 @@ class _ConflictPreview {
   final int size;
 
   const _ConflictPreview({required this.kind, this.text, this.size = 0});
+}
+
+/// 生成冲突记录所属同步的时间说明
+String _syncTimeLabelOf(DateTime? time) {
+  if (time == null) return '同步时间未知';
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${time.year}-${two(time.month)}-${two(time.day)} '
+      '${two(time.hour)}:${two(time.minute)}:${two(time.second)} 的同步冲突';
 }
 
 /// 获取路径中的文件名

@@ -96,11 +96,39 @@ class SyncStatusSection extends StatelessWidget {
 
   /// 底部操作按钮行：手动触发一次同步
   Widget _buildSyncActionRow(BuildContext context, CloudSyncProvider provider) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     /// 同步进行中显示的加载指示器
     const loadingIndicator = SizedBox(
       width: 16,
       height: 16,
       child: CircularProgressIndicator(strokeWidth: 2),
+    );
+
+    // 忙碌态保持主色，避免按钮闪白
+    final filledStyle = ButtonStyle(
+      backgroundColor: WidgetStateProperty.resolveWith<Color>((states) {
+        return states.contains(WidgetState.disabled)
+            ? colorScheme.primary.withValues(alpha: 0.72)
+            : colorScheme.primary;
+      }),
+      foregroundColor: WidgetStateProperty.all<Color>(colorScheme.onPrimary),
+      overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
+        if (states.contains(WidgetState.disabled)) return Colors.transparent;
+        if (states.contains(WidgetState.pressed)) {
+          return colorScheme.onPrimary.withValues(alpha: 0.24);
+        }
+        if (states.contains(WidgetState.hovered)) {
+          return colorScheme.onPrimary.withValues(alpha: 0.12);
+        }
+        return Colors.transparent;
+      }),
+      shape: WidgetStateProperty.all<OutlinedBorder>(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+      ),
+      padding: WidgetStateProperty.all<EdgeInsetsGeometry>(
+        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      ),
     );
 
     return Padding(
@@ -109,7 +137,16 @@ class SyncStatusSection extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
           if (provider.isBusy) ...[loadingIndicator, const SizedBox(width: 12)],
+          OutlinedButton.icon(
+            onPressed: provider.isConnected && !provider.isBusy
+                ? () => _confirmRestore(context)
+                : null,
+            icon: const Icon(Icons.cloud_download_outlined, size: 16),
+            label: const Text('从云端恢复'),
+          ),
+          const SizedBox(width: 12),
           FilledButton.icon(
+            style: filledStyle,
             onPressed: provider.isConnected && !provider.isBusy
                 ? () => _syncNow(context)
                 : null,
@@ -119,6 +156,32 @@ class SyncStatusSection extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// 确认从云端恢复：恢复本地缺失内容并撤回云端删除记录
+  void _confirmRestore(BuildContext context) {
+    showConfirmDialog(
+      context: context,
+      title: '从云端恢复',
+      description: '将按云端数据恢复本地缺失的记录与文件，并撤回云端已有的删除记录。'
+          '本地已有内容不会被覆盖。确定继续吗？',
+      type: ConfirmType.info,
+      confirmText: '恢复',
+      cancelText: '取消',
+      onConfirm: () => _restoreFromCloud(context),
+    );
+  }
+
+  /// 执行从云端恢复并刷新书架
+  Future<void> _restoreFromCloud(BuildContext context) async {
+    final bookshelf = context.read<BookshelfProvider>();
+    final result = await context.read<CloudSyncProvider>().restoreFromCloud();
+    if (!context.mounted) return;
+
+    await bookshelf.refresh();
+    if (!context.mounted) return;
+
+    SnackBarService.show(context, result.message);
   }
 
   /// 格式化同步时间的显示文本

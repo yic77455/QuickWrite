@@ -23,6 +23,12 @@ const String _desktopAppSettingsKey = 'app/settings.json';
 /// 移动端应用配置文件的逻辑键
 const String _mobileAppSettingsKey = 'app/settings.mobile.json';
 
+/// 当前平台使用的应用配置文件逻辑键
+String appSettingsSyncKeyForCurrentPlatform() =>
+    PlatformCapabilities.isMobile
+        ? _mobileAppSettingsKey
+        : _desktopAppSettingsKey;
+
 /// 书籍的章节正文目录名
 const String _chaptersDirName = 'chapters';
 

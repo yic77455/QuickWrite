@@ -4,6 +4,7 @@ import 'package:isar/isar.dart';
 import 'package:quick_write/core/models/book.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/recycle_bin.dart';
+import 'package:quick_write/core/models/recycle_item.dart';
 import 'package:quick_write/core/models/setting_group.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/models/volume.dart';
@@ -128,6 +129,207 @@ class MetadataSync {
       deletedDictIds: deletedDictIdsOf(outcome.merged),
       deletedThemeIds: deletedThemeIdsOf(outcome.merged),
     );
+  }
+
+  /// 从云端恢复被删除的实体，并撤回云端删除记录
+  ///
+  /// 云端仍有实体的直接写回本机；云端只剩删除记录时，
+  /// 借助本机回收站中保留的信息重建实体，文件由后续文件同步从云端补齐
+  Future<MetadataRestoreResult> restoreDeletedEntities({
+    required Isar isar,
+  }) async {
+    final remote = await _loadRemote();
+    final tombstones = {
+      for (final type in kMetadataEntityTypes)
+        type.name: remote.combined[type.name].tombstones
+            .map((item) => item.uuid)
+            .toSet(),
+    };
+    final restoredKeys = <String, Set<String>>{};
+
+    // 先恢复云端仍存在的实体
+    for (final type in kMetadataEntityTypes) {
+      final entities = remote.combined[type.name].entities;
+      final localKeys = {
+        for (final entity in await type.loadAll(isar)) type.keyOf(entity),
+      };
+      final missing = [
+        for (final entity in entities)
+          if (!localKeys.contains(type.keyOf(entity))) entity,
+      ];
+      if (missing.isNotEmpty) {
+        await isar.writeTxn(() async {
+          await type.putAll(isar, missing);
+        });
+      }
+      restoredKeys[type.name] = missing.map(type.keyOf).toSet();
+    }
+
+    // 删除记录对应的实体已从云端元数据移除，从本机回收站重建
+    final bookKeys = await _restoreBooksFromRecycleBin(
+      isar,
+      tombstones[kBooksCollection] ?? const {},
+    );
+    restoredKeys[kBooksCollection]!.addAll(bookKeys);
+
+    final recycledItems = await isar.recycleItemModels.where().findAll();
+    final chapterItems = [
+      for (final item in recycledItems)
+        if (item.isChapter &&
+            tombstones[kChaptersCollection]?.contains(item.itemUuid) == true)
+          item,
+    ];
+    final settingItems = [
+      for (final item in recycledItems)
+        if (item.isSetting &&
+            tombstones[kSettingItemsCollection]?.contains(item.itemUuid) ==
+                true)
+          item,
+    ];
+    if (chapterItems.isNotEmpty || settingItems.isNotEmpty) {
+      await _restoreRecycledItems(
+        isar: isar,
+        chapterItems: chapterItems,
+        settingItems: settingItems,
+      );
+      restoredKeys[kChaptersCollection]!.addAll(
+        chapterItems.map((item) => item.itemUuid),
+      );
+      restoredKeys[kSettingItemsCollection]!.addAll(
+        settingItems.map((item) => item.itemUuid),
+      );
+    }
+
+    // 词典与主题的文件由文件同步从云端补齐，这里只需记入恢复标识
+    for (final collection in [kDictsCollection, kThemesCollection]) {
+      restoredKeys[collection]!.addAll(tombstones[collection] ?? const {});
+    }
+
+    final cleanCollections = <String, MetadataCollectionData>{};
+    final aliveKeys = <String, Set<String>>{};
+    for (final type in kMetadataEntityTypes) {
+      final entities = <Map<String, dynamic>>[
+        ...remote.combined[type.name].entities,
+      ];
+      final keys = restoredKeys[type.name] ?? const <String>{};
+      if (keys.isNotEmpty) {
+        for (final entity in await type.loadAll(isar)) {
+          final key = type.keyOf(entity);
+          if (keys.contains(key) && !entities.any((e) => type.keyOf(e) == key)) {
+            entities.add(entity);
+          }
+        }
+      }
+      if (entities.isNotEmpty) {
+        cleanCollections[type.name] =
+            MetadataCollectionData(entities: entities);
+      }
+      aliveKeys[type.name] = entities.map(type.keyOf).toSet();
+    }
+
+    await _pushMerged(
+      MetadataSnapshot(collections: cleanCollections),
+      remote,
+    );
+    _stateStore.setEntityBaselines(aliveKeys);
+    final count = restoredKeys.values.fold(0, (sum, keys) => sum + keys.length);
+    debugPrint('从云端恢复元数据：$count 项');
+    return MetadataRestoreResult(restoredKeys: restoredKeys);
+  }
+
+  /// 从回收站恢复被删除的书籍实体与文件夹
+  Future<Set<String>> _restoreBooksFromRecycleBin(
+    Isar isar,
+    Set<String> deletedUuids,
+  ) async {
+    if (deletedUuids.isEmpty) return const {};
+
+    final recycledBooks = await isar.recycleBinModels.where().findAll();
+    final candidates = [
+      for (final book in recycledBooks)
+        if (deletedUuids.contains(book.bookUuid)) book,
+    ];
+    if (candidates.isEmpty) return const {};
+
+    final worksPath = await AppPaths.instance.getBooksPath();
+    final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
+    final restored = <BookModel>[];
+    final recycleIds = <Id>[];
+
+    for (final recycled in candidates) {
+      final book = recycled.toBookModel();
+      final targetPath = _joinPath([worksPath, book.title]);
+      if (await Directory(targetPath).exists()) {
+        book.title = '${book.title} (恢复)';
+      }
+      final sourcePath = _joinPath([
+        recycleBinPath,
+        recycled.recycleFolderName,
+      ]);
+      if (recycled.recycleFolderName.isNotEmpty &&
+          await Directory(sourcePath).exists()) {
+        try {
+          await Directory(sourcePath).rename(
+            _joinPath([worksPath, book.title]),
+          );
+        } catch (e) {
+          debugPrint('恢复书籍文件夹失败: ${recycled.title}，$e');
+        }
+      }
+      restored.add(book);
+      recycleIds.add(recycled.id);
+    }
+
+    await isar.writeTxn(() async {
+      await isar.bookModels.putAll(restored);
+      await isar.recycleBinModels.deleteAll(recycleIds);
+    });
+    return restored.map((book) => book.uuid).toSet();
+  }
+
+  /// 从回收站恢复被删除的章节与设定项
+  Future<void> _restoreRecycledItems({
+    required Isar isar,
+    required List<RecycleItemModel> chapterItems,
+    required List<RecycleItemModel> settingItems,
+  }) async {
+    final titles = {
+      for (final book in await isar.bookModels.where().findAll())
+        book.uuid: book.title,
+    };
+    final worksPath = await AppPaths.instance.getBooksPath();
+    String folderOf(String bookUuid) =>
+        _joinPath([worksPath, titles[bookUuid] ?? bookUuid]);
+
+    final service = RecycleItemService.instance..initialize(isar);
+    if (chapterItems.isNotEmpty) {
+      await service.restoreChaptersBatch(
+        items: chapterItems,
+        bookFolderPathOf: folderOf,
+        existingChaptersOf: (bookUuid) => isar.chapterModels
+            .where()
+            .bookUuidEqualTo(bookUuid)
+            .findAllSync(),
+        existingVolumesOf: (bookUuid) => isar.volumeModels
+            .where()
+            .bookUuidEqualTo(bookUuid)
+            .findAllSync(),
+      );
+    }
+    if (settingItems.isNotEmpty) {
+      await service.restoreSettingItemsBatch(
+        items: settingItems,
+        bookFolderPathOf: folderOf,
+        existingItemsOf: (bookUuid) => isar.settingItemModels
+            .where()
+            .bookUuidEqualTo(bookUuid)
+            .findAllSync(),
+        existingGroupsOf: (bookUuid) => isar.settingGroupModels
+            .where()
+            .bookUuidEqualTo(bookUuid)
+            .findAllSync(),
+      );
+    }
   }
 
   // ================= 删除判定修正 =================
@@ -603,6 +805,18 @@ class MetadataSync {
 
   /// 书籍正文目录的绝对路径
   String get _booksContentDirPath => _storage.remotePathOf('books');
+}
+
+/// 元数据恢复结果
+class MetadataRestoreResult {
+  /// 按集合记录本次恢复的实体标识
+  final Map<String, Set<String>> restoredKeys;
+
+  const MetadataRestoreResult({required this.restoredKeys});
+
+  /// 恢复的实体数量
+  int get entityCount =>
+      restoredKeys.values.fold(0, (sum, keys) => sum + keys.length);
 }
 
 /// 远端元数据

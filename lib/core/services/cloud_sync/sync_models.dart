@@ -8,6 +8,13 @@ library;
 import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 
+/// 生成冲突副本时需要整体保留的复合扩展名
+const List<String> kConflictCompoundExtensions = [
+  '.graph.json',
+  '.view.json',
+  '.fold.json',
+];
+
 /// 同步过程中临时文件使用的后缀
 ///
 /// 上传与下载都先把数据写到临时文件，确认完整后再替换目标文件，
@@ -444,7 +451,14 @@ class SyncConflictCopy {
   /// 副本对应的正式文件绝对路径
   final String originalPath;
 
-  const SyncConflictCopy({required this.copyPath, required this.originalPath});
+  /// 副本产生时间（通常即该次同步的时间）
+  final DateTime? createdAt;
+
+  const SyncConflictCopy({
+    required this.copyPath,
+    required this.originalPath,
+    this.createdAt,
+  });
 }
 
 /// 单个计划项的执行结果
@@ -559,6 +573,23 @@ class SyncSummary {
   int countOf(SyncAction action) => outcomes
       .where((outcome) => outcome.success && outcome.action == action)
       .length;
+}
+
+/// 从云端恢复的结果
+class CloudRestoreSummary {
+  /// 从云端元数据恢复的本地实体数量
+  final int restoredEntityCount;
+
+  /// 恢复后补跑的同步结果
+  final SyncSummary sync;
+
+  const CloudRestoreSummary({
+    required this.restoredEntityCount,
+    required this.sync,
+  });
+
+  /// 本次恢复下载的文件数量
+  int get downloadedCount => sync.countOf(SyncAction.download);
 }
 
 /// 同步进度

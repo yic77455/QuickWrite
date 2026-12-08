@@ -81,6 +81,11 @@ class SyncStateStore {
     _pendingRemoteDeletes.remove(key);
   }
 
+  /// 撤销全部待清理登记
+  ///
+  /// 从云端恢复时这些文件需要保留，避免紧接着又被清理
+  void clearPendingRemoteDeletes() => _pendingRemoteDeletes.clear();
+
   /// 更新元数据实体基线
   void setEntityBaselines(Map<String, Set<String>> baselines) {
     _entityBaselines

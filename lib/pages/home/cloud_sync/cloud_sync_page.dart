@@ -13,7 +13,7 @@ import 'widgets/widgets.dart';
 /// - 服务连接：协议选择与连接参数
 /// - 同步设置：自动同步行为与同步范围
 /// - 数据同步：同步状态展示与手动同步入口
-/// - 云端数据管理：云端数据清理
+/// - 数据管理：冲突文件处理与云端数据清理
 class CloudSyncPage extends StatelessWidget {
   const CloudSyncPage({super.key});
 
@@ -49,7 +49,7 @@ class CloudSyncPage extends StatelessWidget {
         const SyncStatusSection(),
         const SizedBox(height: 20),
 
-        // 云端数据管理分组
+        // 数据管理分组
         const CloudManageSection(),
       ],
     );

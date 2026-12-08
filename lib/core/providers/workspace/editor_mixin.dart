@@ -2863,6 +2863,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (_currentBook == null) return;
 
     _sessionTracker = WritingSessionTracker();
+    // 设定图谱的编辑不计入码字统计与码字时长
+    _sessionTracker!.isStatsSuppressed =
+        () => currentTab?.type == EditorTabType.settingGraph;
     await _sessionTracker!.init(_currentBook!.uuid);
     // 注册跨天与持久化回调
     _sessionTracker!.onDayChanged = _onSessionDayChanged;

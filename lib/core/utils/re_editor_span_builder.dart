@@ -190,7 +190,7 @@ class ReEditorSpanBuilder {
 
   /// 查找覆盖指定全文偏移的大纲关键词
   ///
-  /// 供移动端点按关键词时定位命中词，需在关键词高亮开启后调用。
+  /// 供移动端点击关键词时定位命中词，需在关键词高亮开启后调用。
   String? outlineKeywordAt(int offset) {
     for (final segment in _outlineSegments) {
       if (segment.start <= offset && offset < segment.end) return segment.keyword;

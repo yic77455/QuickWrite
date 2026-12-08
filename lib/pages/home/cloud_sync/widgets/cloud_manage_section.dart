@@ -1,25 +1,80 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/providers/cloud_sync_provider.dart';
+import 'package:quick_write/core/router/router.dart';
+import 'package:quick_write/core/services/cloud_sync/sync_conflict_resolver.dart';
 import 'package:quick_write/pages/home/settings/setting_widgets.dart';
+import 'package:quick_write/pages/home/cloud_sync/widgets/sync_conflict_dialog.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
-/// 云同步 - 云端数据管理分组
+/// 云同步 - 数据管理分组
 ///
-/// 提供云端同步数据的清理操作
-class CloudManageSection extends StatelessWidget {
+/// 提供冲突文件处理与云端数据清理操作
+class CloudManageSection extends StatefulWidget {
   const CloudManageSection({super.key});
+
+  @override
+  State<CloudManageSection> createState() => _CloudManageSectionState();
+}
+
+class _CloudManageSectionState extends State<CloudManageSection> {
+  /// 当前存在的冲突副本数量
+  int _conflictCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadConflictCount();
+  }
+
+  /// 统计本机当前存在的冲突副本
+  Future<void> _loadConflictCount() async {
+    final copies = await SyncConflictResolver.findAll();
+    if (!mounted) return;
+    setState(() => _conflictCount = copies.length);
+  }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CloudSyncProvider>();
+    final colorScheme = Theme.of(context).colorScheme;
 
     return SettingSectionCard(
-      title: '云端数据管理',
+      title: '数据管理',
       children: [
+        _buildConflictTile(context, colorScheme),
         _buildClearCloudTile(context, provider),
       ],
     );
+  }
+
+  /// 查看冲突文件：列出本机全部冲突副本并处理
+  Widget _buildConflictTile(BuildContext context, ColorScheme colorScheme) {
+    return SettingTile(
+      icon: Icons.compare_arrows_outlined,
+      title: '查看冲突文件',
+      subtitle: _conflictCount == 0
+          ? '查看并管理同步产生的冲突副本'
+          : '发现 $_conflictCount 个冲突副本，可对比、替换或删除',
+      accentColor: _conflictCount > 0 ? colorScheme.tertiary : null,
+      trailing: const Icon(Icons.chevron_right, size: 20),
+      onTap: _openConflicts,
+    );
+  }
+
+  /// 打开冲突文件弹窗，关闭后刷新数量
+  Future<void> _openConflicts() async {
+    final copies = await SyncConflictResolver.findAll();
+    if (!mounted) return;
+
+    await showSyncConflictDialog(
+      appNavigatorKey,
+      copies,
+      title: '冲突文件',
+      historical: true,
+    );
+    if (!mounted) return;
+    await _loadConflictCount();
   }
 
   /// 清空云端数据：删除云端存储的全部同步数据
@@ -46,7 +101,7 @@ class CloudManageSection extends StatelessWidget {
     showConfirmDialog(
       context: context,
       title: '清空云端数据',
-      description: '将删除云端存储的全部同步数据，此操作不可恢复，且不影响本地文件。',
+      description: '将删除云端存储的全部同步数据，此操作不可恢复，是否继续？',
       type: ConfirmType.delete,
       confirmText: '清除',
       cancelText: '取消',

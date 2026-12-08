@@ -37,6 +37,9 @@ class SettingGraphStore {
   /// 全局单例
   static final SettingGraphStore instance = SettingGraphStore._();
 
+  /// 最近一次写入失败的原因，成功时为 null
+  String? lastWriteError;
+
   static const NodeGraphCodec _codec = NodeGraphCodec();
 
   /// 读取图谱文件，空文件返回空图谱
@@ -143,7 +146,7 @@ class SettingGraphStore {
   Future<bool> write(String filePath, GraphDocument document) =>
       writeJson(filePath, _codec.encode(document));
 
-  /// 写入图谱 JSON，返回是否成功
+  /// 写入图谱 JSON，返回是否成功，失败原因记录在 [lastWriteError]
   Future<bool> writeJson(String filePath, Map<String, Object?> json) async {
     try {
       final File file = File(filePath);
@@ -153,8 +156,14 @@ class SettingGraphStore {
       await file.writeAsString(
         const JsonEncoder.withIndent('  ').convert(json),
       );
+      lastWriteError = null;
       return true;
+    } on FileSystemException catch (e) {
+      lastWriteError = e.osError?.message ?? e.message;
+      debugPrint('保存设定图谱失败: $e');
+      return false;
     } catch (e) {
+      lastWriteError = e.toString();
       debugPrint('保存设定图谱失败: $e');
       return false;
     }

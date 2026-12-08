@@ -435,21 +435,32 @@ class SyncTransfer {
 
   /// 生成冲突副本
   ///
-  /// 副本命名为「原文件名(冲突-设备名-时间).扩展名」，与源文件同目录
+  /// 副本命名为「原文件名(冲突-设备名-时间).扩展名」，复合扩展名整体保留
   SyncConflictCopy _conflictCopyOf(String targetPath) {
-    final dotIndex = targetPath.lastIndexOf('.');
-    final separatorIndex = targetPath.lastIndexOf(Platform.pathSeparator);
-    final hasExtension = dotIndex > separatorIndex;
+    var basePath = targetPath;
+    var extension = '';
+    final lower = targetPath.toLowerCase();
+    for (final candidate in kConflictCompoundExtensions) {
+      if (!lower.endsWith(candidate)) continue;
+      basePath = targetPath.substring(0, targetPath.length - candidate.length);
+      extension = candidate;
+      break;
+    }
+    if (extension.isEmpty) {
+      final dotIndex = targetPath.lastIndexOf('.');
+      final separatorIndex = targetPath.lastIndexOf(Platform.pathSeparator);
+      if (dotIndex > separatorIndex) {
+        basePath = targetPath.substring(0, dotIndex);
+        extension = targetPath.substring(dotIndex);
+      }
+    }
 
-    final basePath = hasExtension
-        ? targetPath.substring(0, dotIndex)
-        : targetPath;
-    final extension = hasExtension ? targetPath.substring(dotIndex) : '';
-
+    final now = DateTime.now();
     return SyncConflictCopy(
       copyPath:
-          '$basePath(冲突-${_stateStore.deviceName}-${_timeStampOf(DateTime.now())})$extension',
+          '$basePath(冲突-${_stateStore.deviceName}-${_timeStampOf(now)})$extension',
       originalPath: targetPath,
+      createdAt: now,
     );
   }
 

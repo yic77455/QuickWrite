@@ -56,6 +56,19 @@ class SettingsService extends ChangeNotifier {
   /// 移动端与桌面端存在少量默认值差异（如大纲编辑器左右边距）
   static AppSettings get _platformDefaults =>
       PlatformCapabilities.isMobile ? AppSettings.mobileDefaults : AppSettings.defaults;
+
+  /// 当前设置是否仍为平台默认值
+  ///
+  /// 首次同步时据此判断能否直接用云端设置覆盖本机默认设置
+  bool get isAtPlatformDefaults {
+    final systemFont = _getSystemDefaultFontFamily();
+    return _settings ==
+        _platformDefaults.copyWith(
+          fontFamily: systemFont,
+          outlineFontFamily: systemFont,
+          settingGraphFontFamily: systemFont,
+        );
+  }
   
   /// 获取当前设置（只读）
   AppSettings get settings => _settings;

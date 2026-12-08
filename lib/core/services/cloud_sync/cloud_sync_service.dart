@@ -359,11 +359,11 @@ class CloudSyncService extends ChangeNotifier {
           : config.region.trim();
       _config.s3Bucket = config.bucket.trim();
       _config.s3PathStyle = config.pathStyle;
-      await _config.saveS3SecretKey(config.secret);
+      await _config.saveS3SecretKey(config.secret.trimRight());
     } else {
       _config.serverUrl = config.endpoint.trim();
       _config.username = config.account.trim();
-      await _config.savePassword(config.secret);
+      await _config.savePassword(config.secret.trimRight());
     }
     _config.isConnected = true;
     await _config.saveConfig();
@@ -393,6 +393,46 @@ class CloudSyncService extends ChangeNotifier {
   }
 
   // ================= 同步操作 =================
+
+  /// 从云端恢复数据
+  ///
+  /// 恢复云端仍存在的实体与文件，并撤回云端的删除记录；
+  /// 本地已有的内容不会被覆盖
+  Future<CloudSyncResult> restoreFromCloud() async {
+    final engine = _engine;
+    if (engine == null) {
+      return const CloudSyncResult.failure('请先连接云服务');
+    }
+    if (_runningSync != null) {
+      return const CloudSyncResult.failure('正在同步中，请稍后再试');
+    }
+
+    _isSyncing = true;
+    _setBusy(true);
+    try {
+      final summary = await engine.restoreFromCloud();
+      _pendingRisk = null;
+      _config.lastSyncTime = DateTime.now();
+      await _config.saveConfig();
+
+      final failed = summary.sync.failedCount > 0 || summary.sync.abortedCount > 0;
+      _setHasUnsyncedChanges(failed);
+      _setSyncFailed(failed);
+      final conflicts = summary.sync.conflictCopies;
+      if (conflicts.isNotEmpty) _conflictNoticeHandler?.call(conflicts);
+      _syncRevision++;
+      notifyListeners();
+      return CloudSyncResult.success(_describeRestore(summary));
+    } catch (e) {
+      _setHasUnsyncedChanges(true);
+      _setSyncFailed(true);
+      return CloudSyncResult.failure('从云端恢复失败：${describeRemoteError(e)}');
+    } finally {
+      _isSyncing = false;
+      _setBusy(false);
+      notifyListeners();
+    }
+  }
 
   /// 执行一次同步预演
   ///
@@ -816,7 +856,7 @@ class CloudSyncService extends ChangeNotifier {
         return WebDavClient(
           serverUrl: config.endpoint.trim(),
           username: config.account.trim(),
-          password: config.secret,
+          password: config.secret.trimRight(),
           remoteDir: remoteDir,
         );
       case RemoteStorageKind.s3:
@@ -825,7 +865,7 @@ class CloudSyncService extends ChangeNotifier {
           bucket: config.bucket.trim(),
           region: config.region,
           accessKey: config.account.trim(),
-          secretKey: config.secret,
+          secretKey: config.secret.trimRight(),
           remoteDir: remoteDir,
           pathStyle: config.pathStyle,
         );
@@ -880,6 +920,17 @@ class CloudSyncService extends ChangeNotifier {
     _addCountPart(parts, '清理伴生文件', plan.deleteCount);
     _addCountPart(parts, '保留双份', plan.conflictCount);
     return '同步预演：${parts.join('，')}（尚未实际传输）';
+  }
+
+  /// 将从云端恢复的结果转换为便于用户理解的提示文本
+  String _describeRestore(CloudRestoreSummary summary) {
+    final parts = <String>[];
+    if (summary.restoredEntityCount > 0) {
+      parts.add('恢复元数据 ${summary.restoredEntityCount} 项');
+    }
+    _addCountPart(parts, '下载文件', summary.downloadedCount);
+    if (parts.isEmpty) parts.add('本地数据已是最新');
+    return '已从云端恢复：${parts.join('，')}（已撤回云端删除记录）';
   }
 
   /// 将同步结果转换为便于用户理解的提示文本
@@ -943,7 +994,7 @@ class CloudSyncService extends ChangeNotifier {
           return '服务器地址无效，请填写以 https:// 开头的完整地址';
         }
         if (config.account.trim().isEmpty) return '请填写账号';
-        if (config.secret.isEmpty) return '请填写密码';
+        if (config.secret.trimRight().isEmpty) return '请填写密码';
       case RemoteStorageKind.s3:
         if (config.endpoint.trim().isEmpty) return '请填写服务端点';
         if (!S3Client.isValidEndpoint(config.endpoint)) {
@@ -951,7 +1002,7 @@ class CloudSyncService extends ChangeNotifier {
         }
         if (config.bucket.trim().isEmpty) return '请填写存储桶名称';
         if (config.account.trim().isEmpty) return '请填写 Access Key';
-        if (config.secret.isEmpty) return '请填写 Secret Key';
+        if (config.secret.trimRight().isEmpty) return '请填写 Secret Key';
     }
     return null;
   }

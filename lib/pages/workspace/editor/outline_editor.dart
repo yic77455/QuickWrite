@@ -500,6 +500,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 保存时若已不再被任何节点引用，则一并删除，避免取消编辑后残留文件。
   final Set<String> _importedImageFileNames = {};
 
+  /// 因撤销/重做快照引用而暂缓删除、待关闭时再清理的图片文件名
+  final Set<String> _deferredImageFileNames = {};
+
   /// 拖动调整图片尺寸前的快照（一次拖动只记录一条撤销项）
   OutlineTreeSnapshot? _imageResizeSnapshot;
 
@@ -2381,7 +2384,13 @@ class OutlineEditorState extends State<OutlineEditor>
 
     final OutlineNode? node = _findNode(nodeId);
     if (node != null && node.note.isNotEmpty && node.note.trim().isEmpty) {
+      final TextSelection caret = _selectionAtEnd(nodeId);
+      final OutlineTreeSnapshot before =
+          captureUndoSnapshot(focusNodeId: nodeId, focusSelection: caret);
       node.note = '';
+      final OutlineTreeSnapshot after =
+          captureUndoSnapshot(focusNodeId: nodeId, focusSelection: caret);
+      _undoManager.recordNoteEdit(nodeId: nodeId, before: before, after: after);
       _notifyContentChanged();
     }
 
@@ -2438,6 +2447,7 @@ class OutlineEditorState extends State<OutlineEditor>
     final OutlineNode? node = _findNode(nodeId);
     if (node == null) return;
 
+    final OutlineTreeSnapshot before = captureUndoSnapshot();
     final String oldImageFileName = node.imageFileName;
     setState(() {
       node.imageFileName = imageFileName;
@@ -2449,6 +2459,11 @@ class OutlineEditorState extends State<OutlineEditor>
     if (oldImageFileName.isNotEmpty) {
       _discardedImageFileNames.add(oldImageFileName);
     }
+    _undoManager.recordAttachmentEdit(
+      description: '插入图片',
+      before: before,
+      after: captureUndoSnapshot(),
+    );
     _notifyContentChanged();
     _restoreMindMapFocusIfIdle();
   }
@@ -2461,11 +2476,17 @@ class OutlineEditorState extends State<OutlineEditor>
     final OutlineNode? node = _findNode(nodeId);
     if (node == null || node.imageFileName.isEmpty) return;
 
+    final OutlineTreeSnapshot before = captureUndoSnapshot();
     _discardedImageFileNames.add(node.imageFileName);
     setState(() {
       node.imageFileName = '';
       node.imageWidth = 0;
     });
+    _undoManager.recordAttachmentEdit(
+      description: '删除图片',
+      before: before,
+      after: captureUndoSnapshot(),
+    );
     _notifyContentChanged();
   }
 
@@ -2513,30 +2534,22 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 清理不再被引用的图片文件
   ///
-  /// 在伴生数据落盘后调用：删除编辑过程中被替换或移除的图片，
-  /// 以及导入后又被撤销、已不被任何节点引用的图片；
-  /// 仍被其它节点引用的文件保持不动。
+  /// 撤销/重做快照引用的文件先保留，避免恢复后图片丢失。
   Future<void> _cleanupImages() async {
     if (_discardedImageFileNames.isEmpty && _importedImageFileNames.isEmpty) return;
 
-    final Set<String> referenced = {};
-    void walk(OutlineNode node) {
-      if (node.imageFileName.isNotEmpty) referenced.add(node.imageFileName);
-      for (final child in node.children) {
-        walk(child);
-      }
-    }
-
-    for (final root in _roots) {
-      walk(root);
-    }
-
-    final Set<String> candidates = {
+    final Set<String> referenced = _collectReferencedImageFileNames();
+    final Set<String> retained = _undoManager.retainedImageFileNames;
+    final Set<String> tracked = {
       ..._discardedImageFileNames,
       ..._importedImageFileNames,
-    }..removeWhere(referenced.contains);
-    _discardedImageFileNames.clear();
-    _importedImageFileNames.clear();
+    };
+    final Set<String> candidates = {
+      ...tracked,
+    }..removeWhere((name) => referenced.contains(name) || retained.contains(name));
+    _deferredImageFileNames.addAll(tracked.where((name) => !candidates.contains(name)));
+    _discardedImageFileNames.removeAll(candidates);
+    _importedImageFileNames.removeAll(candidates);
 
     for (final fileName in candidates) {
       await _noteService.deleteImage(
@@ -2546,13 +2559,30 @@ class OutlineEditorState extends State<OutlineEditor>
     }
   }
 
-  /// 清理未随设定文件保存的新插入图片
-  ///
-  /// 关闭编辑器时这些图片尚未写入伴生文件，删除可避免残留；
-  /// 曾参与过保存的图片已从集合中移除，不受影响。
+  /// 收集当前树仍被引用的图片文件名
+  Set<String> _collectReferencedImageFileNames() {
+    final Set<String> result = {};
+    void walk(OutlineNode node) {
+      if (node.imageFileName.isNotEmpty) result.add(node.imageFileName);
+      for (final child in node.children) {
+        walk(child);
+      }
+    }
+    for (final root in _roots) {
+      walk(root);
+    }
+    return result;
+  }
+
+  /// 关闭时清理仍未落盘或已不被引用、且无需撤销恢复的图片
   void _cleanupUnsavedImages() {
-    if (_importedImageFileNames.isEmpty) return;
-    for (final fileName in _importedImageFileNames) {
+    if (_importedImageFileNames.isEmpty && _deferredImageFileNames.isEmpty) return;
+    final Set<String> referenced = _collectReferencedImageFileNames();
+    final Set<String> candidates = {
+      ..._importedImageFileNames,
+      ..._deferredImageFileNames,
+    }..removeWhere(referenced.contains);
+    for (final fileName in candidates) {
       unawaited(_noteService.deleteImage(
         settingItemFilePath: widget.filePath,
         imageFileName: fileName,
@@ -2560,6 +2590,7 @@ class OutlineEditorState extends State<OutlineEditor>
     }
     _importedImageFileNames.clear();
     _discardedImageFileNames.clear();
+    _deferredImageFileNames.clear();
   }
 
   /// 为指定节点插入表格
@@ -4399,7 +4430,7 @@ class OutlineEditorState extends State<OutlineEditor>
     final bool wasEditing = _focusNodes[nodeId]?.hasFocus ?? false;
     _isContextMenuOpening = true;
     _contextMenuNodeId = nodeId;
-    // 导图不使用大纲节点选区，清除后保证格式操作只作用于当前节点
+    // 导图格式操作按框选集合生效，清除大纲选区避免两种选区混用
     if (_selectedNodeIds.isNotEmpty) {
       _selectedNodeIds.clear();
       _selectAllLevel = 0;
@@ -4761,6 +4792,21 @@ class OutlineEditorState extends State<OutlineEditor>
     setState(() {
       _reorderNodeId = null;
       _reorderTarget = null;
+    });
+  }
+
+  /// 指针层兜底：延迟检查并处理未被手势识别器结束的圆点拖拽
+  ///
+  /// 收到抬手时按最后一次落点完成排序，其余情况取消拖拽。
+  void _scheduleDotDragPointerCleanup({bool completeDrag = false}) {
+    if (_reorderNodeId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _reorderNodeId == null) return;
+      if (completeDrag) {
+        _onDotDragEnd();
+      } else {
+        _onDotDragCancel();
+      }
     });
   }
 
@@ -5543,6 +5589,9 @@ class OutlineEditorState extends State<OutlineEditor>
   void _onPointerDown(PointerDownEvent event) {
     if (event.buttons != kPrimaryButton) return;
 
+    // 上次圆点拖拽若因指针离开窗口未收到抬手，新一轮指针按下时先清理
+    if (_reorderNodeId != null) _onDotDragCancel();
+
     // 指针按下会重新定位光标，之前按方向键记录的横向坐标不再适用
     _preferredCaretX = null;
 
@@ -5920,13 +5969,13 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 获取需要应用样式的目标节点 ID 列表
   ///
-  /// 优先级：
-  /// 1. 存在节点选区且右键目标在选区内 → 返回所有选中节点
-  /// 2. 右键目标节点存在 → 返回单节点列表
-  /// 3. 否则返回空列表
+  /// 导图用框选集合，大纲用节点选区；右键目标在选区内时作用于全部选中节点。
   List<String> _getStyleTargetNodeIds(String? nodeId) {
-    if (_selectedNodeIds.isNotEmpty && nodeId != null && _selectedNodeIds.contains(nodeId)) {
-      return _selectedNodeIds.toList();
+    final Set<String> selection = _viewMode == OutlineViewMode.mindMap
+        ? _mindMapSelectedIds
+        : _selectedNodeIds;
+    if (selection.isNotEmpty && (nodeId == null || selection.contains(nodeId))) {
+      return selection.where((id) => _findNode(id) != null).toList();
     }
     if (nodeId != null) return [nodeId];
     return [];
@@ -7369,17 +7418,11 @@ class OutlineEditorState extends State<OutlineEditor>
               isMixed: !currentFg.isUniform,
               enabled: !isReadOnly && (hasNodeSelection || hasTarget),
               pickerTitle: '自定义字体颜色',
-              onSelected: (color) {
-                if (hasNodeSelection) {
-                  _applyColor(
-                    _selectedNodeIds.toList(),
-                    foregroundColor: color,
-                    clearForeground: color == null,
-                  );
-                } else if (nodeId != null) {
-                  _applyColor([nodeId], foregroundColor: color, clearForeground: color == null);
-                }
-              },
+              onSelected: (color) => _applyColor(
+                targetIds,
+                foregroundColor: color,
+                clearForeground: color == null,
+              ),
             ),
             labelPadding: outlineColorSwatchPadding,
             highlightOnHover: false,
@@ -7407,17 +7450,11 @@ class OutlineEditorState extends State<OutlineEditor>
               isMixed: !currentBg.isUniform,
               enabled: !isReadOnly && (hasNodeSelection || hasTarget),
               pickerTitle: '自定义字底颜色',
-              onSelected: (color) {
-                if (hasNodeSelection) {
-                  _applyColor(
-                    _selectedNodeIds.toList(),
-                    backgroundColor: color,
-                    clearBackground: color == null,
-                  );
-                } else if (nodeId != null) {
-                  _applyColor([nodeId], backgroundColor: color, clearBackground: color == null);
-                }
-              },
+              onSelected: (color) => _applyColor(
+                targetIds,
+                backgroundColor: color,
+                clearBackground: color == null,
+              ),
             ),
             labelPadding: outlineColorSwatchPadding,
             highlightOnHover: false,
@@ -9412,13 +9449,33 @@ class OutlineEditorState extends State<OutlineEditor>
                     // 移动端不安装编辑器级指针处理，避免清除选区、抢占焦点等干扰输入框自身选区
                     onPointerDown: enableEditorSelection ? _onPointerDown : null,
                     onPointerUp: enableEditorSelection
-                        ? _onPointerUp
+                        ? (event) {
+                            _onPointerUp(event);
+                            _scheduleDotDragPointerCleanup(completeDrag: true);
+                          }
                         // 批量选择模式下抬起指针结束竖条滑选
-                        : (_isBatchSelectionMode ? _onBatchPointerUp : null),
+                        : (event) {
+                            if (_isBatchSelectionMode) _onBatchPointerUp(event);
+                            _scheduleDotDragPointerCleanup(completeDrag: true);
+                          },
                     // 批量选择模式下按住竖条滑动时按指针位置更新选区，
                     // 指针越出视口上下边缘时持续滚动视口
-                    onPointerMove: _isBatchSelectionMode ? _onBatchPointerMove : null,
-                    onPointerCancel: _isBatchSelectionMode ? _onBatchPointerUp : null,
+                    onPointerMove: (event) {
+                      if (_isBatchSelectionMode) _onBatchPointerMove(event);
+                      // 圆点所在行可能被懒加载回收，后续移动改由编辑器层接管
+                      if (_reorderNodeId != null) _onDotDragMove(event.position);
+                      // 鼠标在窗口外松开后回到编辑器时没有抬手事件，按无按键状态兜底
+                      if (!PlatformCapabilities.isMobile && event.buttons == 0) {
+                        _scheduleDotDragPointerCleanup();
+                      }
+                    },
+                    onPointerHover: enableEditorSelection
+                        ? (_) => _scheduleDotDragPointerCleanup()
+                        : null,
+                    onPointerCancel: (event) {
+                      if (_isBatchSelectionMode) _onBatchPointerUp(event);
+                      _scheduleDotDragPointerCleanup();
+                    },
                     child: RawGestureDetector(
                       behavior: HitTestBehavior.translucent,
                       // 移动端不注册自定义拖拽识别器，让垂直拖动交由滚动容器处理，
