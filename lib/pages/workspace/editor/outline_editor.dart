@@ -42,6 +42,7 @@ import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_link.dart';
+import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/models/outline_note.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/models/outline_view_mode.dart';
@@ -60,6 +61,7 @@ import 'widgets/outline_editor_widgets.dart';
 import 'widgets/outline_settings_card.dart';
 import 'widgets/editor_shortcut_panel.dart';
 import 'widgets/mind_map/outline_mind_map_delegate.dart';
+import 'widgets/mind_map/outline_mind_map_theme_card.dart';
 import 'widgets/mind_map/outline_mind_map_view.dart';
 
 /// 大纲编辑器
@@ -454,6 +456,9 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 当前视图模式，供顶部工具栏判断是否显示平衡布局
   OutlineViewMode get viewMode => _viewMode;
+
+  /// 当前文件的导图主题配置，随伴生文件独立保存
+  OutlineMindMapTheme _mindMapTheme = OutlineMindMapTheme.defaults;
 
   /// 触发导图左右平衡（仅思维导图模式有效）
   void rebalanceMindMap() => _mindMapController.rebalanceLayout();
@@ -1205,6 +1210,8 @@ class OutlineEditorState extends State<OutlineEditor>
       await _loadKeywords();
       // 回填节点关联文本（伴生文件不存在时保持为空）
       await _loadLinks();
+      // 回填当前文件的导图主题配置
+      await _loadMindMapTheme();
       // 恢复上次退出时的折叠状态与视图模式
       await _loadViewState();
       // 新建设定时应用创建时选择的视图模式
@@ -1416,6 +1423,7 @@ class OutlineEditorState extends State<OutlineEditor>
       links: Map<String, OutlineLinkTarget>.of(_links),
       linkNodes: _collectLinkRanges(),
       notes: _collectNoteNodes(),
+      mindMapTheme: _mindMapTheme,
     );
     return OutlineCompanionStore.encode(data);
   }
@@ -1518,6 +1526,9 @@ class OutlineEditorState extends State<OutlineEditor>
     await _saveLinks();
     // 节点备注与附加图片随内容变化，与节点树一同落盘
     await _saveNotes();
+    // 导图主题配置随伴生文件一同落盘
+    await OutlineCompanionStore.instance
+        .updateMindMapTheme(widget.filePath, _mindMapTheme);
     // 伴生数据落盘后清理不再被引用的图片文件
     await _cleanupImages();
   }
@@ -1530,7 +1541,23 @@ class OutlineEditorState extends State<OutlineEditor>
     await _loadNotes();
     await _loadKeywords();
     await _loadLinks();
+    await _loadMindMapTheme();
     if (mounted) setState(() {});
+  }
+
+  /// 读取当前文件的导图主题配置
+  Future<void> _loadMindMapTheme() async {
+    final OutlineMindMapTheme theme =
+        await OutlineCompanionStore.instance.readMindMapTheme(widget.filePath);
+    _mindMapTheme = theme;
+    if (mounted) setState(() {});
+  }
+
+  /// 更新导图主题配置并立即写入伴生文件
+  Future<void> _updateMindMapTheme(OutlineMindMapTheme theme) async {
+    if (widget.readOnly || theme == _mindMapTheme) return;
+    setState(() => _mindMapTheme = theme);
+    await OutlineCompanionStore.instance.updateMindMapTheme(widget.filePath, theme);
   }
 
   /// 视图状态文件路径
@@ -4204,6 +4231,7 @@ class OutlineEditorState extends State<OutlineEditor>
     onLinkTap: widget.readOnly ? null : _handleLinkTap,
     shouldPersistSelectionOnFocusLoss: (nodeId) => _isContextMenuOpening && nodeId == _contextMenuNodeId,
     onKeywordTap: widget.readOnly ? null : _showKeywordCard,
+    onTitleTap: widget.readOnly ? null : _showMindMapThemeCard,
     attachments: OutlineMindMapAttachmentDelegate(
       imagePathFor: _mindMapImagePath,
       imageWidthFor: (nodeId) => _findNode(nodeId)?.imageWidth ?? 0,
@@ -9258,6 +9286,17 @@ class OutlineEditorState extends State<OutlineEditor>
     );
   }
 
+  /// 点击中心主题后弹出当前文件的导图主题设置卡片
+  Future<void> _showMindMapThemeCard(Rect anchorRect) async {
+    await OutlineMindMapThemeCard.show(
+      context: context,
+      anchorRect: anchorRect,
+      theme: _mindMapTheme,
+      onChanged: _updateMindMapTheme,
+    );
+    if (mounted) _mindMapController.requestFocus();
+  }
+
   /// 在大纲编辑器顶部工具栏的齿轮按钮下方弹出布局设置卡片
   ///
   /// 卡片打开期间齿轮入口保持高亮，关闭后恢复
@@ -9388,6 +9427,7 @@ class OutlineEditorState extends State<OutlineEditor>
             controller: _mindMapController,
             revealNodeId: _mindMapRevealNodeId,
             selectedNodeIds: _mindMapSelectedIds,
+            theme: _mindMapTheme,
             batchMode: _isBatchSelectionMode,
             loading: !_isContentReady,
           )

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
@@ -10,9 +11,11 @@ import '../../utils/outline_text_style.dart';
 /// 导图深度对应的字号缩放：标题与一级保持原样，二级及更深统一缩小
 double mindMapDepthFontScale(int depth) => depth >= 2 ? 0.8 : 1.0;
 
-/// 用户配置的根主题卡片颜色，未配置时返回 null 表示跟随主题
-Color? mindMapRootColor() {
-  final String? hex = SettingsService.instance.mindMapRootColorHex;
+/// 根主题卡片颜色，按文件独立配置；未传主题配置时才回退到全局设置
+Color? mindMapRootColor({OutlineMindMapTheme? theme}) {
+  final String? hex = theme != null
+      ? theme.rootColorHex
+      : SettingsService.instance.mindMapRootColorHex;
   return hex == null ? null : ColorUtils.tryParseHex(hex);
 }
 
@@ -26,9 +29,10 @@ TextStyle mindMapNodeTextStyle({
   bool isTitle = false,
   Color? textColor,
   int depth = 0,
+  OutlineMindMapTheme? theme,
 }) {
   final settings = SettingsService.instance;
-  final Color? rootColor = isTitle ? mindMapRootColor() : null;
+  final Color? rootColor = isTitle ? mindMapRootColor(theme: theme) : null;
   final int level = node?.headingLevel ?? 0;
   double fontSize = isTitle
       ? settings.outlineFontSize + kOutlineTitleFontOffset

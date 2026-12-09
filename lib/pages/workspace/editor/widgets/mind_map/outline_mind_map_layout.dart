@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/app_settings.dart';
+import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'outline_mind_map_attachment.dart';
@@ -69,15 +70,24 @@ class MindMapBranchPalette {
 }
 
 /// 当前方案的一级主题颜色序列
-List<Color> mindMapBranchColors(ColorScheme colorScheme) {
-  final String scheme = SettingsService.instance.mindMapColorScheme;
+///
+/// 优先使用文件自身的主题配置，未指定时回退到全局设置。
+List<Color> mindMapBranchColors(
+  ColorScheme colorScheme, {
+  OutlineMindMapTheme? theme,
+}) {
+  final String scheme = theme?.colorScheme ?? SettingsService.instance.mindMapColorScheme;
   if (scheme == AppSettings.mindMapColorSchemeDefault) return [colorScheme.primary];
   return MindMapBranchPalette.colors[scheme] ?? [colorScheme.primary];
 }
 
 /// 取某个一级分支的颜色
-Color mindMapBranchColor(ColorScheme colorScheme, int branchIndex) {
-  final List<Color> colors = mindMapBranchColors(colorScheme);
+Color mindMapBranchColor(
+  ColorScheme colorScheme,
+  int branchIndex, {
+  OutlineMindMapTheme? theme,
+}) {
+  final List<Color> colors = mindMapBranchColors(colorScheme, theme: theme);
   return colors[branchIndex % colors.length];
 }
 
@@ -98,9 +108,12 @@ Color? mindMapNodeTextColor({
   required OutlineNode? node,
   required int depth,
   required int branchIndex,
+  OutlineMindMapTheme? theme,
 }) {
   if (depth != 1 || node?.foregroundColor != null) return null;
-  return mindMapOnColor(mindMapBranchColor(colorScheme, branchIndex));
+  return mindMapOnColor(
+    mindMapBranchColor(colorScheme, branchIndex, theme: theme),
+  );
 }
 
 /// 思维导图节点布局结果
@@ -383,6 +396,7 @@ MindMapMeasuredTree? measureMindMap({
   required String title,
   required String Function(OutlineNode node) textOf,
   required ColorScheme colorScheme,
+  OutlineMindMapTheme? theme,
   Map<String, bool>? previousSides,
   Map<String, double>? extraHeights,
   MindMapMeasureCache? cache,
@@ -392,9 +406,13 @@ MindMapMeasuredTree? measureMindMap({
 
   cache?.beginPass();
   final String displayTitle = trimmedTitle.isEmpty ? '未命名文档' : trimmedTitle;
-  final TextStyle titleStyle = mindMapNodeTextStyle(colorScheme: colorScheme, isTitle: true);
+  final TextStyle titleStyle = mindMapNodeTextStyle(
+    colorScheme: colorScheme,
+    isTitle: true,
+    theme: theme,
+  );
   final TextSpan titleSpan = TextSpan(text: displayTitle, style: titleStyle);
-  final int titleSignature = _titleMeasureSignature(displayTitle);
+  final int titleSignature = _titleMeasureSignature(displayTitle, theme);
   final _CachedMeasure? cachedTitle = cache?._read(MindMapLayoutConfig.titleNodeId, titleSignature);
   final ({Size size, int lineCount, double textInset}) titleMetrics;
   if (cachedTitle != null) {
@@ -431,7 +449,7 @@ MindMapMeasuredTree? measureMindMap({
 
   for (int i = 0; i < roots.length; i++) {
     titleMeasure.children.add(
-      _buildMeasureNode(roots[i], 1, i, textOf, colorScheme, extraHeights, cache),
+      _buildMeasureNode(roots[i], 1, i, textOf, colorScheme, extraHeights, cache, theme),
     );
   }
 
@@ -453,8 +471,9 @@ MindMapMeasuredTree? measureMindMap({
 /// 按测量结果计算节点位置
 MindMapLayout placeMindMap(
   MindMapMeasuredTree tree, {
-  MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
-}) => _placeMindMap(tree, direction: direction);
+  MindMapBalance balance = MindMapBalance.clockwise,
+  MindMapStructure structure = MindMapStructure.mindMap,
+}) => _placeMindMap(tree, balance: balance, structure: structure);
 
 /// 构建思维导图布局
 ///
@@ -464,23 +483,26 @@ MindMapLayout buildMindMapLayout({
   required String title,
   required String Function(OutlineNode node) textOf,
   required ColorScheme colorScheme,
-  MindMapLayoutDirection direction = MindMapLayoutDirection.balanced,
+  OutlineMindMapTheme? theme,
+  MindMapBalance balance = MindMapBalance.clockwise,
 }) {
   final MindMapMeasuredTree? tree = measureMindMap(
     roots: roots,
     title: title,
     textOf: textOf,
     colorScheme: colorScheme,
+    theme: theme,
   );
   if (tree == null) {
     return const MindMapLayout(nodes: [], byId: {}, edges: [], size: Size.zero);
   }
-  return placeMindMap(tree, direction: direction);
+  return placeMindMap(tree, balance: balance, structure: theme?.structure ?? MindMapStructure.mindMap);
 }
 
 MindMapLayout _placeMindMap(
   MindMapMeasuredTree tree, {
-  required MindMapLayoutDirection direction,
+  required MindMapBalance balance,
+  required MindMapStructure structure,
 }) {
   final _MeasureNode titleMeasure = tree._title;
   final List<_MeasureNode> roots = titleMeasure.children;
@@ -488,18 +510,40 @@ MindMapLayout _placeMindMap(
 
   _recomputeSubtreeHeights(titleMeasure);
 
-  // 一级分支按较矮的一侧堆叠，只分配一次，拖拽期间保持稳定
+  // 逻辑图所有一级主题都在根节点右侧，不参与左右平衡
+  final bool forceRight = structure == MindMapStructure.logic;
+
+  // 一级分支只分侧一次，拖拽期间保持稳定
   if (!tree._sidesAssigned) {
-    double leftHeight = 0;
-    double rightHeight = 0;
-    for (final root in roots) {
-      final bool putRight =
-          direction == MindMapLayoutDirection.right || rightHeight <= leftHeight;
-      root.isLeft = !putRight;
-      if (putRight) {
-        rightHeight += root.subtreeHeight + (rightHeight > 0 ? MindMapLayoutConfig.branchGap : 0);
-      } else {
-        leftHeight += root.subtreeHeight + (leftHeight > 0 ? MindMapLayoutConfig.branchGap : 0);
+    if (forceRight || balance == MindMapBalance.unbalanced) {
+      for (final root in roots) {
+        root.isLeft = false;
+      }
+    } else if (roots.length > 1) {
+      // 按顺序枚举分侧点，取左右总高度最接近的一组作为平衡点
+      final List<double> cumulative = [0];
+      for (final root in roots) {
+        cumulative.add(cumulative.last + root.subtreeHeight);
+      }
+      final double gap = MindMapLayoutConfig.branchGap;
+      int best = 1;
+      double bestDiff = double.infinity;
+      for (int count = 1; count < roots.length; count++) {
+        final double right = cumulative[count] + gap * (count - 1);
+        final double left = cumulative.last - cumulative[count] +
+            gap * (roots.length - count - 1);
+        final double diff = (right - left).abs();
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = count;
+        }
+      }
+      for (int i = 0; i < roots.length; i++) {
+        roots[i].isLeft = i >= best;
+      }
+    } else {
+      for (final root in roots) {
+        root.isLeft = false;
       }
     }
     tree._sidesAssigned = true;
@@ -511,6 +555,16 @@ MindMapLayout _placeMindMap(
 
   final List<_MeasureNode> leftRoots = roots.where((r) => r.isLeft).toList();
   final List<_MeasureNode> rightRoots = roots.where((r) => !r.isLeft).toList();
+  // 顺时针：右侧按原顺序向下，左侧从下往上回到中心，整体形成一圈
+  if (!forceRight && balance == MindMapBalance.clockwise && leftRoots.isNotEmpty) {
+    final List<_MeasureNode> reversed = leftRoots.reversed.toList();
+    titleMeasure.children
+      ..clear()
+      ..addAll([...rightRoots, ...reversed]);
+    leftRoots
+      ..clear()
+      ..addAll(reversed);
+  }
   final double leftHeight = _stackHeight(leftRoots);
   final double rightHeight = _stackHeight(rightRoots);
 
@@ -697,6 +751,7 @@ _MeasureNode _buildMeasureNode(
   ColorScheme colorScheme,
   Map<String, double>? extraHeights,
   MindMapMeasureCache? cache,
+  OutlineMindMapTheme? theme,
 ) {
   final String rawText = textOf(node);
   final Color? cardTextColor = mindMapNodeTextColor(
@@ -704,12 +759,14 @@ _MeasureNode _buildMeasureNode(
     node: node,
     depth: depth,
     branchIndex: branchIndex,
+    theme: theme,
   );
   final TextStyle baseStyle = mindMapNodeTextStyle(
     colorScheme: colorScheme,
     node: node,
     textColor: cardTextColor,
     depth: depth,
+    theme: theme,
   );
   final TextSpan span = buildMindMapNodeTextSpan(
     node: node,
@@ -728,6 +785,7 @@ _MeasureNode _buildMeasureNode(
     text: rawText,
     extraHeight: extraHeight,
     maxWidth: maxWidth,
+    theme: theme,
   );
   final _CachedMeasure? cached = cache?._read(node.id, signature);
   final ({Size size, int lineCount, double textInset}) metrics;
@@ -782,6 +840,7 @@ _MeasureNode _buildMeasureNode(
           colorScheme,
           extraHeights,
           cache,
+          theme,
         ),
       );
     }
@@ -872,13 +931,14 @@ _MeasureNode _buildMeasureNode(
 }
 
 /// 标题测量签名：标题文字或字号设置变化时重测
-int _titleMeasureSignature(String displayTitle) {
+int _titleMeasureSignature(String displayTitle, OutlineMindMapTheme? theme) {
   final SettingsService settings = SettingsService.instance;
   return Object.hash(
     displayTitle,
     settings.outlineFontFamily,
     settings.outlineFontSize,
     MindMapLayoutConfig.maxNodeWidth,
+    theme?.rootColorHex,
   );
 }
 
@@ -923,6 +983,7 @@ int _nodeMeasureSignature({
   required String text,
   required double extraHeight,
   required double maxWidth,
+  OutlineMindMapTheme? theme,
 }) {
   final SettingsService settings = SettingsService.instance;
   return Object.hash(
@@ -933,6 +994,7 @@ int _nodeMeasureSignature({
     settings.outlineFontSize,
     maxWidth,
     extraHeight,
+    theme?.colorScheme,
   );
 }
 

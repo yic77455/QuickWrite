@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/clipboard_state_cache.dart';
@@ -12,6 +13,7 @@ import 'package:quick_write/core/utils/edge_pan_velocity.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/rich_text_controller.dart';
+import 'package:quick_write/shared/widgets/app_guide.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
 import '../../utils/drag_cursor.dart';
 import '../../utils/outline_text_style.dart';
@@ -45,7 +47,8 @@ class OutlineMindMapView extends StatefulWidget {
   /// 选中节点集合，由编辑器持有：新建节点、撤销恢复等场景选框需要跟随焦点
   final Set<String> selectedNodeIds;
 
-  final MindMapLayoutDirection direction;
+  /// 当前文件的导图主题配置
+  final OutlineMindMapTheme theme;
   final bool loading;
 
   /// 批量选择模式：点击主题切换选中状态，不进入编辑
@@ -63,7 +66,7 @@ class OutlineMindMapView extends StatefulWidget {
     this.rootNodeId,
     this.revealNodeId,
     this.selectedNodeIds = const <String>{},
-    this.direction = MindMapLayoutDirection.balanced,
+    this.theme = OutlineMindMapTheme.defaults,
     this.loading = false,
     this.batchMode = false,
   });
@@ -228,6 +231,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 下一次布局丢弃旧的左右分配，按两侧高度重新平衡一级主题
   bool _rebalanceRequested = false;
 
+  /// 中心主题引导的透明定位区与句柄
+  final GlobalKey _titleGuideKey = GlobalKey();
+  GuideHandle? _titleGuideHandle;
+  bool _titleGuidePrepared = false;
+
   bool _isPanning = false;
   bool _isSelecting = false;
   Offset _selectionStart = Offset.zero;
@@ -334,6 +342,15 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       _hasFitted = false;
       _clearToggleTransition();
     }
+    // 结构与平衡方式改变会重排一级主题：丢弃旧左右分配并重新适应画布
+    if (widget.theme != oldWidget.theme) {
+      _rebalanceRequested = true;
+      if (widget.theme.structure != oldWidget.theme.structure ||
+          widget.theme.balance != oldWidget.theme.balance) {
+        _hasFitted = false;
+        _clearToggleTransition();
+      }
+    }
     if (!identical(widget.controller, oldWidget.controller)) {
       oldWidget.controller?.unbind();
       widget.controller?.bind(
@@ -358,6 +375,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   @override
   void dispose() {
+    _titleGuideHandle?.dismiss();
     widget.controller?.unbind();
     SettingsService.instance.removeListener(_onSettingsChanged);
     DragCursor.notifier.removeListener(_onDragCursorChanged);
@@ -490,6 +508,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     previousSides: previousSides,
     extraHeights: _extraHeights,
     cache: _measureCache,
+    theme: widget.theme,
   );
 
   /// 解析当前布局：内容未变化时复用上一次的测量树与布局
@@ -525,8 +544,13 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
 
     final MindMapMeasuredTree? tree = _measureTree(previousSides: previousSides);
-    final MindMapLayout? layout =
-        tree == null ? null : placeMindMap(tree, direction: widget.direction);
+    final MindMapLayout? layout = tree == null
+        ? null
+        : placeMindMap(
+            tree,
+            balance: widget.theme.balance,
+            structure: widget.theme.structure,
+          );
     _layoutTree = tree;
     _layoutSignature = signature;
     _layoutRevision = revision;
@@ -539,7 +563,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final SettingsService settings = SettingsService.instance;
     int hash = Object.hash(
       widget.title,
-      widget.direction,
+      widget.theme,
       settings.outlineFontFamily,
       settings.outlineFontSize,
       settings.mindMapTopicWidth,
@@ -573,7 +597,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return Container(color: widget.backgroundColor, child: _buildLoading());
     }
 
-    final List<Color> branchColors = mindMapBranchColors(widget.colorScheme);
+    final List<Color> branchColors =
+        mindMapBranchColors(widget.colorScheme, theme: widget.theme);
     final ({MindMapLayout? layout, MindMapLayout? previous}) resolved = _resolveLayout();
     final MindMapLayout? layout = resolved.layout;
     // 平衡已生效，后续重排继续沿用这次的分配
@@ -611,6 +636,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) _focusNode.requestFocus();
             });
+          }
+
+          final MindMapNodeLayout? titleLayout =
+              layout.byId[MindMapLayoutConfig.titleNodeId];
+          final Rect? titleGuideRect = titleLayout == null
+              ? null
+              : Rect.fromPoints(
+                  titleLayout.rect.topLeft * _scale + _offset,
+                  titleLayout.rect.bottomRight * _scale + _offset,
+                );
+          if (titleGuideRect != null && widget.delegate.onTitleTap != null) {
+            _scheduleTitleGuide();
           }
 
           final _DragSession? drag = _drag;
@@ -742,6 +779,14 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
                               }
                             },
                             hints: _bottomHints,
+                          ),
+                        if (titleGuideRect != null)
+                          Positioned.fromRect(
+                            rect: titleGuideRect,
+                            child: IgnorePointer(
+                              key: _titleGuideKey,
+                              child: const SizedBox.expand(),
+                            ),
                           ),
                         ListenableBuilder(
                           listenable: Listenable.merge([
@@ -941,7 +986,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         ? widget.colorScheme.primary
         : branchColors[item.branchIndex % branchColors.length];
     final Color background = item.isTitle
-        ? (mindMapRootColor() ?? widget.colorScheme.inverseSurface)
+        ? (mindMapRootColor(theme: widget.theme) ?? widget.colorScheme.inverseSurface)
         : item.depth == 1
         ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
         : item.depth == 2
@@ -1077,7 +1122,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         : branchColors[item.branchIndex % branchColors.length];
 
     final Color background = item.isTitle
-        ? (mindMapRootColor() ?? widget.colorScheme.inverseSurface)
+        ? (mindMapRootColor(theme: widget.theme) ?? widget.colorScheme.inverseSurface)
         : isFirstLevel
         ? mindMapCardColor(widget.colorScheme, branchColor, subdued: false)
         : isSecondLevel
@@ -1330,6 +1375,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       node: item.node,
       depth: item.depth,
       branchIndex: item.branchIndex,
+      theme: widget.theme,
     );
     if (item.isTitle) {
       return Text.rich(
@@ -1337,7 +1383,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
         maxLines: MindMapLayoutConfig.maxTextLines,
         overflow: TextOverflow.ellipsis,
         strutStyle: StrutStyle.fromTextStyle(
-          mindMapNodeTextStyle(colorScheme: widget.colorScheme, isTitle: true),
+          mindMapNodeTextStyle(
+            colorScheme: widget.colorScheme,
+            isTitle: true,
+            theme: widget.theme,
+          ),
           forceStrutHeight: true,
         ),
       );
@@ -1351,6 +1401,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           node: item.node,
           textColor: cardTextColor,
           depth: item.depth,
+          theme: widget.theme,
         );
         // 复用大纲行输入框，样式与行数与预览一致
         return OutlineNodeTextField(
@@ -1382,6 +1433,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       node: item.node,
       textColor: cardTextColor,
       depth: item.depth,
+      theme: widget.theme,
     );
     final OutlineNode node = item.node!;
     final TextEditingController? controller = widget.delegate.controllerFor(item.id);
@@ -1855,8 +1907,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           isLeft: edge.child.isLeft,
           color: entering ? color.withValues(alpha: p) : color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: edge.child.depth >= 2,
-          groupKey: 'p-${edge.parent.id}',
+          elbow: _useElbow(edge.child.depth),
+          groupKey: 'p-${edge.parent.id}-${edge.child.isLeft ? 'l' : 'r'}',
         ),
       );
     }
@@ -1869,8 +1921,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           isLeft: edge.child.isLeft,
           color: colors[edge.child.branchIndex % colors.length].withValues(alpha: 1 - p),
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: edge.child.depth >= 2,
-          groupKey: 'exit-${edge.parent.id}',
+          elbow: _useElbow(edge.child.depth),
+          groupKey: 'exit-${edge.parent.id}-${edge.child.isLeft ? 'l' : 'r'}',
         ),
       );
     }
@@ -2158,15 +2210,47 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     _updateSelection(ids);
   }
 
-  /// 画布空白处单击：清除选中并接管键盘焦点
+  /// 画布空白处单击：清除选中并接管键盘焦点；点到中心主题则打开文件主题设置
   void _onTapUp(TapUpDetails details) {
     if (_drag != null) return;
     final MindMapLayout? layout = _lastLayout;
     if (layout == null) return;
     if (_hitTestNode(details.localPosition, layout) != null) return;
+    final MindMapNodeLayout? title = layout.byId[MindMapLayoutConfig.titleNodeId];
+    if (title != null && title.rect.contains(_toScene(details.localPosition))) {
+      _onTitleTap(title);
+      return;
+    }
     widget.delegate.onExitEdit();
     _focusNode.requestFocus();
     _updateSelection({});
+  }
+
+  /// 中心主题点击：换算卡片在屏幕上的矩形，供桌面端气泡卡片定位
+  void _onTitleTap(MindMapNodeLayout item) {
+    final RenderBox? box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final Offset topLeft = box.localToGlobal(item.rect.topLeft * _scale + _offset);
+    final Offset bottomRight = box.localToGlobal(item.rect.bottomRight * _scale + _offset);
+    widget.delegate.onTitleTap?.call(Rect.fromPoints(topLeft, bottomRight));
+  }
+
+  /// 首次进入导图时提示可点击中心主题配置文件级主题设置
+  void _scheduleTitleGuide() {
+    if (_titleGuidePrepared) return;
+    _titleGuidePrepared = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _titleGuideHandle = AppGuide.showOnce(
+        context: context,
+        id: PlatformCapabilities.isMobile
+            ? 'mobile_mind_map_title_theme'
+            : 'desktop_mind_map_title_theme',
+        targetKey: _titleGuideKey,
+        title: '思维导图',
+        message: '点击中心主题，可设置导图结构、平衡模式、配色方案和根主题颜色。',
+      );
+    });
   }
 
   void _onSecondaryTapUp(TapUpDetails details) {
@@ -2574,6 +2658,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
   void _cancelNodeDrag() => _endNodeDrag(commit: false);
 
+  /// 逻辑图各层级统一用折线，思维导图仅二级及更深主题用折线
+  bool _useElbow(int depth) =>
+      widget.theme.structure == MindMapStructure.logic || depth >= 2;
+
   /// 连接线：被拖子树留在原位淡出，其余连线保持不动
   List<MindMapEdgePaint> _buildEdgePaints(
     MindMapLayout layout,
@@ -2600,8 +2688,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           isLeft: edge.child.isLeft,
           color: ghost ? color.withValues(alpha: _ghostEdgeOpacity) : color,
           width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: edge.child.depth >= 2,
-          groupKey: '${ghost ? 'g' : 'p'}-${edge.parent.id}',
+          elbow: _useElbow(edge.child.depth),
+          groupKey: '${ghost ? 'g' : 'p'}-${edge.parent.id}-${edge.child.isLeft ? 'l' : 'r'}',
         ),
       );
     }
@@ -2627,7 +2715,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             isLeft: dropCard.center.dx < parent.rect.center.dx,
             color: widget.colorScheme.primary,
             width: parent.depth == 0 ? 2.0 : 1.4,
-            elbow: depth >= 2,
+            elbow: _useElbow(depth),
             groupKey: 'drop',
           ),
         );

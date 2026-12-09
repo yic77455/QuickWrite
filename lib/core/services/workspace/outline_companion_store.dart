@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:quick_write/core/models/outline_keyword.dart';
 import 'package:quick_write/core/models/outline_link.dart';
+import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/models/outline_note.dart';
 import 'package:quick_write/core/services/cloud_sync/cloud_sync_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
@@ -26,11 +27,15 @@ class OutlineCompanionData {
   /// 节点路径 → 备注与图片数据
   Map<String, OutlineNoteData> notes;
 
+  /// 文件头：导图主题配置，默认配置时不落盘
+  OutlineMindMapTheme? mindMapTheme;
+
   OutlineCompanionData({
     Map<String, OutlineKeywordFileNode>? keywords,
     Map<String, OutlineLinkTarget>? links,
     Map<String, List<OutlineLinkRange>>? linkNodes,
     Map<String, OutlineNoteData>? notes,
+    this.mindMapTheme,
   })  : keywords = keywords ?? {},
         links = links ?? {},
         linkNodes = linkNodes ?? {},
@@ -41,7 +46,8 @@ class OutlineCompanionData {
       keywords.values.every((node) => node.keywords.isEmpty) &&
       links.isEmpty &&
       linkNodes.values.every((ranges) => ranges.isEmpty) &&
-      notes.values.every((note) => note.isEmpty);
+      notes.values.every((note) => note.isEmpty) &&
+      (mindMapTheme == null || mindMapTheme!.isDefault);
 
   /// 全部合并 [other]（以 [other] 的条目覆盖同键数据）
   void mergeFrom(OutlineCompanionData other) {
@@ -49,6 +55,7 @@ class OutlineCompanionData {
     links.addAll(other.links);
     linkNodes.addAll(other.linkNodes);
     notes.addAll(other.notes);
+    if (other.mindMapTheme != null) mindMapTheme = other.mindMapTheme;
   }
 }
 
@@ -212,6 +219,22 @@ class OutlineCompanionStore {
   /// 读取备注与图片
   Future<Map<String, OutlineNoteData>> readNotes(String? settingItemFilePath) async {
     return (await read(settingItemFilePath)).notes;
+  }
+
+  /// 读取单个文件的导图主题配置，缺失时返回默认值
+  Future<OutlineMindMapTheme> readMindMapTheme(String? settingItemFilePath) async {
+    final OutlineCompanionData data = await read(settingItemFilePath);
+    return data.mindMapTheme ?? OutlineMindMapTheme.defaults;
+  }
+
+  /// 保存单个文件的导图主题配置，恢复默认值时从伴生文件中移除该字段
+  Future<bool> updateMindMapTheme(
+    String? settingItemFilePath,
+    OutlineMindMapTheme theme,
+  ) {
+    return update(settingItemFilePath, (data) {
+      data.mindMapTheme = theme.isDefault ? null : theme;
+    });
   }
 
   /// 更新伴生数据
@@ -384,11 +407,14 @@ class OutlineCompanionStore {
     if (json == null) return OutlineCompanionData();
 
     final Map<String, dynamic>? links = _asMap(json['links']);
+    final Map<String, dynamic>? mindMap = _asMap(json['mindMap']);
     return OutlineCompanionData(
       keywords: _parseKeywords(json['keywords']),
       links: _parseLinkTargets(links?['links']),
       linkNodes: _parseLinkNodes(links?['nodes']),
       notes: _parseNotes(json['notes']),
+      mindMapTheme:
+          mindMap == null ? null : OutlineMindMapTheme.fromJson(mindMap),
     );
   }
 
@@ -458,6 +484,10 @@ class OutlineCompanionStore {
       json['notes'] = {
         for (final path in notePaths) path: data.notes[path]!.toJson(),
       };
+    }
+
+    if (data.mindMapTheme != null && !data.mindMapTheme!.isDefault) {
+      json['mindMap'] = data.mindMapTheme!.toJson();
     }
 
     return json;

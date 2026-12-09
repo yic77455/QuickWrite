@@ -148,6 +148,9 @@ class OutlineMindMapDelegate {
   /// 点击关键词标签（打开关键词卡片）
   final ValueChanged<String>? onKeywordTap;
 
+  /// 点击中心主题（打开文件级主题设置），回调参数为卡片在屏幕上的矩形
+  final ValueChanged<Rect>? onTitleTap;
+
   /// 节点附加内容的读写入口
   final OutlineMindMapAttachmentDelegate? attachments;
 
@@ -189,6 +192,7 @@ class OutlineMindMapDelegate {
     this.onLinkTap,
     this.shouldPersistSelectionOnFocusLoss,
     this.onKeywordTap,
+    this.onTitleTap,
     this.attachments,
     this.noteEditingActive = false,
   });

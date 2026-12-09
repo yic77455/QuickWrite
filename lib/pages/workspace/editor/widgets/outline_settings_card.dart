@@ -1,15 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/settings_service.dart';
-import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
-import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
-import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
-import 'package:quick_write/shared/widgets/qw_dropdown.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
 import 'package:quick_write/shared/widgets/segmented_control.dart';
 import 'package:quick_write/shared/widgets/settings_card.dart';
-import 'mind_map/outline_mind_map_layout.dart';
 
 /// 大纲编辑器布局设置卡片
 ///
@@ -193,17 +188,13 @@ class OutlineEditorSettingsCard extends StatelessWidget {
   }
 
   /// 思维导图设置卡片内容：主题外观与显示设置
+  ///
+  /// 配色与根主题颜色已移到中心主题的设置卡片中，按文件独立配置。
   Widget _buildMindMapCard(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return ListenableBuilder(
       listenable: SettingsService.instance,
       builder: (context, _) {
         final settings = SettingsService.instance;
-        final List<DropdownItem> paletteItems = [
-          for (final option in MindMapBranchPalette.options)
-            DropdownItem(displayText: option.label, value: option.id),
-        ];
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,24 +230,6 @@ class OutlineEditorSettingsCard extends StatelessWidget {
               decimals: 0,
               onChanged: (value) => settings.updateMindMapCardRadius(value, debounce: true),
             ),
-            const SizedBox(height: SettingsCard.rowSpacing),
-            _buildDropdownRow(
-              context,
-              icon: Icons.palette_outlined,
-              label: '配色方案',
-              value: settings.mindMapColorScheme,
-              items: paletteItems,
-              onChanged: (value) => settings.updateMindMapColorScheme(value),
-            ),
-            const SizedBox(height: 18),
-            _buildColorRow(
-              context,
-              icon: Icons.color_lens_outlined,
-              label: '根主题颜色',
-              colorHex: settings.mindMapRootColorHex,
-              defaultColor: colorScheme.inverseSurface,
-              onChanged: (hex) => settings.updateMindMapRootColor(hex),
-            ),
             if (!PlatformCapabilities.isMobile) ...[
               SettingsCard.divider(context),
               SettingsCard.groupLabel(context, '显示'),
@@ -272,68 +245,6 @@ class OutlineEditorSettingsCard extends StatelessWidget {
           ],
         );
       },
-    );
-  }
-
-  /// 构建颜色设置项：点击整行或色块打开取色器
-  Widget _buildColorRow(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required String? colorHex,
-    required Color defaultColor,
-    required ValueChanged<String> onChanged,
-  }) {
-    final Color color =
-        colorHex == null ? defaultColor : (ColorUtils.tryParseHex(colorHex) ?? defaultColor);
-
-    return ColorSettingRow(
-      icon: icon,
-      label: label,
-      color: color,
-      onTap: () => ColorPickerDialog.show(
-        context: context,
-        title: '选择$label',
-        initialColorHex: ColorUtils.toHex(color),
-        onColorSelected: onChanged,
-      ),
-    );
-  }
-
-  /// 构建下拉框设置项：图标与名称在上，下拉框占满下一行
-  Widget _buildDropdownRow(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required String value,
-    required List<DropdownItem> items,
-    required ValueChanged<String> onChanged,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        CustomDropdown(
-          width: double.infinity,
-          value: value,
-          items: items,
-          onChanged: onChanged,
-        ),
-      ],
     );
   }
 
