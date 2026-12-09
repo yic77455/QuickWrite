@@ -240,6 +240,9 @@ class ColorSettingRow extends StatelessWidget {
   /// 行首图标
   final IconData icon;
 
+  /// 自定义行首图标，用于带颜色指示条的图标
+  final Widget? iconWidget;
+
   /// 设置名称
   final String label;
 
@@ -258,26 +261,53 @@ class ColorSettingRow extends StatelessWidget {
     required this.label,
     required this.color,
     required this.onTap,
+    this.iconWidget,
     this.padding = EdgeInsets.zero,
   });
 
   @override
   Widget build(BuildContext context) {
+    final Widget control = ColorSwatchOption(
+      color: color,
+      selected: false,
+      onTap: onTap,
+      size: 24,
+      innerSize: 22,
+      showInnerBorder: true,
+      tooltip: '点击修改颜色',
+    );
+    if (iconWidget == null) {
+      return Padding(
+        padding: padding,
+        child: SettingsCard.settingRow(
+          context,
+          icon: icon,
+          label: label,
+          control: control,
+        ),
+      );
+    }
+    final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return Padding(
       padding: padding,
-      child: SettingsCard.settingRow(
-        context,
-        icon: icon,
-        label: label,
-        control: ColorSwatchOption(
-          color: color,
-          selected: false,
-          onTap: onTap,
-          size: 24,
-          innerSize: 22,
-          showInnerBorder: true,
-          tooltip: '点击修改颜色',
-        ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              iconWidget!,
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          control,
+        ],
       ),
     );
   }

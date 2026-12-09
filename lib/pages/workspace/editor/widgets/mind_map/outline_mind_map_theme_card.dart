@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/pages/workspace/editor/widgets/outline_color_palette.dart';
 import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
@@ -45,54 +46,25 @@ class OutlineMindMapThemeCard extends StatefulWidget {
       return showDialogBase<void>(
         context: context,
         title: '主题设置',
-        width: 360,
+        width: 320,
         height: 460,
         adaptiveHeight: true,
-        content: OutlineMindMapThemeCard(theme: theme, onChanged: onChanged),
+        content: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: OutlineMindMapThemeCard(theme: theme, onChanged: onChanged),
+        ),
       );
     }
-
-    final Size screen = MediaQuery.sizeOf(context);
-    const double margin = SettingsCard.screenMargin;
-    final double left = (anchorRect.center.dx - width / 2).clamp(
-      margin,
-      math.max(margin, screen.width - width - margin),
-    );
-    final bool above = anchorRect.center.dy >= screen.height / 2;
-    final double rawTop = above
-        ? anchorRect.top - gap - estimatedHeight
-        : anchorRect.bottom + gap;
-    final double top = rawTop.clamp(
-      margin,
-      math.max(margin, screen.height - estimatedHeight - margin),
-    );
-    final double maxHeight = math.max(
-      200.0,
-      above ? anchorRect.top - gap - top : screen.height - margin - top,
-    );
-    final double arrowDx = (anchorRect.center.dx - left - arrowWidth / 2).clamp(
-      arrowWidth,
-      width - arrowWidth * 2,
-    );
 
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.transparent,
       barrierLabel: '关闭主题设置',
-      pageBuilder: (_, _, _) => Stack(
-        children: [
-          Positioned(
-            left: left,
-            top: top,
-            child: _ArrowCard(
-              arrowDx: arrowDx,
-              arrowAtTop: !above,
-              maxHeight: maxHeight,
-              child: OutlineMindMapThemeCard(theme: theme, onChanged: onChanged),
-            ),
-          ),
-        ],
+      pageBuilder: (_, _, _) => _AnchoredThemeCard(
+        anchorRect: anchorRect,
+        theme: theme,
+        onChanged: onChanged,
       ),
     );
   }
@@ -112,10 +84,25 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
 
   /// 切换结构会改变画布布局与中心主题位置，桌面端气泡卡片随即关闭避免错位
   void _changeStructure(MindMapStructure structure) {
+    final bool changed = _theme.structure != structure;
     _update(_theme.copyWith(structure: structure));
-    if (!PlatformCapabilities.isMobile && mounted) {
+    if (changed && !PlatformCapabilities.isMobile && mounted) {
       Navigator.of(context).maybePop();
     }
+  }
+
+  /// 恢复结构与平衡模式
+  void _resetStructure() {
+    _changeStructure(MindMapStructure.mindMap);
+    _update(_theme.copyWith(balance: MindMapBalance.clockwise));
+  }
+
+  /// 恢复配色方案与根主题颜色
+  void _resetColors() {
+    _update(_theme.copyWith(
+      colorScheme: OutlineMindMapTheme.defaults.colorScheme,
+      rootColorHex: null,
+    ));
   }
 
   @override
@@ -131,8 +118,8 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
       children: [
         SettingsCard.groupLabel(
           context,
-          '导图主题',
-          onReset: () => _update(OutlineMindMapTheme.defaults),
+          '导图结构',
+          onReset: _resetStructure,
         ),
         const SizedBox(height: SettingsCard.labelSpacing),
         _buildDropdown(
@@ -176,6 +163,8 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
           ),
         ),
         SettingsCard.divider(context),
+        SettingsCard.groupLabel(context, '颜色', onReset: _resetColors),
+        const SizedBox(height: SettingsCard.labelSpacing),
         _buildDropdown(
           context,
           icon: Icons.palette_outlined,
@@ -187,9 +176,14 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
           ],
           onChanged: (value) => _update(_theme.copyWith(colorScheme: value)),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
         ColorSettingRow(
-          icon: Icons.color_lens_outlined,
+          icon: Icons.format_color_fill_rounded,
+          iconWidget: OutlineColorPalette.buildColorBarIcon(
+            Icons.format_color_fill_rounded,
+            colorScheme.onSurfaceVariant,
+            rootColor,
+          ),
           label: '根主题颜色',
           color: rootColor,
           onTap: () => ColorPickerDialog.show(
@@ -245,11 +239,105 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
   }
 }
 
+/// 桌面端锚定卡片：测量内容真实高度后按中轴线规则定位，避免估算偏差导致裁切
+class _AnchoredThemeCard extends StatefulWidget {
+  final Rect anchorRect;
+  final OutlineMindMapTheme theme;
+  final ValueChanged<OutlineMindMapTheme> onChanged;
+
+  const _AnchoredThemeCard({
+    required this.anchorRect,
+    required this.theme,
+    required this.onChanged,
+  });
+
+  @override
+  State<_AnchoredThemeCard> createState() => _AnchoredThemeCardState();
+}
+
+class _AnchoredThemeCardState extends State<_AnchoredThemeCard> {
+  final GlobalKey _contentKey = GlobalKey();
+  double? _contentHeight;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+  }
+
+  void _measure() {
+    final RenderObject? renderObject =
+        _contentKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return;
+    final double height = renderObject.size.height;
+    if (_contentHeight == null || (_contentHeight! - height).abs() > 0.5) {
+      setState(() => _contentHeight = height);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Size screen = MediaQuery.sizeOf(context);
+    const double margin = SettingsCard.screenMargin;
+    final Rect anchor = widget.anchorRect;
+    final double contentHeight = _contentHeight ?? OutlineMindMapThemeCard.estimatedHeight;
+    final double totalHeight = contentHeight + OutlineMindMapThemeCard.arrowHeight;
+    final double left = (anchor.center.dx - OutlineMindMapThemeCard.width / 2).clamp(
+      margin,
+      math.max(margin, screen.width - OutlineMindMapThemeCard.width - margin),
+    );
+    final double arrowDx = (anchor.center.dx - left - OutlineMindMapThemeCard.arrowWidth / 2)
+        .clamp(
+          OutlineMindMapThemeCard.arrowWidth,
+          OutlineMindMapThemeCard.width - OutlineMindMapThemeCard.arrowWidth * 2,
+        );
+
+    // 方向只看中心主题在屏幕中轴线的上方还是下方
+    final bool above = anchor.center.dy >= screen.height / 2;
+    final double rawTop = above
+        ? anchor.top - OutlineMindMapThemeCard.gap - totalHeight
+        : anchor.bottom + OutlineMindMapThemeCard.gap;
+    // 只做边界收拢，不翻转方向，否则会违背上面这条规则
+    final double top = rawTop.clamp(
+      margin,
+      math.max(margin, screen.height - totalHeight - margin),
+    );
+    // 可用高度扣掉箭头占用，保证内容加箭头不越出屏幕
+    final double available = above
+        ? anchor.top - OutlineMindMapThemeCard.gap - top -
+            OutlineMindMapThemeCard.arrowHeight
+        : screen.height - margin - top - OutlineMindMapThemeCard.arrowHeight;
+
+    return Stack(
+      children: [
+        Positioned(
+          left: left,
+          top: top,
+          child: _ArrowCard(
+            arrowDx: arrowDx,
+            arrowAtTop: !above,
+            // 首帧给足空间测量真实高度，之后按可用空间约束
+            maxHeight: _contentHeight == null
+                ? math.max(contentHeight, available)
+                : math.max(120.0, available),
+            contentKey: _contentKey,
+            child: OutlineMindMapThemeCard(
+              theme: widget.theme,
+              onChanged: widget.onChanged,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// 箭头与卡片合并为同一条轮廓，填充和描边一次完成，避免出现拼接感
 class _ArrowCard extends StatelessWidget {
   final double arrowDx;
   final bool arrowAtTop;
   final double maxHeight;
+  final GlobalKey? contentKey;
   final Widget child;
 
   const _ArrowCard({
@@ -257,6 +345,7 @@ class _ArrowCard extends StatelessWidget {
     required this.arrowAtTop,
     required this.maxHeight,
     required this.child,
+    this.contentKey,
   });
 
   @override
@@ -285,7 +374,8 @@ class _ArrowCard extends StatelessWidget {
               constraints: BoxConstraints(maxHeight: maxHeight),
               child: SingleChildScrollView(
                 child: Padding(
-                  padding: const EdgeInsets.all(SettingsCard.padding),
+                  key: contentKey,
+                  padding: const EdgeInsets.fromLTRB(16,16,16,18),
                   child: child,
                 ),
               ),
