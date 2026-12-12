@@ -540,6 +540,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 是否正在执行撤销/重做（防止焦点变化监听器清除恢复的选区）
   bool _isUndoRedoing = false;
 
+  /// 撤销/重做保护令牌（连续操作时只有最后一次负责解除保护）
+  int _undoRedoGuardToken = 0;
+
   /// 是否正在处理 Shift+click（防止 TextField tap 触发的焦点变化清除选区）
   bool _isShiftClicking = false;
 
@@ -2941,10 +2944,10 @@ class OutlineEditorState extends State<OutlineEditor>
       _notifyMindMapChanged();
     }
 
-    // 恢复多节点选区状态
+    // 恢复多节点选区状态，并剔除已不在树中的节点
     _selectedNodeIds
       ..clear()
-      ..addAll(snapshot.selectedNodeIds);
+      ..addAll(snapshot.selectedNodeIds.where((id) => _findNode(id) != null));
     _selectAllLevel = snapshot.selectAllLevel;
     _selectionAnchorIndex = snapshot.selectionAnchorIndex;
 
@@ -2961,6 +2964,8 @@ class OutlineEditorState extends State<OutlineEditor>
     _noteEditingNodeId = focusNote ? noteNodeId : null;
 
     setState(() {});
+    // 选区已恢复，通知批量工具栏同步选中数量
+    _notifyBatchChanged();
 
     // 撤销/重做可能恢复关键词，同步刷新书籍级索引
     _syncKeywordsToService();
@@ -3084,6 +3089,16 @@ class OutlineEditorState extends State<OutlineEditor>
       return;
     }
 
+    // 大纲多选恢复时焦点留给编辑器：多选下不进入单节点编辑，
+    // 同时避免节点输入框获得焦点时清掉刚恢复的节点选区
+    if (_viewMode == OutlineViewMode.outline &&
+        _selectedNodeIds.length > 1 &&
+        _selectedNodeIds.contains(focusedId)) {
+      _releaseTextInputFocus();
+      if (canRequestFocus) _editorFocusNode.requestFocus();
+      return;
+    }
+
     // 导图模式下先确保输入框挂载，焦点才能在帧末成功落到该节点
     _syncMindMapFocusSelection(focusedId);
 
@@ -3156,9 +3171,7 @@ class OutlineEditorState extends State<OutlineEditor>
     _commitTableUndo();
     _isUndoRedoing = true;
     final result = _undoManager.undo();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _isUndoRedoing = false;
-    });
+    _scheduleUndoRedoGuardRelease();
     // 撤销改变了文档内容，需通知外部标记修改并触发自动保存
     if (result) _notifyContentChanged();
     return result;
@@ -3174,12 +3187,29 @@ class OutlineEditorState extends State<OutlineEditor>
     _commitTableUndo();
     _isUndoRedoing = true;
     final result = _undoManager.redo();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _isUndoRedoing = false;
-    });
+    _scheduleUndoRedoGuardRelease();
     // 恢复改变了文档内容，需通知外部标记修改并触发自动保存
     if (result) _notifyContentChanged();
     return result;
+  }
+
+  /// 延后解除撤销/重做的选区保护
+  ///
+  /// 恢复焦点可能要多帧才生效，过早解除保护会让焦点回调清掉刚恢复的节点选区；
+  /// 用递增令牌保证连续撤销时只有最后一次释放生效。
+  void _scheduleUndoRedoGuardRelease() {
+    final token = ++_undoRedoGuardToken;
+    void waitForFocus(int remainingFrames) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (token != _undoRedoGuardToken) return;
+        if (remainingFrames > 1) {
+          waitForFocus(remainingFrames - 1);
+        } else {
+          _isUndoRedoing = false;
+        }
+      });
+    }
+    waitForFocus(4);
   }
 
   /// 构造光标位于文本开头的选区（用于 endBatch 的 focusSelection 参数）
@@ -3356,7 +3386,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// [ensureVisible] 为 true 时立即把节点滚动进视口：
   /// 节点可能位于视口之外而尚未构建，仅请求焦点不会带动视口，
   /// 因此交由 [_scrollToNode] 滚动并按需重试定位。
-  void _focusNodeWithSelection(String nodeId, {required bool moveCursorToEnd, bool ensureVisible = true}) {
+  void _focusNodeWithSelection(String nodeId, {required bool moveCursorToEnd, bool ensureVisible = true, TextSelection? selection}) {
     final focusNode = _focusNodes[nodeId];
     final controller = _controllers[nodeId];
     if (focusNode == null || controller == null) return;
@@ -3364,14 +3394,18 @@ class OutlineEditorState extends State<OutlineEditor>
     // 导图模式先挂载输入框，再由帧末重试把焦点落到已附加的 FocusNode 上
     _syncMindMapFocusSelection(nodeId);
     focusNode.requestFocus();
-    final offset = moveCursorToEnd ? controller.text.length : 0;
-    controller.selection = TextSelection.fromPosition(TextPosition(offset: offset));
+    if (selection != null && selection.isValid) {
+      controller.selection = selection;
+    } else {
+      final offset = moveCursorToEnd ? controller.text.length : 0;
+      controller.selection = TextSelection.fromPosition(TextPosition(offset: offset));
+    }
 
     // 导图模式下没有大纲滚动列表，节点居中由导图视图按焦点节点负责
     if (ensureVisible && _viewMode == OutlineViewMode.outline) {
       _scrollToNode(nodeId);
     }
-    _confirmNodeFocus(nodeId, moveCursorToEnd: moveCursorToEnd);
+    _confirmNodeFocus(nodeId, moveCursorToEnd: moveCursorToEnd, selection: selection);
   }
 
   /// 在帧末确认焦点已落到指定节点
@@ -3380,7 +3414,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 此时发起的焦点请求会被丢弃，需在切换完成后再补发请求并恢复光标位置。
   /// 同时可纠正同一指针操作中后续控件抢走焦点的情况。
   /// [retryCount] 为已补发次数，用尽后放弃，避免与其他焦点操作长期相互争抢。
-  void _confirmNodeFocus(String nodeId, {required bool moveCursorToEnd, int retryCount = 0}) {
+  void _confirmNodeFocus(String nodeId, {required bool moveCursorToEnd, int retryCount = 0, TextSelection? selection}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final focusNode = _focusNodes[nodeId];
@@ -3389,9 +3423,13 @@ class OutlineEditorState extends State<OutlineEditor>
       if (focusNode.hasFocus || retryCount >= 2) return;
 
       focusNode.requestFocus();
-      final offset = moveCursorToEnd ? controller.text.length : 0;
-      controller.selection = TextSelection.fromPosition(TextPosition(offset: offset));
-      _confirmNodeFocus(nodeId, moveCursorToEnd: moveCursorToEnd, retryCount: retryCount + 1);
+      if (selection != null && selection.isValid) {
+        controller.selection = selection;
+      } else {
+        final offset = moveCursorToEnd ? controller.text.length : 0;
+        controller.selection = TextSelection.fromPosition(TextPosition(offset: offset));
+      }
+      _confirmNodeFocus(nodeId, moveCursorToEnd: moveCursorToEnd, retryCount: retryCount + 1, selection: selection);
     });
   }
 
@@ -3686,6 +3724,9 @@ class OutlineEditorState extends State<OutlineEditor>
   void _indentNode(String nodeId) {
     if (!_canIndentNode(nodeId)) return;
 
+    // 缩进只改变层级，光标保持原位
+    final TextSelection? keptSelection = _controllers[nodeId]?.selection;
+
     // 开启批量操作，在操作完成后记录撤销项
     _undoManager.beginBatch();
 
@@ -3694,8 +3735,8 @@ class OutlineEditorState extends State<OutlineEditor>
     setState(() {});
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNodeWithSelection(nodeId, moveCursorToEnd: true);
-      _endBatchAndNotify(description: '缩进节点', focusNodeId: nodeId, focusSelection: _selectionAtEnd(nodeId));
+      _focusNodeWithSelection(nodeId, moveCursorToEnd: true, selection: keptSelection);
+      _endBatchAndNotify(description: '缩进节点', focusNodeId: nodeId, focusSelection: keptSelection ?? _selectionAtEnd(nodeId));
     });
   }
 
@@ -3750,6 +3791,9 @@ class OutlineEditorState extends State<OutlineEditor>
     // 主题视图的顶层节点不能移出当前主题
     if (_isTopicTopLevelNode(nodeId)) return;
 
+    // 反缩进只改变层级，光标保持原位
+    final TextSelection? keptSelection = _controllers[nodeId]?.selection;
+
     // 开启批量操作，在操作完成后记录撤销项
     _undoManager.beginBatch();
 
@@ -3758,8 +3802,8 @@ class OutlineEditorState extends State<OutlineEditor>
     setState(() {});
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNodeWithSelection(nodeId, moveCursorToEnd: true);
-      _endBatchAndNotify(description: '反缩进节点', focusNodeId: nodeId, focusSelection: _selectionAtEnd(nodeId));
+      _focusNodeWithSelection(nodeId, moveCursorToEnd: true, selection: keptSelection);
+      _endBatchAndNotify(description: '反缩进节点', focusNodeId: nodeId, focusSelection: keptSelection ?? _selectionAtEnd(nodeId));
     });
   }
 
@@ -5372,9 +5416,11 @@ class OutlineEditorState extends State<OutlineEditor>
     final Rect? tileRect = _nodeTileGlobalRect(flat.node.id);
     if (tileRect == null) return false;
 
-    // 圆点位于列 (深度 + 1) 的中心，横向按半列宽判定热区
+    // 圆点位于列 (深度 + 1) 的中心，横向热区与 _buildDotHandle 的 hitSize/2 对齐，
+    // 不能用半列宽，否则热区侵入文字起始区导致拖拽选区让出
     final double dotCenterX = tileRect.left + 8 + (flat.depth + 1.5) * _indentWidth;
-    return (globalPosition.dx - dotCenterX).abs() <= _indentWidth / 2;
+    const double dotHitHalfSize = 10.0;
+    return (globalPosition.dx - dotCenterX).abs() <= dotHitHalfSize;
   }
 
   /// 判断全局坐标是否落在某节点行的折叠箭头上
@@ -10159,7 +10205,7 @@ class _OutlineReorderTarget {
   });
 }
 
-/// 自定义平移手势识别器，以极小的移动阈值接受手势
+/// 自定义平移手势识别器，按下瞬间抢占竞技场
 ///
 /// 确保在输入框内部开始拖拽时，能优先于输入框自带的手势识别器赢得竞技场。
 /// 当指针落在滚动条、大纲标题或节点交互控件（圆点、折叠箭头）上时则不参与竞技场，
@@ -10169,6 +10215,15 @@ class _EagerPanGestureRecognizer extends PanGestureRecognizer {
   ///
   /// 返回 true 时本识别器不进入该指针的竞技场，由目标控件赢得拖拽与点击。
   bool Function(Offset globalPosition)? shouldYieldPointer;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    // 按下瞬间抢占竞技场，抢在 EditableText 的文字拖选识别器（eager on drag）之前。
+    // 否则它会在 Move 到达前先 resolve，把本识别器踢出，导致拉不出节点选区。
+    // 让出区域已由 shouldYieldPointer 在 isPointerAllowed 中过滤，此处不会抢圆点/箭头/备注/滚动条。
+    resolve(GestureDisposition.accepted);
+  }
 
   @override
   bool isPointerAllowed(PointerEvent event) {
