@@ -1935,6 +1935,13 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
   // ================= 标签页管理 =================
 
+  /// 在当前标签页右方插入新标签页并选中，无标签页时插入到开头。
+  void _insertTabAfterCurrent(EditorTab tab) {
+    final insertIndex = _currentTabIndex < 0 ? 0 : _currentTabIndex + 1;
+    _openedTabs.insert(insertIndex, tab);
+    _currentTabIndex = insertIndex;
+  }
+
   /// 打开新标签页
   /// 如果标签页已存在，则切换到该标签页
   /// [isPreview] 是否以预览模式打开（默认 true）
@@ -1964,14 +1971,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         _openedTabs[previewIndex] = tab;
         _currentTabIndex = previewIndex;
       } else {
-        // 没有预览标签页，添加新标签页
-        _openedTabs.add(tab);
-        _currentTabIndex = _openedTabs.length - 1;
+        // 没有预览标签页，在当前标签页右方插入
+        _insertTabAfterCurrent(tab);
       }
     } else {
-      // 非预览模式，直接添加新标签页
-      _openedTabs.add(tab);
-      _currentTabIndex = _openedTabs.length - 1;
+      // 非预览模式，在当前标签页右方插入
+      _insertTabAfterCurrent(tab);
     }
 
     notifyListeners();
@@ -2034,8 +2039,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
         if (shouldPinCurrent) {
           currentTab.isPreview = false;
-          _openedTabs.add(tab);
-          _currentTabIndex = _openedTabs.length - 1;
+          _insertTabAfterCurrent(tab);
         } else {
           // 查找当前已有的预览标签页并替换
           final previewIndex = _openedTabs.indexWhere((t) => t.isPreview);
@@ -2045,14 +2049,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
             _openedTabs[previewIndex] = tab;
             _currentTabIndex = previewIndex;
           } else {
-            _openedTabs.add(tab);
-            _currentTabIndex = _openedTabs.length - 1;
+            _insertTabAfterCurrent(tab);
           }
         }
       } else {
-        // 非预览模式，直接添加新标签页
-        _openedTabs.add(tab);
-        _currentTabIndex = _openedTabs.length - 1;
+        // 非预览模式，在当前标签页右方插入
+        _insertTabAfterCurrent(tab);
       }
     }
     notifyListeners();
