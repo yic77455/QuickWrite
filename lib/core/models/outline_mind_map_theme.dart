@@ -5,8 +5,8 @@ library;
 
 import 'package:quick_write/core/models/app_settings.dart';
 
-/// 导图结构：思维导图使用曲线主干，逻辑图各层级统一使用折线
-enum MindMapStructure { mindMap, logic }
+/// 导图结构：思维导图使用曲线主干，逻辑图各层级统一使用折线，时间轴沿横线展开
+enum MindMapStructure { mindMap, logic, timeline }
 
 /// 一级主题的平衡方式
 enum MindMapBalance { unbalanced, clockwise, topDown }

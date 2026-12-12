@@ -201,6 +201,9 @@ class MindMapLayout {
   /// 全部可见连接线
   final List<MindMapEdge> edges;
 
+  /// 主线连线，不参与父子关系
+  final List<MindMapEdge> spineEdges;
+
   /// 画布尺寸
   final Size size;
 
@@ -209,6 +212,7 @@ class MindMapLayout {
     required this.byId,
     required this.edges,
     required this.size,
+    this.spineEdges = const <MindMapEdge>[],
   });
 
   bool get isEmpty => nodes.isEmpty;
@@ -232,6 +236,15 @@ class MindMapLayoutConfig {
 
   /// 标题两侧一级分支之间的额外间距
   static const double branchGap = 20;
+
+  /// 时间轴相邻一级主题之间的间距
+  static const double timelineGap = 32;
+
+  /// 时间轴子主题竖线与一级卡片之间的间距
+  static const double timelineTrunkGap = 14;
+
+  /// 时间轴子主题相对竖线的右移量
+  static const double timelineChildInset = 12;
 
   /// 画布四周留白
   static const double padding = 56;
@@ -504,13 +517,15 @@ MindMapLayout _placeMindMap(
   required MindMapBalance balance,
   required MindMapStructure structure,
 }) {
+  if (structure == MindMapStructure.timeline) return _placeTimeline(tree);
+
   final _MeasureNode titleMeasure = tree._title;
   final List<_MeasureNode> roots = titleMeasure.children;
   final Size titleSize = titleMeasure.size;
 
   _recomputeSubtreeHeights(titleMeasure);
 
-  // 逻辑图所有一级主题都在根节点右侧，不参与左右平衡
+  // 逻辑图与时间轴不参与左右平衡
   final bool forceRight = structure == MindMapStructure.logic;
 
   // 一级分支只分侧一次，拖拽期间保持稳定
@@ -619,6 +634,18 @@ MindMapLayout _placeMindMap(
     _assignX(root, titleX + titleSize.width + MindMapLayoutConfig.horizontalGap);
   }
 
+  return _finishMindMapLayout(
+    titleMeasure,
+    Size(canvasWidth, canvasHeight),
+  );
+}
+
+/// 按已排好的测量树生成节点、父子连线与画布
+MindMapLayout _finishMindMapLayout(
+  _MeasureNode titleMeasure,
+  Size size, {
+  bool timelineSpine = false,
+}) {
   final List<MindMapNodeLayout> nodes = [];
   final Map<String, MindMapNodeLayout> byId = {};
 
@@ -693,12 +720,156 @@ MindMapLayout _placeMindMap(
 
   collectEdges(titleMeasure);
 
+  final List<MindMapEdge> spineEdges = [];
+  if (timelineSpine) {
+    _MeasureNode previous = titleMeasure;
+    for (final child in titleMeasure.children) {
+      spineEdges.add(MindMapEdge(
+        parent: byId[previous.id]!,
+        child: byId[child.id]!,
+      ));
+      previous = child;
+    }
+  }
+
   return MindMapLayout(
     nodes: nodes,
     byId: byId,
     edges: edges,
-    size: Size(canvasWidth, canvasHeight),
+    spineEdges: spineEdges,
+    size: size,
   );
+}
+
+/// 时间轴排布：先以主线为 y=0 定位，最后整体平移到画布内
+MindMapLayout _placeTimeline(MindMapMeasuredTree tree) {
+  final _MeasureNode title = tree._title;
+  final List<_MeasureNode> roots = title.children;
+  for (final root in roots) {
+    _setSide(root, false);
+  }
+  tree._sidesAssigned = true;
+
+  title.left = MindMapLayoutConfig.padding;
+  title.top = -title.size.height / 2;
+
+  // 上下两侧分别记录占用宽度，仅同侧子树相互避让
+  double cursor = title.left + title.size.width + MindMapLayoutConfig.timelineGap;
+  double upperRight = 0;
+  double lowerRight = 0;
+  for (int i = 0; i < roots.length; i++) {
+    final _MeasureNode root = roots[i];
+    final bool above = i.isEven;
+    root.left = math.max(cursor, above ? upperRight : lowerRight);
+    root.top = -root.size.height / 2;
+    _placeTimelineChildren(root, above: above);
+    final double occupied = _timelineRightmost(root) + MindMapLayoutConfig.timelineGap;
+    if (above) {
+      upperRight = occupied;
+    } else {
+      lowerRight = occupied;
+    }
+    cursor = root.left + root.size.width + MindMapLayoutConfig.timelineGap;
+  }
+
+  final List<_MeasureNode> all = [title, ...roots];
+  for (final root in roots) {
+    _collectTimelineNodes(root, all);
+  }
+  final double minTop = all.fold<double>(
+    double.infinity,
+    (value, node) => math.min(value, node.top),
+  );
+  final double maxBottom = all.fold<double>(
+    double.negativeInfinity,
+    (value, node) => math.max(value, node.top + node.size.height),
+  );
+  final double shift = MindMapLayoutConfig.padding - math.min(minTop, 0.0);
+  for (final node in all) {
+    node.top += shift;
+  }
+
+  final double width = math.max(cursor, math.max(upperRight, lowerRight)) +
+      MindMapLayoutConfig.padding;
+  return _finishMindMapLayout(
+    title,
+    Size(width, maxBottom - minTop + MindMapLayoutConfig.padding * 2),
+    timelineSpine: true,
+  );
+}
+
+void _collectTimelineNodes(_MeasureNode node, List<_MeasureNode> all) {
+  for (final child in node.children) {
+    all.add(child);
+    _collectTimelineNodes(child, all);
+  }
+}
+
+/// 节点及其后代在纵向占用的总高度
+double _timelineSpan(_MeasureNode node) {
+  if (node.children.isEmpty) return node.size.height;
+  final double gap = MindMapLayoutConfig.verticalGap;
+  final double childrenHeight = node.children.fold<double>(
+    0,
+    (height, child) => height + _timelineSpan(child) + gap,
+  ) - gap;
+  return math.max(node.size.height, childrenHeight);
+}
+
+/// 子节点按子树纵向跨度占位，避免深层分支相互重叠
+void _placeTimelineChildren(_MeasureNode root, {required bool above}) {
+  if (root.children.isEmpty) return;
+  final double childX = root.left +
+      root.size.width / 2 +
+      MindMapLayoutConfig.timelineChildInset;
+  final double gap = MindMapLayoutConfig.verticalGap;
+  for (final child in root.children) {
+    child.left = childX;
+  }
+  if (above) {
+    double bottom = root.top - MindMapLayoutConfig.timelineTrunkGap;
+    for (int i = root.children.length - 1; i >= 0; i--) {
+      final _MeasureNode child = root.children[i];
+      final double span = _timelineSpan(child);
+      child.top = bottom - span + (span - child.size.height) / 2;
+      _placeTimelineDescendants(child);
+      bottom -= span + gap;
+    }
+  } else {
+    double top = root.top + root.size.height + MindMapLayoutConfig.timelineTrunkGap;
+    for (final child in root.children) {
+      final double span = _timelineSpan(child);
+      child.top = top + (span - child.size.height) / 2;
+      _placeTimelineDescendants(child);
+      top += span + gap;
+    }
+  }
+}
+
+void _placeTimelineDescendants(_MeasureNode node) {
+  if (node.children.isEmpty) return;
+  final double gap = MindMapLayoutConfig.verticalGap;
+  final double stackHeight = node.children.fold<double>(
+    0,
+    (height, child) => height + _timelineSpan(child) + gap,
+  ) - gap;
+  double slotTop = node.top + (node.size.height - stackHeight) / 2;
+  final double left = node.left + node.size.width + MindMapLayoutConfig.horizontalGap;
+  for (final child in node.children) {
+    final double span = _timelineSpan(child);
+    child.left = left;
+    child.top = slotTop + (span - child.size.height) / 2;
+    _placeTimelineDescendants(child);
+    slotTop += span + gap;
+  }
+}
+
+double _timelineRightmost(_MeasureNode node) {
+  double right = node.left + node.size.width;
+  for (final child in node.children) {
+    right = math.max(right, _timelineRightmost(child));
+  }
+  return right;
 }
 
 /// 布局过程中的节点测量结果

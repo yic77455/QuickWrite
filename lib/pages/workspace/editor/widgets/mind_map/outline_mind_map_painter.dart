@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+/// 时间轴连线的三种线型
+enum MindMapTimelineEdgeStyle { spine, trunk, deep }
+
 /// 一条连接线的绘制数据
 class MindMapEdgePaint {
   final Rect parentRect;
@@ -15,6 +18,9 @@ class MindMapEdgePaint {
   /// 共用同一条主干的连线分组（同一父节点）
   final String? groupKey;
 
+  /// 非空时按时间轴线型绘制
+  final MindMapTimelineEdgeStyle? timelineStyle;
+
   const MindMapEdgePaint({
     required this.parentRect,
     required this.childRect,
@@ -23,6 +29,7 @@ class MindMapEdgePaint {
     this.width = 1.4,
     this.elbow = false,
     this.groupKey,
+    this.timelineStyle,
   });
 }
 
@@ -38,8 +45,14 @@ class MindMapConnectionPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final Map<String, List<MindMapEdgePaint>> elbowGroups = {};
+    final Map<String, List<MindMapEdgePaint>> timelineTrunks = {};
     for (final edge in edges) {
-      if (edge.elbow) {
+      if (edge.timelineStyle == MindMapTimelineEdgeStyle.trunk) {
+        final String key = edge.groupKey ?? 'trunk-${edge.hashCode}';
+        timelineTrunks.putIfAbsent(key, () => []).add(edge);
+      } else if (edge.timelineStyle != null) {
+        _drawEdge(canvas, edge, _buildTimelinePath(edge));
+      } else if (edge.elbow) {
         final String key = edge.groupKey ?? 'edge-${edge.hashCode}';
         elbowGroups.putIfAbsent(key, () => []).add(edge);
       } else {
@@ -49,6 +62,76 @@ class MindMapConnectionPainter extends CustomPainter {
     for (final group in elbowGroups.values) {
       _drawEdge(canvas, group.first, _buildGroupedElbowPath(group));
     }
+    for (final group in timelineTrunks.values) {
+      _drawEdge(canvas, group.first, _buildTimelineTrunkPath(group));
+    }
+  }
+
+  /// 时间轴主线为水平直线，深层主题为向右的圆角折线
+  Path _buildTimelinePath(MindMapEdgePaint edge) {
+    final Offset start = Offset(edge.parentRect.right, edge.parentRect.center.dy);
+    final Offset end = Offset(edge.childRect.left, edge.childRect.center.dy);
+    if (edge.timelineStyle == MindMapTimelineEdgeStyle.spine ||
+        (end.dy - start.dy).abs() < 1) {
+      return Path()..moveTo(start.dx, start.dy)..lineTo(end.dx, end.dy);
+    }
+    final double junction = (start.dx + end.dx) / 2;
+    final Path path = Path();
+    _appendRoundedPolyline(
+      path,
+      [start, Offset(junction, start.dy), Offset(junction, end.dy), end],
+      8,
+    );
+    return path;
+  }
+
+  /// 一级主题的多个子主题共用一条竖直主干，支线圆角拐向右侧子主题
+  Path _buildTimelineTrunkPath(List<MindMapEdgePaint> group) {
+    final MindMapEdgePaint first = group.first;
+    final double trunkX = first.parentRect.center.dx;
+    final double startY = first.childRect.center.dy < first.parentRect.center.dy
+        ? first.parentRect.top
+        : first.parentRect.bottom;
+    final bool above = startY == first.parentRect.top;
+    double trunkEnd = startY;
+    final List<(double, double, double)> arms = [];
+    for (final edge in group) {
+      final double childY = edge.childRect.center.dy;
+      final double childX = edge.childRect.left;
+      final double radius = math.min(
+        8.0,
+        math.min((childY - startY).abs() / 2, (childX - trunkX).abs() / 2),
+      );
+      final double sign = childY >= startY ? 1 : -1;
+      final double armStart = childY - sign * radius * 2;
+      trunkEnd = above ? math.min(trunkEnd, armStart) : math.max(trunkEnd, armStart);
+      arms.add((armStart, childY, childX));
+    }
+
+    final Path path = Path()
+      ..moveTo(trunkX, startY)
+      ..lineTo(trunkX, trunkEnd);
+    for (final arm in arms) {
+      final double armStart = arm.$1;
+      final double childY = arm.$2;
+      final double childX = arm.$3;
+      final double radius = math.min(
+        8.0,
+        math.min((childY - startY).abs() / 2, (childX - trunkX).abs() / 2),
+      );
+      if ((childY - startY).abs() < 1) {
+        path
+          ..moveTo(trunkX, childY)
+          ..lineTo(childX, childY);
+        continue;
+      }
+      _appendRoundedPolyline(
+        path,
+        [Offset(trunkX, armStart), Offset(trunkX, childY), Offset(childX, childY)],
+        radius,
+      );
+    }
+    return path;
   }
 
   void _drawEdge(Canvas canvas, MindMapEdgePaint edge, Path path) {

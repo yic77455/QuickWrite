@@ -1094,6 +1094,31 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       return Rect.fromLTWH(left, centerY - height / 2, width, height);
     }
 
+    if (_isTimeline && target.placement == MindMapDropPlacement.inside) {
+      if (node.depth == 1) {
+        // 子主题挂在主线上下方
+        final double left = node.rect.center.dx + MindMapLayoutConfig.timelineChildInset;
+        final double top = node.siblingIndex.isEven
+            ? node.rect.top - MindMapLayoutConfig.timelineTrunkGap - height
+            : node.rect.bottom + MindMapLayoutConfig.timelineTrunkGap;
+        return Rect.fromLTWH(left, top, width, height);
+      }
+      return Rect.fromLTWH(
+        node.rect.right + MindMapLayoutConfig.horizontalGap,
+        centerY - height / 2,
+        width,
+        height,
+      );
+    }
+
+    if (_isTimeline && node.depth == 1) {
+      // 同级插入落在卡片左右间隙
+      final double left = target.placement == MindMapDropPlacement.before
+          ? node.rect.left - MindMapLayoutConfig.timelineGap / 2 - width / 2
+          : node.rect.right + MindMapLayoutConfig.timelineGap / 2 - width / 2;
+      return Rect.fromLTWH(left, centerY - height / 2, width, height);
+    }
+
     if (target.placement == MindMapDropPlacement.inside) {
       final double left = node.isLeft
           ? node.rect.left - MindMapLayoutConfig.horizontalGap - width
@@ -1892,7 +1917,10 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   ) {
     final _ToggleTransition transition = _toggleTransition!;
     final List<MindMapEdgePaint> result = [];
-    for (final edge in layout.edges) {
+    final List<MindMapEdge> painted = _isTimeline
+        ? [...layout.edges.where((edge) => !edge.parent.isTitle), ...layout.spineEdges]
+        : layout.edges;
+    for (final edge in painted) {
       if (visibleScene != null &&
           !edge.parent.rect.expandToInclude(edge.child.rect).overlaps(visibleScene)) {
         continue;
@@ -1900,29 +1928,35 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       final Color color = colors[edge.child.branchIndex % colors.length];
       // 新连线随卡片一起从折叠按钮处淡入，避免起点先以一段实线闪现
       final bool entering = !transition.previous.byId.containsKey(edge.child.id);
+      final MindMapTimelineEdgeStyle? style =
+          _isTimeline ? _timelineEdgeStyle(edge) : null;
       result.add(
         MindMapEdgePaint(
           parentRect: _transitionRect(edge.parent, p),
           childRect: _transitionRect(edge.child, p),
           isLeft: edge.child.isLeft,
           color: entering ? color.withValues(alpha: p) : color,
-          width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: _useElbow(edge.child.depth),
+          width: style == MindMapTimelineEdgeStyle.spine ? 2.2 : 1.4,
+          elbow: style == null && _useElbow(edge.child.depth),
           groupKey: 'p-${edge.parent.id}-${edge.child.isLeft ? 'l' : 'r'}',
+          timelineStyle: style,
         ),
       );
     }
     for (final edge in transition.exitingEdges) {
       final MindMapNodeLayout? parent = layout.byId[edge.parent.id];
+      final MindMapTimelineEdgeStyle? style =
+          _isTimeline ? _timelineEdgeStyle(edge) : null;
       result.add(
         MindMapEdgePaint(
           parentRect: parent != null ? _transitionRect(parent, p) : _exitRect(edge.parent.rect, p),
           childRect: _exitRect(edge.child.rect, p),
           isLeft: edge.child.isLeft,
           color: colors[edge.child.branchIndex % colors.length].withValues(alpha: 1 - p),
-          width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: _useElbow(edge.child.depth),
+          width: style == MindMapTimelineEdgeStyle.spine ? 2.2 : 1.4,
+          elbow: style == null && _useElbow(edge.child.depth),
           groupKey: 'exit-${edge.parent.id}-${edge.child.isLeft ? 'l' : 'r'}',
+          timelineStyle: style,
         ),
       );
     }
@@ -2534,6 +2568,11 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
 
     if (row.isTitle) return _titleTarget(row, layout);
 
+    // 卡片间隙按前后插入
+    if (_isTimeline && row.depth == 1 && !row.rect.contains(scenePoint)) {
+      return _siblingTarget(row, before: scenePoint.dx < row.rect.center.dx);
+    }
+
     // 指针越过卡片朝外一侧：整片空白都属于子主题区域
     final double outward = row.isLeft ? row.rect.left - scenePoint.dx : scenePoint.dx - row.rect.right;
     if (outward > 0) return _insideTarget(row);
@@ -2551,6 +2590,9 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           ? scenePoint.dx < row.rect.left + band + bias
           : scenePoint.dx > row.rect.right - band - bias;
       if (childSide) return _insideTarget(row);
+      if (_isTimeline && row.depth == 1) {
+        return _siblingTarget(row, before: scenePoint.dx < row.rect.center.dx);
+      }
     }
 
     return _splitSibling(row, scenePoint.dy, wasBefore: wasBefore, wasAfter: wasAfter);
@@ -2662,6 +2704,18 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   bool _useElbow(int depth) =>
       widget.theme.structure == MindMapStructure.logic || depth >= 2;
 
+  bool get _isTimeline => widget.theme.structure == MindMapStructure.timeline;
+
+  /// 时间轴连线线型：主干直线、一级子主题共用竖线、更深层向右展开
+  MindMapTimelineEdgeStyle _timelineEdgeStyle(MindMapEdge edge) {
+    if (edge.parent.isTitle || edge.child.depth == 1) {
+      return MindMapTimelineEdgeStyle.spine;
+    }
+    return edge.child.depth == 2
+        ? MindMapTimelineEdgeStyle.trunk
+        : MindMapTimelineEdgeStyle.deep;
+  }
+
   /// 连接线：被拖子树留在原位淡出，其余连线保持不动
   List<MindMapEdgePaint> _buildEdgePaints(
     MindMapLayout layout,
@@ -2672,6 +2726,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     final List<MindMapEdgePaint> result = [];
 
     for (final MindMapEdge edge in layout.edges) {
+      // 主线单独绘制，跳过父子线
+      if (_isTimeline && edge.parent.isTitle) continue;
       // 视口裁剪：两端都在视口外的连线不绘制
       if (visibleScene != null &&
           !edge.parent.rect.expandToInclude(edge.child.rect).overlaps(visibleScene)) {
@@ -2681,17 +2737,39 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       // 残影连线单独分组：折线分组共用一条主干，同一分组必须是同一种颜色，
       // 否则拖走第一个子主题时会把该父主题其余连线一起带淡
       final bool ghost = drag != null && drag.subtree.containsKey(edge.child.id);
+      final MindMapTimelineEdgeStyle? style =
+          _isTimeline ? _timelineEdgeStyle(edge) : null;
       result.add(
         MindMapEdgePaint(
           parentRect: edge.parent.rect,
           childRect: edge.child.rect,
           isLeft: edge.child.isLeft,
           color: ghost ? color.withValues(alpha: _ghostEdgeOpacity) : color,
-          width: edge.parent.depth == 0 ? 2.0 : 1.4,
-          elbow: _useElbow(edge.child.depth),
+          width: style == MindMapTimelineEdgeStyle.spine ? 2.2 : 1.4,
+          elbow: style == null && _useElbow(edge.child.depth),
           groupKey: '${ghost ? 'g' : 'p'}-${edge.parent.id}-${edge.child.isLeft ? 'l' : 'r'}',
+          timelineStyle: style,
         ),
       );
+    }
+
+    if (_isTimeline) {
+      for (final edge in layout.spineEdges) {
+        if (visibleScene != null &&
+            !edge.parent.rect.expandToInclude(edge.child.rect).overlaps(visibleScene)) {
+          continue;
+        }
+        result.add(
+          MindMapEdgePaint(
+            parentRect: edge.parent.rect,
+            childRect: edge.child.rect,
+            isLeft: false,
+            color: colors[edge.child.branchIndex % colors.length],
+            width: 2.2,
+            timelineStyle: MindMapTimelineEdgeStyle.spine,
+          ),
+        );
+      }
     }
 
     // 落点小卡片的连线：从它将来挂靠的父主题连过去，线型与它所在层级一致
@@ -2708,14 +2786,22 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
       if (parent != null) {
         // 落点主题将来所处的层级：成为子主题比目标深一层
         final int depth = node!.isTitle ? 1 : (inside ? node.depth + 1 : node.depth);
+        final MindMapTimelineEdgeStyle? timelineStyle = _isTimeline
+            ? depth == 1
+                ? MindMapTimelineEdgeStyle.spine
+                : depth == 2
+                ? MindMapTimelineEdgeStyle.trunk
+                : MindMapTimelineEdgeStyle.deep
+            : null;
         result.add(
           MindMapEdgePaint(
             parentRect: parent.rect,
             childRect: dropCard,
             isLeft: dropCard.center.dx < parent.rect.center.dx,
             color: widget.colorScheme.primary,
-            width: parent.depth == 0 ? 2.0 : 1.4,
-            elbow: _useElbow(depth),
+            width: timelineStyle == MindMapTimelineEdgeStyle.spine ? 2.2 : 1.4,
+            elbow: timelineStyle == null && _useElbow(depth),
+            timelineStyle: timelineStyle,
             groupKey: 'drop',
           ),
         );

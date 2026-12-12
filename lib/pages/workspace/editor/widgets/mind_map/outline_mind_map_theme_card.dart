@@ -130,6 +130,7 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
           items: const [
             DropdownItem(displayText: '思维导图', value: 'mindMap'),
             DropdownItem(displayText: '逻辑图', value: 'logic'),
+            DropdownItem(displayText: '时间轴', value: 'timeline'),
           ],
           onChanged: (value) => _changeStructure(
             MindMapStructure.values.firstWhere(
@@ -143,16 +144,16 @@ class _OutlineMindMapThemeCardState extends State<OutlineMindMapThemeCard> {
           context,
           icon: Icons.balance,
           label: '平衡模式',
-          value: _theme.structure == MindMapStructure.logic
-              ? MindMapBalance.unbalanced.name
-              : _theme.balance.name,
+          value: _theme.structure == MindMapStructure.mindMap
+              ? _theme.balance.name
+              : MindMapBalance.unbalanced.name,
           items: const [
             DropdownItem(displayText: '不平衡', value: 'unbalanced'),
             DropdownItem(displayText: '顺时针', value: 'clockwise'),
             DropdownItem(displayText: '从上到下', value: 'topDown'),
           ],
-          // 逻辑图固定为单侧展开，整项置灰但仍保留用户上次的选择
-          enabled: _theme.structure != MindMapStructure.logic,
+          // 非思维导图固定单侧展开，置灰但保留选择
+          enabled: _theme.structure == MindMapStructure.mindMap,
           onChanged: (value) => _update(
             _theme.copyWith(
               balance: MindMapBalance.values.firstWhere(
