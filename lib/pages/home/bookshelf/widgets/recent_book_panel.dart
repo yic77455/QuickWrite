@@ -34,9 +34,10 @@ class RecentBookPanel extends StatelessWidget {
             builder: (context, constraints) {
               // 定义理想中左侧面板需要多大空间
               // 宽度死锁在 320
-              // 高度预估：封面高度 (320*4/3 = 426) + 文字和按钮的高度 (约 350) = 780 左右
+              // 高度预估：封面 426.7 + 间距 32 + 信息区 195 + 间距 40 + 按钮 56，
+              // 再加上下 padding 32，约 782；留余量取 800，避免字体度量差异导致溢出
               const double idealWidth = 320.0;
-              const double idealHeight = 780.0;
+              const double idealHeight = 800.0;
 
               // 使用 FittedBox，让这个理想尺寸的面板自动缩放以适应窗口大小
               // BoxFit.scaleDown 表示：如果窗口很大，就保持原样；如果窗口太小，就等比缩小

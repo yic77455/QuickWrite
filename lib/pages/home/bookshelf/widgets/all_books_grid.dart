@@ -717,12 +717,15 @@ class _BookGridMetrics {
 
   // 桌面端卡片宽度
   static const double _desktopItemWidth = 160;
+  // 桌面端书名区域高度，可容纳两行书名
+  static const double _desktopTitleAreaHeight = 46;
   // 桌面端卡片高度
-  static const double _desktopItemHeight = 260;
+  static const double _desktopItemHeight =
+      _desktopItemWidth * 4 / 3 + 12 + _desktopTitleAreaHeight;
   // 桌面端列间距
   static const double _desktopItemGap = 24;
   // 桌面端网格单行高度
-  static const double _desktopMainAxisExtent = 280;
+  static const double _desktopMainAxisExtent = _desktopItemHeight + 20;
   // 桌面端网格右侧内边距，让封面距离滚动条远一点
   static const double _desktopGridRightPadding = 16;
 

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/providers/theme_provider.dart';
@@ -71,28 +72,46 @@ class DefaultCover {
         ),
         borderRadius: BorderRadius.circular(borderRadius),
       ),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Text(
-            title,
-            textAlign: TextAlign.center,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: fontSize,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-              shadows: [
-                Shadow(
-                  color: Colors.black.withValues(alpha: 0.3),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 小封面按比例收紧内边距，长书名按可用空间缩放或省略
+          final paddingH = math.min(12.0, constraints.maxWidth * 0.08);
+          final paddingV = math.min(12.0, constraints.maxHeight * 0.08);
+          final maxWidth =
+              (constraints.maxWidth - paddingH * 2).clamp(0.0, double.infinity).toDouble();
+          final maxHeight =
+              (constraints.maxHeight - paddingV * 2).clamp(0.0, double.infinity).toDouble();
+          return Center(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: paddingH, vertical: paddingV),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                clipBehavior: Clip.hardEdge,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: fontSize,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                      shadows: [
+                        Shadow(
+                          color: Colors.black.withValues(alpha: 0.3),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
 

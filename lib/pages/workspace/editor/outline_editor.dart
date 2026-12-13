@@ -3571,9 +3571,12 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
 
-    // 新节点要等下一帧构建后才能获得焦点，先释放当前节点的焦点，
-    // 否则这一帧里旧光标仍会停在被下推的节点上
-    _focusNodes[nodeId]?.unfocus();
+    // 新节点要等下一帧构建后才能获得焦点，桌面端先释放当前节点的焦点，否则这一帧里旧光标仍会停在被下推的节点上。
+    // 移动端不主动失焦：那会让软键盘先收起，didChangeMetrics 随即把帧末聚焦到新节点的输入框焦点一并释放，导致换行后键盘打不开。
+    // 移动端交由下一帧的 requestFocus 直接转移焦点，键盘全程不中断。
+    if (!PlatformCapabilities.isMobile) {
+      _focusNodes[nodeId]?.unfocus();
+    }
 
     // 开启批量操作，在操作完成后记录撤销项
     _undoManager.beginBatch();

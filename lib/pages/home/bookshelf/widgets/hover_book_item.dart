@@ -282,33 +282,50 @@ class _HoverBookItemState extends State<HoverBookItem> {
     );
 
     // 书名区域（只有文字部分有交互，共享悬停状态）
-    final titleArea = Center(
-      child: ContextMenu(
-        menuItems: menuItems,
-        enableMobileLongPress: false,
-        child: MouseRegion(
-          onEnter: widget.isBatchMode ? null : _handleHoverEnter,
-          onExit: widget.isBatchMode ? null : _handleHoverExit,
-          child: GestureDetector(
-            onTap: widget.onTap,
-            child: AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 200),
-              style: context.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-                // 批量模式下：选中显示主色，未选中显示普通色
-                // 普通模式下：悬停显示主色
-                color: widget.isBatchMode
-                    ? (widget.isSelected
-                        ? colorScheme.primary
-                        : colorScheme.onSurface)
-                    : (_isHovered
-                        ? colorScheme.primary
-                        : colorScheme.onSurface),
-                height: 1.4,
-              ) ?? const TextStyle(),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              child: Text(widget.book.title, textAlign: TextAlign.center, style: const TextStyle(letterSpacing: 0.5),),
+    // 按卡片高度预留书名空间，避免长书名把 Column 撑出边界
+    final titleHeight = (widget.height - widget.width * 4 / 3 - 12)
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    final fontSize = context.titleMedium?.fontSize ?? 14;
+    final maxLines = titleHeight >= fontSize * 1.4 * 2 ? 2 : 1;
+    final titleArea = SizedBox(
+      height: titleHeight,
+      child: ClipRect(
+        child: Center(
+          child: ContextMenu(
+            menuItems: menuItems,
+            enableMobileLongPress: false,
+            child: MouseRegion(
+              onEnter: widget.isBatchMode ? null : _handleHoverEnter,
+              onExit: widget.isBatchMode ? null : _handleHoverExit,
+              child: GestureDetector(
+                onTap: widget.onTap,
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 200),
+                  style: context.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    // 批量模式下：选中显示主色，未选中显示普通色
+                    // 普通模式下：悬停显示主色
+                    color: widget.isBatchMode
+                        ? (widget.isSelected
+                            ? colorScheme.primary
+                            : colorScheme.onSurface)
+                        : (_isHovered
+                            ? colorScheme.primary
+                            : colorScheme.onSurface),
+                    height: 1.4,
+                  ) ?? const TextStyle(),
+                  maxLines: maxLines,
+                  overflow: TextOverflow.ellipsis,
+                  child: Text(
+                    widget.book.title,
+                    textAlign: TextAlign.center,
+                    maxLines: maxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(letterSpacing: 0.5),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
