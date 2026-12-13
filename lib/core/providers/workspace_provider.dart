@@ -98,6 +98,9 @@ class WorkspaceProvider extends WorkspaceStateBase
               .values[WindowCacheService.instance.workspaceRightSidebarTypeIndex]
           : RightSidebarType.layout);
 
+  /// 全文搜索聚焦请求序号，递增时搜索面板重新聚焦输入框
+  int _globalSearchFocusToken = 0;
+
   // ================= 窗口宽度状态 =================
 
   /// 当前可用宽度（用于按比例限制边栏宽度，避免溢出）
@@ -131,6 +134,7 @@ class WorkspaceProvider extends WorkspaceStateBase
   bool get isRightSidebarExpanded => _isRightSidebarExpanded;
   double get rightSidebarWidth => _rightSidebarWidth;
   RightSidebarType get rightSidebarType => _rightSidebarType;
+  int get globalSearchFocusToken => _globalSearchFocusToken;
   bool get isToolbarExpanded => _isToolbarExpanded;
 
   /// 编辑区是否处于全屏模式
@@ -292,10 +296,28 @@ class WorkspaceProvider extends WorkspaceStateBase
 
   // ================= 右侧边栏方法 =================
 
+  /// 打开全文搜索前的统一准备：用选中文本预填，并递增同步序号
+  void _prepareGlobalSearch() {
+    prefillGlobalSearchFromSelection();
+    _globalSearchFocusToken++;
+  }
+
   /// 设置右侧边栏类型并打开
   void openRightSidebar(RightSidebarType type) {
     _rightSidebarType = type;
     _isRightSidebarExpanded = true;
+    if (type == RightSidebarType.search) _prepareGlobalSearch();
+    _saveRightSidebarState();
+    notifyListeners();
+  }
+
+  /// 打开全文搜索面板并请求聚焦输入框
+  ///
+  /// 供全局快捷键调用：即使面板已处于搜索类型，也递增聚焦序号让输入框重新获得焦点。
+  void openGlobalSearch() {
+    _rightSidebarType = RightSidebarType.search;
+    _isRightSidebarExpanded = true;
+    _prepareGlobalSearch();
     _saveRightSidebarState();
     notifyListeners();
   }
@@ -316,6 +338,7 @@ class WorkspaceProvider extends WorkspaceStateBase
       // 打开或切换到指定类型
       _rightSidebarType = type;
       _isRightSidebarExpanded = true;
+      if (type == RightSidebarType.search) _prepareGlobalSearch();
     }
     _saveRightSidebarState();
     notifyListeners();

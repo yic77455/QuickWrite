@@ -2601,11 +2601,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () {
           context.read<WorkspaceProvider>().openFindReplace();
         },
-        // Ctrl+H：打开查找替换（Windows 习惯）
+        // Ctrl+H：打开查找替换
         const SingleActivator(LogicalKeyboardKey.keyH, control: true): () {
           context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
         },
-        // Cmd+Option+F：打开查找替换（macOS 习惯）
+        // Cmd+Option+F：打开查找替换（仅 macOS 的 Command 组合命中）
         const SingleActivator(
           LogicalKeyboardKey.keyF,
           meta: true,

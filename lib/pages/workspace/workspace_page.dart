@@ -305,20 +305,33 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
       (provider) => provider.isEditorFullscreen,
     );
 
-    // 桌面端在工作台外层统一响应全屏快捷键，焦点位于正文或大纲编辑器时均可触发
+    // 桌面端在工作台外层统一响应全局快捷键，焦点位于正文或大纲编辑器时均可触发
     // ESC 退出全屏由提前拦截回调处理，编辑器会消费该按键，此处不再重复绑定
     return CallbackShortcuts(
       bindings: {
         // F11 切换编辑区全屏
         const SingleActivator(LogicalKeyboardKey.f11, includeRepeats: false):
             _toggleEditorFullscreen,
-        // macOS 键盘没有可用的 F11，改用 Command+Shift+F 切换编辑区全屏
+        // macOS 键盘没有可用的 F11，改用 Control+Command+F 切换编辑区全屏
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          control: true,
+          meta: true,
+          includeRepeats: false,
+        ): _toggleEditorFullscreen,
+        // 全文搜索：Windows/Linux 用 Ctrl+Shift+F，macOS 用 Command+Shift+F
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): _openGlobalSearch,
         const SingleActivator(
           LogicalKeyboardKey.keyF,
           meta: true,
           shift: true,
           includeRepeats: false,
-        ): _toggleEditorFullscreen,
+        ): _openGlobalSearch,
       },
       child: _buildDesktopLayout(
         context,
@@ -345,6 +358,11 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
 
     _toggleEditorFullscreen();
     return KeyEventResult.handled;
+  }
+
+  /// 呼出全文搜索面板并聚焦输入框
+  void _openGlobalSearch() {
+    context.read<WorkspaceProvider>().openGlobalSearch();
   }
 
   /// 切换编辑区全屏模式

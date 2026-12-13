@@ -685,6 +685,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     await _performGlobalSearch();
   }
 
+  /// 取当前编辑器选中的单行文本填入全文搜索并搜索
+  ///
+  /// 与查找替换一致：仅处理非空且不含换行的选区，无有效选区时保留原关键词。
+  Future<void> prefillGlobalSearchFromSelection() async {
+    final target = _currentFindReplaceTarget;
+    if (target == null) return;
+    final sel = target.selection;
+    if (!sel.isValid || sel.isCollapsed) return;
+    final selectedText = target.text.substring(sel.start, sel.end);
+    if (selectedText.isEmpty || selectedText.contains('\n')) return;
+    await updateGlobalSearchQuery(selectedText);
+  }
+
   /// 设置全文搜索大小写敏感
   Future<void> setGlobalSearchCaseSensitive(bool value) async {
     _globalSearchCaseSensitive = value;

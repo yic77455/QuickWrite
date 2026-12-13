@@ -32,12 +32,39 @@ class _SearchPanelState extends State<SearchPanel> {
   /// 防抖定时器
   Timer? _debounceTimer;
 
+  /// 已响应的聚焦请求序号，避免同一请求重复聚焦
+  int _handledFocusToken = 0;
+
   @override
   void initState() {
     super.initState();
     // 初始化时填充已有的搜索关键词
     final provider = context.read<WorkspaceProvider>();
     _searchController.text = provider.globalSearchQuery;
+    // 面板首次打开时聚焦搜索输入框（仅桌面端）
+    _handledFocusToken = provider.globalSearchFocusToken;
+    _focusIfDesktop();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final provider = context.watch<WorkspaceProvider>();
+    // 再次呼出面板时同步预填的关键词，并按递增的请求序号重新聚焦
+    final token = provider.globalSearchFocusToken;
+    if (token != _handledFocusToken) {
+      _handledFocusToken = token;
+      _searchController.text = provider.globalSearchQuery;
+      _focusIfDesktop();
+    }
+  }
+
+  /// 移动端软键盘会打断阅读，仅桌面端自动聚焦
+  void _focusIfDesktop() {
+    if (!PlatformCapabilities.isDesktop) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocusNode.requestFocus();
+    });
   }
 
   @override

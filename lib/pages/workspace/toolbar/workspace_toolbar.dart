@@ -360,7 +360,7 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
         ToggleLargeToolbarButton(
           icon: Icons.search_rounded,
           label: '全文搜索',
-          tooltip: '全文搜索',
+          tooltip: '全文搜索 ($globalSearchShortcutKeys)',
           // 当前侧边栏打开且类型为搜索时显示选中状态
           isSelected: isRightSidebarExpanded && rightSidebarType == RightSidebarType.search,
           onPressed: () {

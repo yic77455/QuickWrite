@@ -8035,12 +8035,15 @@ class OutlineEditorState extends State<OutlineEditor>
       context.read<WorkspaceProvider>().openFindReplace();
       return KeyEventResult.handled;
     }
-    // Cmd+Option+F：打开查找替换（macOS 习惯）
-    if (isCommand && isAlt && event.logicalKey == LogicalKeyboardKey.keyF) {
+    // Cmd+Option+F：打开查找替换（仅 macOS，避免 Windows 的 Ctrl+Alt+F 命中）
+    if (PlatformCapabilities.isMacOS &&
+        HardwareKeyboard.instance.isMetaPressed &&
+        isAlt &&
+        event.logicalKey == LogicalKeyboardKey.keyF) {
       context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
       return KeyEventResult.handled;
     }
-    // Ctrl+H：打开查找替换（Windows 习惯）
+    // Ctrl+H：打开查找替换
     if (HardwareKeyboard.instance.isControlPressed && event.logicalKey == LogicalKeyboardKey.keyH) {
       context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
       return KeyEventResult.handled;
@@ -8306,12 +8309,15 @@ class OutlineEditorState extends State<OutlineEditor>
       context.read<WorkspaceProvider>().openFindReplace();
       return KeyEventResult.handled;
     }
-    // Cmd+Option+F：打开查找替换（macOS 习惯）
-    if (isCommand && isAlt && event.logicalKey == LogicalKeyboardKey.keyF) {
+    // Cmd+Option+F：打开查找替换（仅 macOS，避免 Windows 的 Ctrl+Alt+F 命中）
+    if (PlatformCapabilities.isMacOS &&
+        HardwareKeyboard.instance.isMetaPressed &&
+        isAlt &&
+        event.logicalKey == LogicalKeyboardKey.keyF) {
       context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
       return KeyEventResult.handled;
     }
-    // Ctrl+H：打开查找替换（Windows 习惯）
+    // Ctrl+H：打开查找替换
     if (HardwareKeyboard.instance.isControlPressed && event.logicalKey == LogicalKeyboardKey.keyH) {
       context.read<WorkspaceProvider>().openFindReplace(showReplace: true);
       return KeyEventResult.handled;

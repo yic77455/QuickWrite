@@ -2,7 +2,7 @@ import 'package:quick_write/core/utils/platform_capabilities.dart';
 
 /// 查找替换快捷键文案
 ///
-/// macOS 使用系统标准的 Command+Option+F，其他平台沿用 Ctrl+H
+/// macOS 使用 Command+Option+F，其他平台沿用 Ctrl+H
 String get findReplaceShortcutKeys =>
     PlatformCapabilities.isMacOS ? '⌘⌥F' : 'Ctrl+H';
 
@@ -18,11 +18,17 @@ String formatShortcutKeys(String keys) {
       .replaceAll('Shift', '⇧');
 }
 
+/// 全文搜索快捷键文案
+///
+/// Windows/Linux 使用 Ctrl+Shift+F，macOS 使用 Command+Shift+F
+String get globalSearchShortcutKeys =>
+    PlatformCapabilities.isMacOS ? '⌘⇧F' : 'Ctrl+Shift+F';
+
 /// 编辑区全屏快捷键文案
 ///
-/// macOS 键盘上的 F11 通常被系统占用，改用系统习惯的 Command+Shift+F
+/// macOS 键盘上的 F11 通常被系统占用，改用 Control+Command+F
 String get editorFullscreenShortcutKeys =>
-    PlatformCapabilities.isMacOS ? '⌘⇧F' : 'F11';
+    PlatformCapabilities.isMacOS ? '⌃⌘F' : 'F11';
 
 /// 快捷键说明条目
 ///
@@ -89,11 +95,12 @@ const List<ShortcutGroup> bodyEditorShortcutGroups = [
   ]),
   ShortcutGroup(title: '查找与保存', entries: [
     ShortcutEntry(description: '查找', keys: 'Ctrl+F'),
-    ShortcutEntry(description: '替换', keys: 'Ctrl+H / Ctrl+Alt+F', macOSKeys: '⌘⌥F'),
+    ShortcutEntry(description: '全文搜索', keys: 'Ctrl+Shift+F', macOSKeys: '⌘⇧F'),
+    ShortcutEntry(description: '替换', keys: 'Ctrl+H', macOSKeys: '⌘⌥F'),
     ShortcutEntry(description: '保存', keys: 'Ctrl+S'),
   ]),
   ShortcutGroup(title: '窗口', entries: [
-    ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌘⇧F'),
+    ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌃⌘F'),
     ShortcutEntry(description: '退出全屏', keys: 'Esc'),
   ]),
 ];
@@ -133,6 +140,7 @@ const undoRedoShortcutGroup = ShortcutGroup(title: '撤销重做', entries: [
 ]);
 const findSaveShortcutGroup = ShortcutGroup(title: '查找与保存', entries: [
   ShortcutEntry(description: '查找', keys: 'Ctrl+F'),
+  ShortcutEntry(description: '全文搜索', keys: 'Ctrl+Shift+F', macOSKeys: '⌘⇧F'),
   ShortcutEntry(description: '替换', keys: 'Ctrl+H', macOSKeys: '⌘⌥F'),
   ShortcutEntry(description: '保存', keys: 'Ctrl+S'),
 ]);
@@ -142,7 +150,7 @@ const clipboardShortcutGroup = ShortcutGroup(title: '剪贴板', entries: [
   ShortcutEntry(description: '粘贴', keys: 'Ctrl+V'),
 ]);
 const windowShortcutGroup = ShortcutGroup(title: '窗口', entries: [
-  ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌘⇧F'),
+  ShortcutEntry(description: '全屏', keys: 'F11', macOSKeys: '⌃⌘F'),
   ShortcutEntry(description: '退出全屏', keys: 'Esc'),
 ]);
 
