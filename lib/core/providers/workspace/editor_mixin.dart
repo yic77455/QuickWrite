@@ -1942,6 +1942,25 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     _currentTabIndex = insertIndex;
   }
 
+  /// 预览落点：当前为预览则原地替换，否则释放旧预览后插到当前右方
+  void _insertPreviewTab(EditorTab tab) {
+    final previewIndex = _openedTabs.indexWhere((t) => t.isPreview);
+    if (previewIndex != -1 && previewIndex == _currentTabIndex) {
+      final oldTab = _openedTabs[previewIndex];
+      _disposeTabResources(oldTab);
+      _openedTabs[previewIndex] = tab;
+      return;
+    }
+    if (previewIndex != -1) {
+      final oldTab = _openedTabs.removeAt(previewIndex);
+      _disposeTabResources(oldTab);
+      if (previewIndex < _currentTabIndex) {
+        _currentTabIndex--;
+      }
+    }
+    _insertTabAfterCurrent(tab);
+  }
+
   /// 打开新标签页
   /// 如果标签页已存在，则切换到该标签页
   /// [isPreview] 是否以预览模式打开（默认 true）
@@ -1961,19 +1980,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 切换到已加载过的标签页，尝试刷新查找结果
       refreshFindIfVisible(resetIndex: true);
     } else if (isPreview) {
-      // 预览模式：查找当前已有的预览标签页并替换
-      final previewIndex = _openedTabs.indexWhere((t) => t.isPreview);
-      if (previewIndex != -1) {
-        // 释放被替换的预览标签页资源
-        final oldTab = _openedTabs[previewIndex];
-        _disposeTabResources(oldTab);
-        // 替换预览标签页
-        _openedTabs[previewIndex] = tab;
-        _currentTabIndex = previewIndex;
-      } else {
-        // 没有预览标签页，在当前标签页右方插入
-        _insertTabAfterCurrent(tab);
-      }
+      _insertPreviewTab(tab);
     } else {
       // 非预览模式，在当前标签页右方插入
       _insertTabAfterCurrent(tab);
@@ -2041,16 +2048,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           currentTab.isPreview = false;
           _insertTabAfterCurrent(tab);
         } else {
-          // 查找当前已有的预览标签页并替换
-          final previewIndex = _openedTabs.indexWhere((t) => t.isPreview);
-          if (previewIndex != -1) {
-            final oldTab = _openedTabs[previewIndex];
-            _disposeTabResources(oldTab);
-            _openedTabs[previewIndex] = tab;
-            _currentTabIndex = previewIndex;
-          } else {
-            _insertTabAfterCurrent(tab);
-          }
+          _insertPreviewTab(tab);
         }
       } else {
         // 非预览模式，在当前标签页右方插入
@@ -2094,8 +2092,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     // 调整当前选中的标签页索引
     if (_openedTabs.isEmpty) {
       _currentTabIndex = -1;
-    } else if (_currentTabIndex >= _openedTabs.length) {
-      _currentTabIndex = _openedTabs.length - 1;
+    } else if (index == _currentTabIndex) {
+      // 关闭当前标签：焦点给左边标签，无左边则取右邻
+      _currentTabIndex = index > 0 ? index - 1 : 0;
     } else if (_currentTabIndex > index) {
       _currentTabIndex--;
     }
