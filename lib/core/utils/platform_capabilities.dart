@@ -99,6 +99,16 @@ class PlatformCapabilities {
   /// Linux 端引擎仅依据 `TextInput.setMarkedTextRect` 与
   /// `TextInput.setEditableSizeAndTransform` 定位候选框，而正文编辑器
   /// 不会在无组字时持续上报这两项，需要由 ReEditorImeReporter 主动回填。
-  /// 注意：不含 Android / macOS，移动端与 macOS 行为保持不变。
+  /// 注意：不含 Android / macOS。
   static bool get needsImeEngineRectSync => isWindows || isLinux;
+
+  /// 是否需要把光标屏幕坐标补进 Android 的 CursorAnchorInfo
+  ///
+  /// Flutter 引擎在 Android 上只上报选区与组合文本索引，不含屏幕坐标，
+  /// 微信输入法等无法把候选栏锚定到光标；由原生层通过 MethodChannel 补报。
+  static bool get needsImeCursorAnchorSync => isAndroid;
+
+  /// 是否需要向底层上报光标位置
+  static bool get needsImePositionReport =>
+      needsImeCursorFix || needsImeEngineRectSync || needsImeCursorAnchorSync;
 }

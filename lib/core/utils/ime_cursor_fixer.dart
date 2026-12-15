@@ -69,49 +69,54 @@ class _ImeBackspaceState {
   DateTime? suppressUntil;
 }
 
-/// 核心工具类：解决 Flutter Windows 平台下 IME 候选框位置不跟随光标的 BUG
+/// 核心工具类：上报真实光标矩形，修正 IME 候选框不跟随光标的问题
 ///
-/// 问题背景：
-/// 在 Flutter Windows 桌面端，当使用中文输入法（如微软拼音、搜狗、RIME小狼毫等）时，候选框经常会出现在窗口左上角（0,0）或者发生跳动闪烁。
-/// 这是由于 Flutter 引擎底层对WM_IME_STARTCOMPOSITION 和 WM_IME_COMPOSITION 消息处理存在缺陷导致的。
-///
-/// 解决原理：
-/// 1. Dart 侧（此类）：精确计算输入框内真实的光标/组合文本矩形（通过 RenderEditable），
-///    一方面通过 MethodChannel 发送给 C++ 侧，另一方面回填给引擎的光标矩形缓存。
-/// 2. C++ 侧：通过 Win32 Subclass 劫持 Flutter 子窗口的 IME 消息，在 Flutter 引擎设置了错误坐标后，同步覆盖为正确的坐标。
+/// Windows：通过 MethodChannel 把坐标送到原生层，由 Win32 消息钩子覆盖引擎错误坐标；
+/// Linux：把光标矩形与编辑区变换回填给引擎；
+/// Android：把坐标送到原生层，补进引擎发给输入法的 CursorAnchorInfo。
 class ImeCursorFixer {
   ImeCursorFixer._();
 
-  /// 与 C++ 侧通信的通道
+  /// 与原生层通信的通道
   static const MethodChannel _channel = MethodChannel('ime_cursor_channel');
 
-  /// Windows 原生通道（ime_cursor_channel）仅在 Windows 端注册，
-  /// Linux runner 没有该通道，向其发消息只会得到 MissingPluginException。
-  static bool get _enabled => PlatformCapabilities.needsImeCursorFix;
+  /// 原生通道仅在 Windows / Android 注册，其他平台发送会得到 MissingPluginException。
+  static bool get _enabled =>
+      PlatformCapabilities.needsImeCursorFix || PlatformCapabilities.needsImeCursorAnchorSync;
 
   /// 引擎光标矩形回填：Windows 与 Linux 都需要，只走 SystemChannels.textInput
   static bool get _engineRectSyncEnabled =>
       PlatformCapabilities.needsImeEngineRectSync;
 
-  /// 上报输入法跟随区域到 C++ 侧缓存
+  /// 上报输入法跟随区域到原生层
   ///
-  /// [globalRect] 光标或组合文本在屏幕上的绝对逻辑矩形。
-  /// [textHeight] 文字字形高度（通常取字号），用于把组字窗口锚定在文字行底部，
-  /// 使候选框出现在整行文字下方而不是压在行中间。
+  /// [globalRect] 光标或组合文本在 Flutter 视图坐标系下的逻辑矩形。
+  /// [textHeight] 文字字形高度（通常取字号），用于把组字窗口锚定在文字行底部。
+  /// 选区索引供 Android 侧构造 CursorAnchorInfo；引擎侧信息读取失败时作为兜底。
   ///
-  /// 这里保留亚像素精度，不做取整：C++ 侧与引擎使用相同的「先乘 DPI 再截断」
-  /// 换算方式，两者才能得到完全一致的物理像素，避免输入法窗口上下抖动。
+  /// 这里保留亚像素精度，不做取整：原生侧按 DPR 换算物理像素。
   static Future<void> reportRect(
     Rect globalRect, {
     required double textHeight,
+    int selectionStart = -1,
+    int selectionEnd = -1,
+    int composingStart = -1,
+    int composingEnd = -1,
   }) async {
     if (!_enabled) return;
     try {
+      final double dpr = WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
       await _channel.invokeMethod('updateCursorPosition', {
         'x': globalRect.left,
         'y': globalRect.top,
+        'width': globalRect.width,
         'height': globalRect.height,
         'textHeight': textHeight,
+        'dpr': dpr,
+        'selectionStart': selectionStart,
+        'selectionEnd': selectionEnd,
+        'composingStart': composingStart,
+        'composingEnd': composingEnd,
       });
     } catch (e) {
       debugPrint('ImeCursorFixer channel error: $e');
@@ -241,13 +246,16 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
 
   /// 光标或文本变化时立即上报，确保下一次按键前 native 已拿到新坐标
   void _onControllerChanged() {
-    if (!PlatformCapabilities.needsImeCursorFix) return;
-    final TextRange composing = widget.controller.value.composing;
-    ImeBackspacePause.noteComposition(
-      widget.focusNode,
-      composing,
-      widget.controller.text.length,
-    );
+    // 退格停顿是 Windows 下的输入法兼容逻辑，移动端不启用
+    if (PlatformCapabilities.needsImeCursorFix) {
+      final TextRange composing = widget.controller.value.composing;
+      ImeBackspacePause.noteComposition(
+        widget.focusNode,
+        composing,
+        widget.controller.text.length,
+      );
+    }
+    if (!PlatformCapabilities.needsImePositionReport) return;
     _tryReportNow();
     // 文本变化会改变排版，帧后再核对一次最终位置
     _scheduleReport();
@@ -257,16 +265,16 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
   /// 使用 addPostFrameCallback 是因为当前帧的布局可能还未完成，
   /// 需要等待 Flutter 渲染树排版完毕后，才能拿到最准确的光标屏幕坐标。
   void _scheduleReport() {
-    // 当前平台不需要修正输入法候选框时，跳过整个上报流程
-    if (!PlatformCapabilities.needsImeCursorFix) return;
+    // 当前平台不需要上报光标位置时，跳过整个流程
+    if (!PlatformCapabilities.needsImePositionReport) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => _tryReportNow());
   }
 
   /// 触发来源 2：焦点获取
   /// 用于修复微软拼音等输入法在输入第一个键时的候选框错位问题。
   void _onFocusChanged() {
-    // 当前平台不需要修正输入法候选框时，跳过整个上报流程
-    if (!PlatformCapabilities.needsImeCursorFix) return;
+    // 当前平台不需要上报光标位置时，跳过整个流程
+    if (!PlatformCapabilities.needsImePositionReport) return;
     if (!widget.focusNode.hasFocus) return;
 
     // 获取焦点时同步上报。
@@ -337,6 +345,10 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
     ImeCursorFixer.reportRect(
       globalRect,
       textHeight: textHeight,
+      selectionStart: selection.isValid ? selection.start : -1,
+      selectionEnd: selection.isValid ? selection.end : -1,
+      composingStart: composing.isValid ? composing.start : -1,
+      composingEnd: composing.isValid ? composing.end : -1,
     );
     return true;
   }
