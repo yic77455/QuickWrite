@@ -229,11 +229,12 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
     if (!smartChange) {
       _remoteEditingValue = newValue;
     }
-    // 多行选区时镜像只包含选区起始行，正文无法从镜像直接推得：
-    // 不改变镜像文本的更新（如组合开始）只同步组合区，不能交给控制器，
-    // 否则控制器会按整段选区把镜像文本写回正文，造成选区内各行被错误合并替换
+    // 多行选区文本未变化时（如组合开始）只同步组合区，不能交给控制器，
+    // 否则控制器会把整段选区合并成镜像文本
     if (!textChanged && !selection.isSameLine) {
-      composing = newValue.composing;
+      composing = newValue.usePrefix && newValue.startWithPrefix
+          ? newValue.removePrefixIfNecessary().composing
+          : newValue.composing;
       return;
     }
     // print('update text ${newValue.text}');
@@ -562,10 +563,10 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
     // 仅在存在实际组合文本时上报组合区域；
     // 无效组合范围换算出的坐标会落在行首，干扰输入法窗口的定位
     if (composing.isValid && !composing.isCollapsed) {
-      composingStart = render.calculateTextPositionViewportOffset(selection.base.copyWith(
+      composingStart = render.calculateTextPositionViewportOffset(selection.start.copyWith(
         offset: composing.start
       ));
-      final Offset? composingEnd = render.calculateTextPositionViewportOffset(selection.extent.copyWith(
+      final Offset? composingEnd = render.calculateTextPositionViewportOffset(selection.start.copyWith(
         offset: composing.end
       ));
       if (composingStart != null && composingEnd != null) {
@@ -650,32 +651,38 @@ class _CodeInputController extends ChangeNotifier implements DeltaTextInputClien
 
   /// 构建推送给输入法的镜像文本
   ///
-  /// 镜像只包含光标所在行的文本，移动端额外在镜像两端追加零宽哨兵，
-  /// 使输入法方向键在行首与行尾仍有移动余量。
+  /// 单行选区取当前行文本；多行选区取选区起始行到结束行的整段文本，
+  /// 使输入法用组合文本替换选区后，镜像恰好等于合并成的新行文本。
+  /// 移动端额外在镜像两端追加零宽哨兵，使方向键在行首与行尾仍有移动余量。
   TextEditingValue _buildTextEditingValue() {
+    final String text;
     final TextSelection textSelection;
+    final TextRange mirrorComposing;
     if (selection.isSameLine) {
+      text = codeLines[selection.baseIndex].text;
       textSelection = TextSelection(
         baseOffset: selection.baseOffset,
         extentOffset: selection.extentOffset
       );
+      mirrorComposing = composing;
     } else {
-      if (selection.baseIndex < selection.extentIndex) {
-        textSelection = TextSelection(
-          baseOffset: selection.baseOffset,
-          extentOffset: codeLines[selection.baseIndex].length
-        );
-      } else {
-        textSelection = TextSelection(
-          baseOffset: 0,
-          extentOffset: selection.baseOffset
-        );
-      }
+      final String prefix = codeLines[selection.startIndex].substring(0, selection.startOffset);
+      final String suffix = codeLines[selection.endIndex].substring(selection.endOffset);
+      final String selected = _controller.selectedText;
+      text = prefix + selected + suffix;
+      final int start = prefix.length;
+      final int end = start + selected.length;
+      textSelection = selection.baseIndex < selection.extentIndex
+          ? TextSelection(baseOffset: start, extentOffset: end)
+          : TextSelection(baseOffset: end, extentOffset: start);
+      mirrorComposing = composing.isValid && composing.end <= text.length
+          ? composing
+          : TextRange.empty;
     }
     return TextEditingValue(
-      text: codeLines[selection.baseIndex].text,
+      text: text,
       selection: textSelection,
-      composing: composing
+      composing: mirrorComposing
     ).appendPrefixIfNecessary().appendSuffixIfNecessary();
   }
 

@@ -279,35 +279,17 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
       }
       newSelection = newValue.selection;
       newComposing = newValue.composing;
-    } else if (selection.baseIndex < selection.extentIndex) {
+    } else {
+      // 多行选区的镜像文本就是合并后的整行文本，选区与组合区偏移直接沿用
       newCodeLines = codeLines.sublines(0, selection.startIndex);
       newCodeLines.add(endLine.copyWith(
-        text: newValue.text + endLine.substring(selection.endOffset)
+        text: newValue.text
       ));
       if (selection.endIndex + 1 < codeLines.length) {
         newCodeLines.addFrom(codeLines, selection.endIndex + 1);
       }
       newSelection = newValue.selection;
       newComposing = newValue.composing;
-    } else {
-      newCodeLines = codeLines.sublines(0, selection.startIndex);
-      newCodeLines.add(endLine.copyWith(
-        text: startLine.substring(0, selection.startOffset) + newValue.text
-      ));
-      if (selection.endIndex + 1 < codeLines.length) {
-        newCodeLines.addFrom(codeLines, selection.endIndex + 1);
-      }
-      newSelection = TextSelection.collapsed(
-        offset: selection.startOffset + newValue.selection.baseOffset
-      );
-      if (newValue.composing.isValid) {
-        newComposing = TextRange(
-          start: selection.startOffset + newValue.composing.start,
-          end: selection.startOffset + newValue.composing.end,
-        );
-      } else {
-        newComposing = newValue.composing;
-      }
     }
     // 一条撤销记录对应一次输入动作：输入法一次组合（含提交）算一次，
     // 光标连续且间隔很短的同类击键也算一次，其余情况都另起记录
