@@ -334,6 +334,19 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   /// 用于判断文本是否增长，进而在末行输入时维持底边距这一安全距离。
   int _previousTextLength = 0;
 
+  /// 上一次已提交的正文文本
+  ///
+  /// 移动端拼音组字时的中间态不计为编辑，组字结束后据此判断是否真正改动。
+  String _lastCommittedText = '';
+
+  /// 组字开始前的正文与行数，用于组字结束后的实际变化判定
+  String? _compositionBaseText;
+  int? _compositionBaseLineCount;
+  bool _isComposing = false;
+
+  /// 组字期间暂存的章节标题，失焦时补发一次
+  String? _pendingChapterTitle;
+
   /// 缓存窗口最小化状态，用于检测从最小化恢复的情况
   bool _wasMinimized = false;
 
@@ -378,9 +391,11 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
         : _EditorToolbarController(onShowMenu: _showContextMenuAt);
     widget.controller.addListener(_onControllerChanged);
     _focusNode.addListener(_onFocusChanged);
+    _titleFocusNode.addListener(_onTitleFocusChanged);
     _bindImeBackspacePause();
     _lastCodeLines = widget.controller.value.codeLines;
     _previousTextLength = widget.controller.text.length;
+    _lastCommittedText = widget.controller.text;
 
     // 加载中文词库，为双击选词提供分词能力
     ChineseWordSegmenter.instance.install();
@@ -469,6 +484,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     _scrollGuard.dispose();
     widget.controller.removeListener(_onControllerChanged);
     _focusNode.removeListener(_onFocusChanged);
+    _titleFocusNode.removeListener(_onTitleFocusChanged);
     _unbindImeBackspacePause();
     _titleFocusNode.dispose();
     SettingsService.instance.removeListener(_onSettingsChanged);
@@ -1027,20 +1043,94 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     // 或被后推的引号失去高亮），直至下一次重建才恢复。
     widget.spanBuilder?.update(context: context, text: widget.controller.text);
 
-    // 程序化改写全文（备份恢复、段落整理）不计入编辑事件
-    if (_silentWriteDepth > 0) return;
-
-    // 内容增长时维持底边距这一安全距离
-    final int currentLength = widget.controller.text.length;
-    final bool isTextGrown = currentLength > _previousTextLength;
-    _previousTextLength = currentLength;
-    if (isTextGrown) {
-      _keepBottomPaddingVisible(isLineAdded: value.codeLines.length > previousLineCount);
+    // 程序化改写全文（内容载入、备份恢复、段落整理）不计入编辑事件，
+    // 但需刷新基线，否则下一次组字取消会误判为内容变化
+    if (_silentWriteDepth > 0) {
+      _lastCommittedText = widget.controller.text;
+      _previousTextLength = _lastCommittedText.length;
+      _compositionBaseText = null;
+      _compositionBaseLineCount = null;
+      _isComposing = false;
+      return;
     }
 
-    final NovelEditType type = _pendingEditType ?? NovelEditType.keyboard;
-    _pendingEditType = null;
+    // 移动端拼音组字的中间态只更新渲染，不触发改动检测与自动保存
+    final bool isComposing = composing.isValid && !composing.isCollapsed;
+    if (PlatformCapabilities.isMobile) {
+      if (isComposing) {
+        if (!_isComposing) {
+          _isComposing = true;
+          _compositionBaseText ??= _lastCommittedText;
+          _compositionBaseLineCount ??= previousLineCount;
+        }
+        return;
+      }
+      if (_isComposing) {
+        _isComposing = false;
+        final String baseText = _compositionBaseText ?? _lastCommittedText;
+        final int baseLineCount = _compositionBaseLineCount ?? previousLineCount;
+        _compositionBaseText = null;
+        _compositionBaseLineCount = null;
+        _pendingEditType ??= NovelEditType.keyboard;
+        // 组字取消后正文回到组字前，不产生编辑事件
+        if (widget.controller.text == baseText) {
+          _pendingEditType = null;
+          return;
+        }
+        // 以组字前的基线长度判定是否增长，避免中间态误触底边距调整
+        _previousTextLength = baseText.length;
+        _commitEdit(
+          type: _pendingEditType!,
+          currentLength: widget.controller.text.length,
+          previousLineCount: baseLineCount,
+        );
+        return;
+      }
+    }
+
+    _commitEdit(
+      type: _pendingEditType ?? NovelEditType.keyboard,
+      currentLength: widget.controller.text.length,
+      previousLineCount: previousLineCount,
+    );
+  }
+
+  /// 提交一次实际内容变化：调整底边距并向外派发编辑事件
+  void _commitEdit({
+    required NovelEditType type,
+    required int currentLength,
+    required int previousLineCount,
+  }) {
+    final bool isTextGrown = currentLength > _previousTextLength;
+    _previousTextLength = currentLength;
+    _lastCommittedText = widget.controller.text;
+    if (isTextGrown) {
+      _keepBottomPaddingVisible(
+        isLineAdded: widget.controller.codeLines.length > previousLineCount,
+      );
+    }
     widget.onEditEvent?.call(type);
+    _pendingEditType = null;
+  }
+
+  /// 章节标题组字结束后再通知外部，避免拼音中间态反复触发自动保存
+  void _handleChapterTitleChanged(String title) {
+    final TextRange composing = widget.chapterTitleController?.value.composing ?? TextRange.empty;
+    if (PlatformCapabilities.isMobile && composing.isValid && !composing.isCollapsed) {
+      _pendingChapterTitle = title;
+      return;
+    }
+    _pendingChapterTitle = null;
+    widget.onChapterTitleChanged?.call(title);
+  }
+
+  /// 标题输入框失焦时补发尚未提交的组字结果
+  void _onTitleFocusChanged() {
+    if (_titleFocusNode.hasFocus) return;
+    final String? title = _pendingChapterTitle;
+    if (title == null) return;
+    _pendingChapterTitle = null;
+    widget.onChapterTitleChanged?.call(title);
   }
 
   /// 标记末行需要在布局阶段对齐底边距
@@ -1848,7 +1938,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
             ColorUtils.getEditorBackgroundColorForTheme(context),
             Theme.of(context).colorScheme,
           ),
-          onChanged: widget.onChapterTitleChanged,
+          onChanged: _handleChapterTitleChanged,
         ),
       ),
     );

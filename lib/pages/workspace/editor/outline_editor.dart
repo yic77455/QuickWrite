@@ -520,6 +520,12 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 备注组字开始前的文本（组字期间同步内容但不算作撤销起点）
   String? _noteComposingBase;
 
+  /// 正在组字的节点与组字前文本
+  ///
+  /// 移动端拼音中间态只同步数据，不触发外部自动保存与统计刷新。
+  String? _composingNodeId;
+  String? _composingNodeBase;
+
   /// 节点附加备注区的全局键（节点 ID → 键）
   ///
   /// 备注区内部包含输入框与图片，编辑器据此判断指针是否落在该区域，
@@ -2444,7 +2450,8 @@ class OutlineEditorState extends State<OutlineEditor>
     if (composing.isValid && !composing.isCollapsed) {
       _noteComposingBase ??= node.note;
       node.note = value.text;
-      _notifyContentChanged();
+      // 移动端延后到组字结束再通知，避免拼音每个字母都触发自动保存
+      if (!PlatformCapabilities.isMobile) _notifyContentChanged();
       return;
     }
 
@@ -2730,8 +2737,16 @@ class OutlineEditorState extends State<OutlineEditor>
     final node = _findNode(nodeId);
     if (node == null) return;
     final oldText = node.text;
+    final TextEditingController? controller = _controllers[nodeId];
+    final TextRange composing = controller?.value.composing ?? TextRange.empty;
+    final bool isComposing = PlatformCapabilities.isMobile &&
+        composing.isValid &&
+        !composing.isCollapsed;
+    if (isComposing && _composingNodeId != nodeId) {
+      _composingNodeId = nodeId;
+      _composingNodeBase = oldText;
+    }
     if (oldText != newText) {
-      final controller = _controllers[nodeId];
       final selection = controller?.selection;
       final caretOffset = selection != null && selection.isValid && selection.isCollapsed
           ? selection.start
@@ -2747,6 +2762,12 @@ class OutlineEditorState extends State<OutlineEditor>
       }
     }
     node.text = newText;
+    // 组字中间态只更新数据，组字结束后再统一通知
+    if (isComposing) return;
+    final String? composingBase = _composingNodeId == nodeId ? _composingNodeBase : null;
+    _composingNodeId = null;
+    _composingNodeBase = null;
+    if (composingBase != null && composingBase == newText) return;
     _notifyContentChanged();
   }
 
