@@ -5555,6 +5555,11 @@ class OutlineEditorState extends State<OutlineEditor>
       if (renderBox == null || !renderBox.attached) continue;
 
       final rect = MatrixUtils.transformRect(renderBox.getTransformTo(null), Offset.zero & renderBox.size);
+      // 滑出视口被回收的瓦片，其 GlobalKey 仍指向脱离渲染树的 RenderBox，
+      // getTransformTo 返回全零矩阵、transformRect 得到 NaN，不能参与命中判断，
+      // 否则 dy >= NaN 为假会中断遍历，导致其后的可见节点无法命中。
+      if (!rect.isFinite) continue;
+
       firstBuiltIndex ??= i;
       firstBuiltRect ??= rect;
       lastBuiltIndex = i;
