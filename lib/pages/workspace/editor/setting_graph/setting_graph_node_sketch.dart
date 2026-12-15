@@ -21,15 +21,28 @@ NodeSketch settingGraphNodeSketch(
   final bool minimal = cardStyle == SettingGraphCardStyle.minimal;
   final bool showChrome = !chromeHidden && !minimal;
   final bool showTitle = !chromeHidden;
+  // 高度放不下分隔线时只画标题栏
+  final bool compact =
+      showChrome &&
+      size.height <=
+          settingGraphCardHeaderHeight + settingGraphCardDividerHeight;
 
   final List<SketchPart> parts = <SketchPart>[];
   const double pad = 12;
-  final double footerHeight = showChrome && _sourceLabelOf(node).isNotEmpty
+  final double footerHeight =
+      showChrome &&
+          !compact &&
+          size.height >=
+              settingGraphCardHeaderHeight + settingGraphCardFooterHeight &&
+          _sourceLabelOf(node).isNotEmpty
       ? settingGraphCardFooterHeight
       : 0;
 
   final double bodyTop;
-  if (showChrome) {
+  if (compact) {
+    _addHeader(parts, node, accent, colorScheme, size);
+    bodyTop = settingGraphCardHeaderHeight;
+  } else if (showChrome) {
     _addHeader(parts, node, accent, colorScheme, size);
     parts.add(
       SketchBar(

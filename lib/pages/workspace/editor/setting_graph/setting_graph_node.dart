@@ -92,6 +92,7 @@ double settingGraphImageCardHeight({
 
 /// 图片节点按图片比例推导的高度，缺少比例时为 null
 double? settingGraphImageDerivedHeight(GraphNode node, double width) {
+  if (settingGraphNodeCollapsed(node)) return settingGraphCardHeaderHeight;
   final double? ratio = settingGraphNodeImageAspectRatio(node);
   if (ratio == null || ratio <= 0) return null;
   return math.min(
@@ -105,6 +106,19 @@ double? settingGraphImageDerivedHeight(GraphNode node, double width) {
   );
 }
 
+/// 节点高度：折叠动画中保留逐帧高度，折叠时固定为标题栏高度，
+/// 图片卡片按图片比例推导
+double? settingGraphResolvedHeight(GraphNode node, double width) {
+  if (node.fieldOr(settingGraphCollapseAnimatingKey, false)) {
+    return node.height;
+  }
+  if (settingGraphNodeCollapsed(node)) return settingGraphCardHeaderHeight;
+  if (SettingGraphNodeType.fromValue(node.type) == SettingGraphNodeType.image) {
+    return settingGraphImageDerivedHeight(node, width) ?? node.height;
+  }
+  return node.height;
+}
+
 /// 节点定义：开启右下角拖拽缩放，图片卡片的高度跟随图片比例
 final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
   for (final type in SettingGraphNodeType.values)
@@ -115,14 +129,8 @@ final NodeDefinitionRegistry settingGraphDefinitions = NodeDefinitionRegistry([
       minWidth: 220,
       maxWidth: 760,
       maxHeight: settingGraphNodeMaxHeight,
-      resolveHeight: type == SettingGraphNodeType.image
-          ? (context) =>
-                settingGraphImageDerivedHeight(
-                  context.node,
-                  context.node.width,
-                ) ??
-                context.node.height
-          : null,
+      resolveHeight: (context) =>
+          settingGraphResolvedHeight(context.node, context.node.width),
       heightForWidth: type == SettingGraphNodeType.image
           ? settingGraphImageDerivedHeight
           : null,
@@ -342,11 +350,50 @@ GraphNode settingGraphNodeWithLocked(GraphNode node, bool locked) {
   return node.copyWith(data: data, draggable: !locked, selectable: !locked);
 }
 
+/// 折叠过渡中的临时标记：解析高度时保留逐帧高度
+const String settingGraphCollapseAnimatingKey = 'collapseAnimating';
+
+/// 卡片是否已折叠，折叠时只保留标题栏
+bool settingGraphNodeCollapsed(GraphNode node) =>
+    node.fieldOr('collapsed', false);
+
+/// 折叠或展开卡片，[expandedHeight] 为收起前的高度
+GraphNode settingGraphNodeWithCollapsed(
+  GraphNode node,
+  bool collapsed, {
+  double? expandedHeight,
+}) {
+  if (collapsed == settingGraphNodeCollapsed(node)) return node;
+
+  final Map<String, Object?> data = Map<String, Object?>.of(node.data);
+  if (collapsed) {
+    data['collapsed'] = true;
+    data['collapsedHeight'] =
+        expandedHeight ?? node.height ?? settingGraphDefaultHeight;
+    return node
+        .copyWith(data: data)
+        .withMinHeight(null)
+        .withHeight(settingGraphCardHeaderHeight);
+  }
+
+  final double restoredHeight =
+      node.field<double>('collapsedHeight') ?? settingGraphDefaultHeight;
+  data
+    ..remove('collapsed')
+    ..remove('collapsedHeight');
+  return node
+      .copyWith(data: data)
+      .withMinHeight(null)
+      .withHeight(restoredHeight);
+}
+
 /// 卡片是否隐藏了标题栏与底部来源栏
 bool settingGraphNodeChromeHidden(GraphNode node) =>
     node.fieldOr('chromeHidden', false);
 
 /// 设置卡片标题栏与底部来源栏的显隐
+///
+/// 隐藏标题栏后无法折叠，隐藏时同时展开卡片。
 GraphNode settingGraphNodeWithChromeHidden(GraphNode node, bool hidden) {
   final Map<String, Object?> data = Map<String, Object?>.of(node.data);
   if (hidden) {
@@ -354,7 +401,8 @@ GraphNode settingGraphNodeWithChromeHidden(GraphNode node, bool hidden) {
   } else {
     data.remove('chromeHidden');
   }
-  return node.copyWith(data: data);
+  final GraphNode next = node.copyWith(data: data);
+  return hidden ? settingGraphNodeWithCollapsed(next, false) : next;
 }
 
 /// 卡片风格
@@ -387,6 +435,8 @@ SettingGraphCardStyle settingGraphNodeCardStyle(GraphNode node) =>
     SettingGraphCardStyle.fromValue(node.field<String>('cardStyle'));
 
 /// 设置卡片风格，默认风格不写入节点数据
+///
+/// 极简风格没有标题栏，切换时展开卡片。
 GraphNode settingGraphNodeWithCardStyle(
   GraphNode node,
   SettingGraphCardStyle style,
@@ -397,7 +447,10 @@ GraphNode settingGraphNodeWithCardStyle(
   } else {
     data['cardStyle'] = style.value;
   }
-  return node.copyWith(data: data);
+  final GraphNode next = node.copyWith(data: data);
+  return style == SettingGraphCardStyle.minimal
+      ? settingGraphNodeWithCollapsed(next, false)
+      : next;
 }
 
 /// 各类型卡片的强调色

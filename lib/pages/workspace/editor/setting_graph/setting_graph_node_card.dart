@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
@@ -52,6 +53,7 @@ class SettingGraphNodeCard extends StatefulWidget {
     this.previewScrollOffset,
     this.previewScrollVersion = 0,
     this.onUnlock,
+    this.onToggleCollapsed,
   });
 
   final GraphNode node;
@@ -96,6 +98,9 @@ class SettingGraphNodeCard extends StatefulWidget {
 
   /// 点击卡片右上角的小锁解除锁定
   final VoidCallback? onUnlock;
+
+  /// 点击标题栏的折叠图标收起或展开卡片
+  final VoidCallback? onToggleCollapsed;
 
   @override
   State<SettingGraphNodeCard> createState() => _SettingGraphNodeCardState();
@@ -346,6 +351,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
     // 极简风格不画标题栏与来源栏，标题改以标题块呈现
     final bool showChrome = !chromeHidden && !minimal;
     final bool showTitleBlock = minimal && !chromeHidden;
+    final bool collapsed = showChrome && settingGraphNodeCollapsed(widget.node);
     final String sourceLabel = settingGraphNodeSourceLabel(widget.node);
     final Color? customColor = settingGraphNodeCardColor(widget.node);
     final double opacity = settingGraphNodeOpacity(widget.node);
@@ -384,7 +390,13 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             Widget body = _buildBodyCached(cardContext, type, accent);
             Widget? header;
             if (showChrome) {
-              header = _buildHeader(cardContext, type, accent);
+              header = _buildHeader(
+                cardContext,
+                type,
+                accent,
+                cardColor,
+                collapsed,
+              );
               if (limitedDragZones && !locked) {
                 header = NodeDragHandle(child: header);
               }
@@ -421,6 +433,23 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             if (passThrough && footer != null) {
               footer = IgnorePointer(child: footer);
             }
+            // 高度不足时先让出来源栏与正文的空间，折叠过渡中不产生溢出
+            final double contentSpace = header == null
+                ? height
+                : math.max(
+                    0,
+                    height -
+                        settingGraphCardHeaderHeight -
+                        settingGraphCardDividerHeight,
+                  );
+            final double footerHeight = footer == null
+                ? 0
+                : math.min(contentSpace, settingGraphCardFooterHeight);
+            final bool showDivider =
+                header != null &&
+                height >=
+                    settingGraphCardHeaderHeight +
+                        settingGraphCardDividerHeight;
 
             // 背景单独成层：未选中或锁定时忽略命中，避免挡住画布手势
             final Widget surface = AnimatedContainer(
@@ -460,14 +489,17 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                       children: [
                         if (header != null) ...[
                           header,
-                          _buildDividerLine(cardColor, cardStyle),
+                          if (showDivider)
+                            _buildDividerLine(cardColor, cardStyle),
                         ] else if (limitedDragZones &&
                             title == null &&
                             !overlayDragGrip)
                           NodeDragHandle(child: _buildDragGrip(cardContext)),
                         ?title,
                         Expanded(child: body),
-                        ?footer,
+                        if (footer != null &&
+                            footerHeight >= settingGraphCardDividerHeight)
+                          SizedBox(height: footerHeight, child: footer),
                       ],
                     ),
                   ),
@@ -655,12 +687,53 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
         : Colors.white.withValues(alpha: 0.1);
   }
 
+  /// 图标悬停底色：沿用卡片色相，浅色卡压深、深色卡提亮
+  static Color _cardHoverTint(Color cardColor) {
+    final HSLColor hsl = HSLColor.fromColor(cardColor);
+    final double lightness = cardColor.computeLuminance() > 0.45
+        ? hsl.lightness - 0.12
+        : hsl.lightness + 0.12;
+    return hsl.withLightness(lightness).toColor().withValues(alpha: 0.5);
+  }
+
+  /// 标题栏右侧的小图标按钮
+  Widget _buildHeaderIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    required Color hoverTint,
+    required Color color,
+  }) {
+    return CursorTooltipTarget(
+      tooltipContent: Text(tooltip),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(5),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(5),
+          hoverColor: hoverTint,
+          splashColor: hoverTint,
+          highlightColor: hoverTint,
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Icon(icon, size: 14, color: color),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader(
     BuildContext context,
     SettingGraphNodeType type,
     Color accent,
+    Color cardColor,
+    bool collapsed,
   ) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final Color hoverTint = _cardHoverTint(cardColor);
+    final Color iconColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.8);
     final TextStyle titleStyle = settingGraphTextStyle(
       (context.titleSmall ?? const TextStyle()).copyWith(
         fontWeight: FontWeight.w600,
@@ -688,25 +761,23 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
             if (!settingGraphNodeLocked(widget.node) &&
                 (widget.state.isHovered || widget.state.isSelected)) ...[
               const SizedBox(width: 4),
-              CursorTooltipTarget(
-                tooltipContent: const Text('编辑标题'),
-                child: Material(
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(5),
-                  child: InkWell(
-                    onTap: _startTitleEdit,
-                    borderRadius: BorderRadius.circular(5),
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: Icon(
-                        Icons.edit_outlined,
-                        size: 14,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
+              _buildHeaderIconButton(
+                icon: Icons.edit_outlined,
+                tooltip: '编辑标题',
+                onTap: _startTitleEdit,
+                hoverTint: hoverTint,
+                color: iconColor,
               ),
+              if (widget.editable && widget.onToggleCollapsed != null)
+                _buildHeaderIconButton(
+                  icon: collapsed
+                      ? Icons.keyboard_arrow_down_rounded
+                      : Icons.keyboard_arrow_up_rounded,
+                  tooltip: collapsed ? '展开卡片' : '折叠卡片',
+                  onTap: () => widget.onToggleCollapsed?.call(),
+                  hoverTint: hoverTint,
+                  color: iconColor,
+                ),
             ],
             const SizedBox(width: 8),
             Container(

@@ -91,6 +91,7 @@ class NodeEditor extends StatefulWidget {
     this.resizeGripColor,
     this.resizeGripHitSize,
     this.portHitRadius,
+    this.revealPortsOnSelection = false,
     this.unselectedNodeTranslucent = false,
     this.portLongPressDuration = const Duration(milliseconds: 400),
     this.enableKeyboardShortcuts = true,
@@ -158,6 +159,11 @@ class NodeEditor extends StatefulWidget {
 
   /// 锚点的感应热区半径（屏幕逻辑像素），null 表示使用主题的画布半径。
   final double? portHitRadius;
+
+  /// 选中卡片时是否展开它的全部锚点。
+  ///
+  /// 触摸端没有悬停，只能靠选中卡片才能看到未连线的锚点。
+  final bool revealPortsOnSelection;
 
   /// 未选中的卡片是否允许底层画布同时接收手势。
   ///
@@ -503,6 +509,9 @@ class NodeEditorState extends State<NodeEditor>
   PortRef? _hoveredPort;
   WaypointRef? _hoveredWaypoint;
 
+  /// 指针所在卡片，用于展开该卡片的锚点
+  String? _hoveredNode;
+
   /// The handle being dragged along its wire, for the length of the press.
   WaypointRef? _draggingWaypoint;
 
@@ -698,7 +707,41 @@ class NodeEditorState extends State<NodeEditor>
         widget.portHitRadius != null
             ? _touchPortHitRadius() / _viewport.scale
             : _theme.portHitRadius;
-    return _controller.layout.portAt(scenePoint, radius: radius);
+    final port = _controller.layout.portAt(scenePoint, radius: radius);
+    // 触摸没有悬停，隐藏的锚点不可命中，否则从卡片边缘起手会误拖出连线
+    if (port != null && widget.portHitRadius != null && !_portShown(port)) {
+      return null;
+    }
+    return port;
+  }
+
+  /// 需要展开全部锚点的卡片：指针悬停的卡片、悬停或选中锚点所在卡片，
+  /// 以及触摸端选中的卡片。
+  Set<String> _portRevealNodes() {
+    final Set<String> ids = <String>{
+      if (_hoveredNode case final String id) id,
+      if (_hoveredPort?.nodeId case final String id) id,
+      if (_movingPort?.nodeId case final String id) id,
+      if (widget.selectedPort?.nodeId case final String id) id,
+    };
+    if (widget.revealPortsOnSelection) {
+      ids.addAll(_controller.selection.nodeIds);
+    }
+    return ids;
+  }
+
+  /// 锚点是否显示：已连线、所在卡片展开、连线进行中，或正被悬停/高亮/选中。
+  bool _portShown(PortRef ref) {
+    if (_pendingSource != null) return true;
+    if (ref == _hoveredPort ||
+        ref == _pendingTarget ||
+        ref == widget.selectedPort) {
+      return true;
+    }
+    if (_connectedPorts()[ref.nodeId]?.contains(ref.portId) ?? false) {
+      return true;
+    }
+    return _portRevealNodes().contains(ref.nodeId);
   }
 
   /// 触摸热区的屏幕半径：缩放越小台阶越小，但不小于锚点实际绘制的大小。
@@ -1250,15 +1293,18 @@ class NodeEditorState extends State<NodeEditor>
     final hit = port != null || waypoint != null
         ? null
         : _connections.hitTest(scene, tolerance: _connectionTolerance);
+    final node = _nodeAt(scene)?.id;
     if (hit == _hoveredConnectionId &&
         port == _hoveredPort &&
-        waypoint == _hoveredWaypoint) {
+        waypoint == _hoveredWaypoint &&
+        node == _hoveredNode) {
       return;
     }
     setState(() {
       _hoveredConnectionId = hit;
       _hoveredPort = port;
       _hoveredWaypoint = waypoint;
+      _hoveredNode = node;
     });
   }
 
@@ -2561,6 +2607,8 @@ class NodeEditorState extends State<NodeEditor>
     // node is in.
     final groups = _controller.layout.groupsIn(visible);
     final connected = _connectedPorts();
+    // 一次算好，锚点绘制与命中判定共用同一份展开集合
+    final revealedPorts = _portRevealNodes();
 
     return Focus(
       focusNode: _focusNode,
@@ -2597,6 +2645,7 @@ class NodeEditorState extends State<NodeEditor>
             _hoveredConnectionId = null;
             _hoveredPort = null;
             _hoveredWaypoint = null;
+            _hoveredNode = null;
           }),
           cursor: _panning
               ? widget.dragCursor
@@ -2687,6 +2736,8 @@ class NodeEditorState extends State<NodeEditor>
                         hovered: _hoveredPort,
                         highlighted: _pendingTarget,
                         selected: widget.selectedPort,
+                        revealedNodes: revealedPorts,
+                        revealAll: _pendingSource != null,
                         // Handles draw above the whole node layer, scrim
                         // included, so a dimmed card would otherwise keep a
                         // row of bright dots floating over the wash.

@@ -30,6 +30,7 @@ import 'package:quick_write/pages/workspace/editor/widgets/outline_color_swatch_
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_auto_size.dart';
+import 'setting_graph_collapse_animation.dart';
 import 'setting_graph_comment_view.dart';
 import 'setting_graph_edit_dialog.dart';
 import 'setting_graph_import_dialog.dart';
@@ -78,8 +79,12 @@ class SettingGraphEditor extends StatefulWidget {
 
 /// 图谱编辑器状态，对外提供保存与撤销重做入口
 class SettingGraphEditorState extends State<SettingGraphEditor>
+    with TickerProviderStateMixin
     implements SettingGraphSearchHost {
   late final NodeEditorController _controller;
+
+  /// 卡片折叠与展开时的高度过渡
+  late final SettingGraphCollapseAnimation _collapseAnimation;
 
   Size _viewportSize = Size.zero;
   bool _isLoading = true;
@@ -196,6 +201,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void initState() {
     super.initState();
     _controller = NodeEditorController(definitions: settingGraphDefinitions);
+    _collapseAnimation = SettingGraphCollapseAnimation(
+      vsync: this,
+      controller: _controller,
+    );
     _controller.snapToGrid = SettingsService.instance.settingGraphSnapToGrid;
     _minimapController = MinimapController();
     _controller.layout.onMeasured = _handleLayoutMeasured;
@@ -231,6 +240,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (_nodeEditActive) _controller.history.commitTransaction();
     _controller.history.onJump = null;
     _controller.removeListener(_handleGraphChanged);
+    _collapseAnimation.dispose();
     _provider.removeListener(_syncSearchHitVisibility);
     SettingsService.instance.removeListener(_handleSettingsChanged);
     DragCursor.notifier.removeListener(_handleDragCursorChanged);
@@ -523,6 +533,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void _handleGraphChanged() {
     _syncSelectionState();
     _notifyNodeCount();
+    // 折叠过渡逐帧改写高度，结束后再统一通知内容变化
+    if (_collapseAnimation.isAnimating) return;
     // 相机平移、缩放与选中态变化不改变修订号，不属于内容变化；
     // 忽略它们可避免拖动画布时反复触发查找刷新与自动保存而掉帧
     final int revision = _controller.revision;
@@ -1870,6 +1882,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
+  /// 收起或展开卡片，高度带动画过渡
+  void _toggleNodeCollapsed(GraphNode node) => _collapseAnimation.toggle(node);
+
   void _beginOpacityEdit() {
     if (_opacityEditActive) return;
     _opacityEditActive = true;
@@ -2813,6 +2828,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               unselectedNodeTranslucent: PlatformCapabilities.isMobile,
               // 移动端放大锚点点击与长按的感应热区
               portHitRadius: PlatformCapabilities.isMobile ? 22 : null,
+              // 移动端靠选中卡片展开未连线的锚点
+              revealPortsOnSelection: PlatformCapabilities.isMobile,
               // 触摸长按锚点进入移动的等待时间
               portLongPressDuration: const Duration(milliseconds: 300),
               // 右下角留给缩放控件，导航面板移到右上角
@@ -2995,6 +3012,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         previewScrollOffset: _previewScrollOffsets[node.id],
         previewScrollVersion: _previewScrollVersion,
         onUnlock: () => _setNodesLocked(<String>[node.id], false),
+        onToggleCollapsed: () => _toggleNodeCollapsed(node),
       ),
     );
   }

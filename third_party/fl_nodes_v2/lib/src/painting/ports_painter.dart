@@ -1,5 +1,6 @@
 import 'dart:ui' show ClipOp;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/rendering.dart';
 
 import '../geometry/node_geometry.dart';
@@ -40,6 +41,8 @@ class PortsPainter extends CustomPainter {
     this.highlighted,
     this.selected,
     this.lifted,
+    this.revealedNodes = const <String>{},
+    this.revealAll = false,
   });
 
   /// The nodes currently drawn, already culled by the editor.
@@ -88,6 +91,12 @@ class PortsPainter extends CustomPainter {
   /// it compares [connectedPorts].
   final Set<String>? lifted;
 
+  /// 展开全部锚点的卡片：指针悬停的卡片、触摸端选中的卡片等。
+  final Set<String> revealedNodes;
+
+  /// 连线进行中：所有卡片的锚点都可作为落点，全部显示。
+  final bool revealAll;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (viewport.scale < theme.portMinScale) return;
@@ -116,6 +125,7 @@ class PortsPainter extends CustomPainter {
       if (covers.isNotEmpty) covered.add((covers, into));
       final nodeSize = sizeOf(node);
       final connected = connectedPorts[node.id];
+      final revealed = revealAll || revealedNodes.contains(node.id);
       for (final port in node.ports) {
         final centre = NodeGeometry.portPosition(node, port, nodeSize);
         final base = port.color ?? theme.portColor;
@@ -125,6 +135,8 @@ class PortsPainter extends CustomPainter {
           continue;
         }
         final filled = connected?.contains(port.id) ?? false;
+        // 未连线的锚点默认隐藏，卡片展开或连线时才出现
+        if (!filled && !revealed) continue;
         // Every shape is built on the same circumradius, so a row of mixed
         // shapes lines up and the hit target stays one rule for all of them
         // (`NodeEditorLayout.portAt` is still a radius).
@@ -191,7 +203,9 @@ class PortsPainter extends CustomPainter {
       oldDelegate.selected != selected ||
       oldDelegate.selectionRevision != selectionRevision ||
       !identical(oldDelegate.connectedPorts, connectedPorts) ||
-      !identical(oldDelegate.lifted, lifted);
+      !identical(oldDelegate.lifted, lifted) ||
+      oldDelegate.revealAll != revealAll ||
+      !setEquals(oldDelegate.revealedNodes, revealedNodes);
 }
 
 /// Handle fills and outlines, merged into one path per colour.
