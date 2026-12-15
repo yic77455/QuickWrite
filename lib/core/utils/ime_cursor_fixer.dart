@@ -3,6 +3,80 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 
+/// 组合态退格结束后的短暂停顿，避免删空拼音后立刻删正文。
+class ImeBackspacePause {
+  ImeBackspacePause._();
+
+  static const Duration pause = Duration(milliseconds: 350);
+  static final Map<FocusNode, _ImeBackspaceState> _states =
+      <FocusNode, _ImeBackspaceState>{};
+
+  static KeyEventResult handle(
+    FocusNode node,
+    KeyEvent event, {
+    required bool Function() isComposing,
+  }) {
+    if (event.logicalKey != LogicalKeyboardKey.backspace) {
+      return KeyEventResult.ignored;
+    }
+
+    final _ImeBackspaceState state =
+        _states.putIfAbsent(node, _ImeBackspaceState.new);
+    final DateTime now = DateTime.now();
+    if (ImeCursorFixer.debugLog) {
+      debugPrint('[IME] backspacePause: event=${event.runtimeType} '
+          'composing=${isComposing()} suppress=${state.suppressUntil}');
+    }
+
+    if (isComposing()) {
+      state.backspaceInComposition = true;
+      return KeyEventResult.ignored;
+    }
+
+    if (state.suppressUntil != null && now.isBefore(state.suppressUntil!)) {
+      debugPrint('[IME] backspacePause: swallow until='
+          '${state.suppressUntil!.microsecondsSinceEpoch} now=${now.microsecondsSinceEpoch}');
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  /// 组合结束时记录状态：拼音删空才停顿，候选词上屏不停顿。
+  static void noteComposition(
+    FocusNode node,
+    TextRange composing,
+    int textLength,
+  ) {
+    final _ImeBackspaceState state =
+        _states.putIfAbsent(node, _ImeBackspaceState.new);
+    final bool isComposing = composing.isValid && !composing.isCollapsed;
+    if (isComposing) {
+      state
+        ..baselineLength = textLength - (composing.end - composing.start)
+        ..suppressUntil = null
+        ..wasComposing = true;
+      return;
+    }
+    if (state.wasComposing && textLength <= state.baselineLength) {
+      state.suppressUntil = DateTime.now().add(pause);
+      debugPrint('[IME] backspacePause: armed ${state.suppressUntil}');
+    }
+    state
+      ..wasComposing = false
+      ..backspaceInComposition = false;
+  }
+
+  static void reset(FocusNode node) => _states.remove(node);
+}
+
+class _ImeBackspaceState {
+  bool wasComposing = false;
+  bool backspaceInComposition = false;
+  int baselineLength = 0;
+  DateTime? suppressUntil;
+}
+
 /// 核心工具类：解决 Flutter Windows 平台下 IME 候选框位置不跟随光标的 BUG
 ///
 /// 问题背景：
@@ -228,6 +302,12 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
   /// 光标或文本变化时立即上报，确保下一次按键前 native 已拿到新坐标
   void _onControllerChanged() {
     if (!PlatformCapabilities.needsImeCursorFix) return;
+    final TextRange composing = widget.controller.value.composing;
+    ImeBackspacePause.noteComposition(
+      widget.focusNode,
+      composing,
+      widget.controller.text.length,
+    );
     _tryReportNow();
     // 文本变化会改变排版，帧后再核对一次最终位置
     _scheduleReport();

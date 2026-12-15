@@ -157,6 +157,9 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   /// 焦点节点
   final FocusNode _focusNode = FocusNode();
 
+  /// 正文原有的按键回调，退格停顿处理后继续透传
+  FocusOnKeyEventCallback? _previousEditorKeyEventCallback;
+
   /// 章节标题输入框的焦点节点
   final FocusNode _titleFocusNode = FocusNode();
 
@@ -375,6 +378,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
         : _EditorToolbarController(onShowMenu: _showContextMenuAt);
     widget.controller.addListener(_onControllerChanged);
     _focusNode.addListener(_onFocusChanged);
+    _bindImeBackspacePause();
     _lastCodeLines = widget.controller.value.codeLines;
     _previousTextLength = widget.controller.text.length;
 
@@ -432,6 +436,29 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     }
   }
 
+  void _bindImeBackspacePause() {
+    _previousEditorKeyEventCallback = _focusNode.onKeyEvent;
+    _focusNode.onKeyEvent = (FocusNode node, KeyEvent event) {
+      final KeyEventResult result = ImeBackspacePause.handle(
+        node,
+        event,
+        isComposing: () {
+          final TextRange composing = widget.controller.composing;
+          return composing.isValid && !composing.isCollapsed;
+        },
+      );
+      if (result == KeyEventResult.handled) return result;
+      return _previousEditorKeyEventCallback?.call(node, event) ??
+          KeyEventResult.ignored;
+    };
+  }
+
+  void _unbindImeBackspacePause() {
+    _focusNode.onKeyEvent = _previousEditorKeyEventCallback;
+    ImeBackspacePause.reset(_focusNode);
+    _previousEditorKeyEventCallback = null;
+  }
+
   @override
   void dispose() {
     _viewportRepaintTimer?.cancel();
@@ -442,6 +469,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     _scrollGuard.dispose();
     widget.controller.removeListener(_onControllerChanged);
     _focusNode.removeListener(_onFocusChanged);
+    _unbindImeBackspacePause();
     _titleFocusNode.dispose();
     SettingsService.instance.removeListener(_onSettingsChanged);
     _customHighlightService?.removeListener(_onSettingsChanged);
@@ -972,6 +1000,12 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   void _onControllerChanged() {
     if (!mounted) return;
     final CodeLineEditingValue value = widget.controller.value;
+    final TextRange composing = value.composing;
+    ImeBackspacePause.noteComposition(
+      _focusNode,
+      composing,
+      widget.controller.text.length,
+    );
 
     // 选区变化：换算为扁平偏移量后向外通知
     final TextSelection flatSelection = CodeLineSelectionUtils.flatSelectionOf(widget.controller.text, value.selection);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
+import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/persistent_selection.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
@@ -240,6 +241,10 @@ class _QwTextFieldState extends State<QwTextField> {
   DateTime? _lastStrictTapUpAt;
   bool _lastTapWasFar = false;
 
+  FocusNode? _boundFocusNode;
+  FocusOnKeyEventCallback? _previousKeyEventCallback;
+  TextEditingController? _boundController;
+
   Color _focusedColor(BuildContext context) =>
       widget.selectionColor ??
       computeFocusedSelectionColor(Theme.of(context).colorScheme);
@@ -262,6 +267,8 @@ class _QwTextFieldState extends State<QwTextField> {
       showUnfocusedSelection: ContextMenu.showingListenable.value,
     );
     ContextMenu.showingListenable.addListener(_syncUnfocusedSelection);
+    _bindImeBackspacePause();
+    _bindImeCompositionListener();
   }
 
   @override
@@ -273,7 +280,67 @@ class _QwTextFieldState extends State<QwTextField> {
   @override
   void didUpdateWidget(covariant QwTextField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      _unbindImeBackspacePause();
+      _bindImeBackspacePause();
+    }
+    if (oldWidget.controller != widget.controller) {
+      _unbindImeCompositionListener();
+      _bindImeCompositionListener();
+    }
     _syncPainterColors();
+  }
+
+  void _bindImeBackspacePause() {
+    final FocusNode? node = widget.focusNode;
+    if (node == null || identical(node, _boundFocusNode)) return;
+    _boundFocusNode = node;
+    _previousKeyEventCallback = node.onKeyEvent;
+    node.onKeyEvent = (FocusNode focusNode, KeyEvent event) {
+      final KeyEventResult result = ImeBackspacePause.handle(
+        focusNode,
+        event,
+        isComposing: () {
+          final TextRange? composing = widget.controller?.value.composing;
+          return composing != null && composing.isValid && !composing.isCollapsed;
+        },
+      );
+      if (result == KeyEventResult.handled) return result;
+      return _previousKeyEventCallback?.call(focusNode, event) ??
+          KeyEventResult.ignored;
+    };
+  }
+
+  void _unbindImeBackspacePause() {
+    final FocusNode? node = _boundFocusNode;
+    if (node == null) return;
+    node.onKeyEvent = _previousKeyEventCallback;
+    ImeBackspacePause.reset(node);
+    _boundFocusNode = null;
+    _previousKeyEventCallback = null;
+  }
+
+  void _bindImeCompositionListener() {
+    final TextEditingController? controller = widget.controller;
+    if (controller == null || identical(controller, _boundController)) return;
+    _boundController = controller;
+    controller.addListener(_onImeCompositionChanged);
+  }
+
+  void _unbindImeCompositionListener() {
+    _boundController?.removeListener(_onImeCompositionChanged);
+    _boundController = null;
+  }
+
+  void _onImeCompositionChanged() {
+    final FocusNode? node = _boundFocusNode;
+    final TextEditingController? controller = widget.controller;
+    if (node == null || controller == null) return;
+    ImeBackspacePause.noteComposition(
+      node,
+      controller.value.composing,
+      controller.text.length,
+    );
   }
 
   void _syncPainterColors() {
@@ -369,6 +436,8 @@ class _QwTextFieldState extends State<QwTextField> {
   @override
   void dispose() {
     ContextMenu.showingListenable.removeListener(_syncUnfocusedSelection);
+    _unbindImeCompositionListener();
+    _unbindImeBackspacePause();
     _painter.dispose();
     _caretPainter.dispose();
     super.dispose();
