@@ -35,6 +35,9 @@ class ReEditorSpanBuilder {
   /// 敏感词服务（为 null 或标红开关关闭时不参与着色）
   final SensitiveWordService? sensitiveWordService;
 
+  /// 绑定的编辑控制器，用于读取输入法组合范围
+  CodeLineEditingController? controller;
+
   /// 关键词修饰键是否按住（Windows/Linux 为 Ctrl，macOS 为 Command）
   ///
   /// 仅按下时解析大纲关键词范围并叠加高亮与悬停注解。
@@ -106,63 +109,135 @@ class ReEditorSpanBuilder {
     // 行首缩进等空白不属于正文内容，下划线不绘制在其下方
     final int indentLength = settings.isUnderline ? _leadingWhitespaceLength(lineText) : 0;
     final List<HighlightRange> lineRanges = _rangesForLine(index, lineText.length);
-    if (lineRanges.isEmpty && indentLength == 0) {
+    final ({int start, int end})? composing = _composingRangeForLine(index, lineText.length);
+    if (lineRanges.isEmpty && indentLength == 0 && composing == null) {
       return TextSpan(text: lineText, style: baseStyle);
     }
-    final TextStyle plainStyle =
-        indentLength > 0 ? baseStyle.copyWith(decoration: TextDecoration.none) : baseStyle;
-
-    final List<InlineSpan> spans = [];
-    int cursor = 0;
-    // 先按无下划线样式补出行首缩进空白
-    if (indentLength > 0) {
-      spans.add(TextSpan(text: lineText.substring(0, indentLength), style: plainStyle));
-      cursor = indentLength;
+    if (index < 0 || index >= _lineStarts.length) {
+      return TextSpan(text: lineText, style: baseStyle);
     }
 
-    // 将全文范围换算为行内范围后按边界切片着色
     final int lineStart = _lineStarts[index];
-    for (final HighlightRange range in lineRanges) {
-      final int start = (range.start - lineStart).clamp(cursor, lineText.length);
-      final int end = (range.end - lineStart).clamp(start, lineText.length);
-      if (start > cursor) {
-        spans.add(TextSpan(text: lineText.substring(cursor, start), style: baseStyle));
-      }
-      if (end > start) {
-        // 查找匹配以文字底色标识，其余高亮覆盖文字颜色并可按范围叠加字重
-        TextStyle highlightStyle = range.background
-            ? baseStyle.copyWith(backgroundColor: range.color)
-            : baseStyle.copyWith(color: range.color, fontWeight: _resolveFontWeight(baseStyle, range.fontWeight));
-        // 范围自带装饰线时叠加到文字上（敏感词以删除线标识）
-        if (range.decoration != null) {
-          highlightStyle = highlightStyle.copyWith(
-            decoration: range.decoration,
-            decorationColor: range.decorationColor,
-          );
-        }
-        final String? keyword = _outlineKeywordFor(range.start, range.end);
-        if (keyword != null && onKeywordHover != null) {
-          // 大纲关键词命中段包成悬停注解，指针进入时由 re_editor 回调
-          spans.add(MouseTrackerAnnotationTextSpan(
-            text: lineText.substring(start, end),
-            style: highlightStyle,
-            mouseCursor: SystemMouseCursors.click,
-            onEnterWithRect: (event, id, rects) => onKeywordHover?.call(keyword, rects),
-            onExitWithRect: (event, id, rects) => onKeywordHoverExit?.call(keyword),
-          ));
-        } else {
-          spans.add(TextSpan(
-            text: lineText.substring(start, end),
-            style: highlightStyle,
-          ));
-        }
-      }
-      cursor = end;
+    // 以高亮边界和组合文本边界共同切段，保证下划线不破坏已有高亮配色
+    final Set<int> points = <int>{indentLength, lineText.length};
+    if (composing != null) {
+      points.add(composing.start);
+      points.add(composing.end);
     }
-    if (cursor < lineText.length) {
-      spans.add(TextSpan(text: lineText.substring(cursor), style: baseStyle));
+    for (final HighlightRange range in lineRanges) {
+      final int start = (range.start - lineStart).clamp(indentLength, lineText.length);
+      final int end = (range.end - lineStart).clamp(start, lineText.length);
+      if (end > start) {
+        points.add(start);
+        points.add(end);
+      }
+    }
+    final List<int> sorted = points.toList()..sort();
+
+    final List<InlineSpan> spans = <InlineSpan>[];
+    if (indentLength > 0) {
+      spans.add(TextSpan(
+        text: lineText.substring(0, indentLength),
+        style: baseStyle.copyWith(decoration: TextDecoration.none),
+      ));
+    }
+    for (int i = 0; i < sorted.length - 1; i++) {
+      final int start = sorted[i];
+      final int end = sorted[i + 1];
+      if (start < indentLength || start >= end) continue;
+
+      HighlightRange? range;
+      for (final HighlightRange candidate in lineRanges) {
+        if (candidate.start <= lineStart + start && candidate.end >= lineStart + end) {
+          range = candidate;
+          break;
+        }
+      }
+      TextStyle segmentStyle = range == null
+          ? baseStyle
+          : _styleForRange(range, baseStyle);
+      if (composing != null && start >= composing.start && end <= composing.end) {
+        segmentStyle = _composingStyle(segmentStyle, baseStyle);
+      }
+      final String? keyword = range == null ? null : _outlineKeywordFor(range.start, range.end);
+      _appendSpan(spans, lineText.substring(start, end), segmentStyle, keyword);
     }
     return TextSpan(children: spans, style: baseStyle);
+  }
+
+  /// 取当前行的输入法组合范围（行内偏移）
+  ({int start, int end})? _composingRangeForLine(int index, int lineLength) {
+    final CodeLineEditingController? editor = controller;
+    if (editor == null) return null;
+    final TextRange composing = editor.composing;
+    if (!composing.isValid || composing.isCollapsed) return null;
+    // 组合文本属于光标所在行；跨行组合不叠加下划线，避免偏移错位
+    if (editor.selection.baseIndex != index || editor.selection.extentIndex != index) {
+      return null;
+    }
+    final int start = composing.start.clamp(0, lineLength);
+    final int end = composing.end.clamp(start, lineLength);
+    return end > start ? (start: start, end: end) : null;
+  }
+
+  TextStyle _styleForRange(HighlightRange range, TextStyle baseStyle) {
+    // 查找匹配以文字底色标识，其余高亮覆盖文字颜色并可按范围叠加字重
+    final TextStyle style = range.background
+        ? baseStyle.copyWith(backgroundColor: range.color)
+        : baseStyle.copyWith(
+            color: range.color,
+            fontWeight: _resolveFontWeight(baseStyle, range.fontWeight),
+          );
+    // 范围自带装饰线时叠加到文字上（敏感词以删除线标识）
+    if (range.decoration == null) return style;
+    return style.copyWith(
+      decoration: range.decoration,
+      decorationColor: range.decorationColor,
+    );
+  }
+
+  TextStyle _composingStyle(TextStyle style, TextStyle baseStyle) {
+    final TextDecoration decoration =
+        style.decoration ?? baseStyle.decoration ?? TextDecoration.none;
+    return style.copyWith(
+      decoration: TextDecoration.combine(<TextDecoration>[
+        decoration,
+        TextDecoration.underline,
+      ]),
+      decorationStyle: TextDecorationStyle.dotted,
+    );
+  }
+
+  void _appendSpan(
+    List<InlineSpan> spans,
+    String text,
+    TextStyle style,
+    String? keyword,
+  ) {
+    if (text.isEmpty) return;
+    if (keyword != null && onKeywordHover != null) {
+      // 大纲关键词命中段包成悬停注解，指针进入时由 re_editor 回调
+      spans.add(MouseTrackerAnnotationTextSpan(
+        text: text,
+        style: style,
+        mouseCursor: SystemMouseCursors.click,
+        onEnterWithRect: (event, id, rects) => onKeywordHover?.call(keyword, rects),
+        onExitWithRect: (event, id, rects) => onKeywordHoverExit?.call(keyword),
+      ));
+      return;
+    }
+    // 相同样式的相邻片段合并，避免组合下划线把每段文字拆成过多节点
+    if (spans.isNotEmpty && spans.last.runtimeType == TextSpan) {
+      final TextSpan last = spans.last as TextSpan;
+      if (last.style == style) {
+        spans[spans.length - 1] = TextSpan(
+          text: '${last.text ?? ''}$text',
+          style: style,
+        );
+        return;
+      }
+    }
+    spans.add(TextSpan(text: text, style: style));
   }
 
   /// 计算行首连续空白字符的数量（首行缩进等）

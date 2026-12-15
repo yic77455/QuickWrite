@@ -72,13 +72,12 @@ class ImeCursorFixer {
     }
   }
 
-  /// 用真实光标矩形覆盖 Flutter 引擎内部记录的光标矩形
+  /// 用真实光标或组合区域矩形覆盖引擎缓存
   ///
-  /// 引擎按这份矩形定位输入法窗口。框架在无组合文本时会把它按文本起始位置上报，
-  /// 编辑器滚动后也不会自动跟随，因此需要在光标或滚动位置变化后主动回填，
-  /// 让引擎始终基于当前光标定位。
+  /// 引擎按这份矩形定位输入法窗口。组字时传组合区域，候选框会锚定在拼音起点；
+  /// 无组字时传光标矩形，保证下一次组字从正确位置开始。
   ///
-  /// [localRect] 光标在渲染层局部坐标系下的矩形，与框架上报组合区域时使用的坐标系一致。
+  /// [localRect] 渲染层局部坐标系下的矩形，与引擎的编辑区变换配套使用。
   static Future<void> reportCaretRectToEngine(Rect localRect) async {
     if (!_engineRectSyncEnabled || !localRect.isFinite) return;
     try {

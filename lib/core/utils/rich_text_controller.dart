@@ -89,8 +89,70 @@ class RichTextEditingController extends TextEditingController {
       );
     }
 
+    final bool hasComposing =
+        withComposing && value.composing.isValid && !value.composing.isCollapsed;
+    final List<TextSpan> effectiveChildren = hasComposing
+        ? _applyComposingUnderline(children, value.composing, text.length, baseStyle)
+        : children;
+
     // 查找匹配底色改由 QwTextFieldPainter 绘制
-    return TextSpan(style: baseStyle, children: children);
+    return TextSpan(style: baseStyle, children: effectiveChildren);
+  }
+
+  /// 给组合文本叠加点状下划线，保留各分段原有样式
+  List<TextSpan> _applyComposingUnderline(
+    List<TextSpan> spans,
+    TextRange composing,
+    int textLength,
+    TextStyle baseStyle,
+  ) {
+    final int start = composing.start.clamp(0, textLength);
+    final int end = composing.end.clamp(start, textLength);
+    if (end <= start) return spans;
+
+    final List<TextSpan> result = <TextSpan>[];
+    int offset = 0;
+    for (final TextSpan span in spans) {
+      final String spanText = span.text ?? '';
+      final int spanEnd = offset + spanText.length;
+      if (spanText.isEmpty || spanEnd <= start || offset >= end) {
+        result.add(span);
+        offset = spanEnd;
+        continue;
+      }
+      final int localStart = start > offset ? start - offset : 0;
+      final int localEnd = end < spanEnd ? end - offset : spanText.length;
+      if (localStart > 0) {
+        result.add(TextSpan(
+          text: spanText.substring(0, localStart),
+          style: span.style,
+        ));
+      }
+      result.add(TextSpan(
+        text: spanText.substring(localStart, localEnd),
+        style: _composingStyle(span.style ?? baseStyle, baseStyle),
+      ));
+      if (localEnd < spanText.length) {
+        result.add(TextSpan(
+          text: spanText.substring(localEnd),
+          style: span.style,
+        ));
+      }
+      offset = spanEnd;
+    }
+    return result;
+  }
+
+  TextStyle _composingStyle(TextStyle style, TextStyle baseStyle) {
+    final TextDecoration decoration =
+        style.decoration ?? baseStyle.decoration ?? TextDecoration.none;
+    return style.copyWith(
+      decoration: TextDecoration.combine(<TextDecoration>[
+        decoration,
+        TextDecoration.underline,
+      ]),
+      decorationStyle: TextDecorationStyle.dotted,
+    );
   }
 }
 
@@ -187,6 +249,9 @@ TextStyle defaultStyleResolver(
     backgroundColor: flags.backgroundColor ?? baseStyle.backgroundColor,
     decoration: TextDecoration.combine(decorations),
     decorationColor: color,
+    // 普通下划线保持实线，点状只用于输入法组合文本
+    decorationStyle:
+        decorations.isEmpty ? style.decorationStyle : TextDecorationStyle.solid,
   );
 
   // 关联文本：主题色着色、字号缩小两号、略粗于常规但弱于加粗

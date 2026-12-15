@@ -389,6 +389,13 @@ class _QwTextFieldState extends State<QwTextField> {
       }
     });
 
+    // 组合文本的点状下划线由 EditableText 合并基础样式生成，
+    // 普通下划线在各处显式指定为实线，避免被这里带成点状。
+    final TextStyle imeStyle =
+        (widget.style ?? const TextStyle()).copyWith(
+      decorationStyle: TextDecorationStyle.dotted,
+    );
+
     final Widget field = KeyedSubtree(
       key: _anchorKey,
       child: DefaultSelectionStyle.merge(
@@ -402,7 +409,7 @@ class _QwTextFieldState extends State<QwTextField> {
           keyboardType: widget.keyboardType,
           textInputAction: widget.textInputAction,
           textCapitalization: widget.textCapitalization,
-          style: widget.style,
+          style: imeStyle,
           strutStyle: widget.strutStyle,
           textAlign: widget.textAlign,
           textAlignVertical: widget.textAlignVertical,

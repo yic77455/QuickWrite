@@ -165,20 +165,31 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
     }
 
     final CodeLineSelection selection = widget.controller.selection;
+    // 组字时锚定拼音起点，避免候选框随拼音变长右移
+    final TextRange composing = widget.controller.composing;
+    final bool isComposing = composing.isValid && !composing.isCollapsed;
 
     try {
       // 通过渲染对象换算光标在视口局部坐标系下的位置。
       // 方法名与参数类型均为公开成员，仅所属类不对外公开，因此以动态调用接入。
       final dynamic codeFieldRender = render;
       final double lineHeight = codeFieldRender.lineHeight as double;
-      final Offset? caretOffset =
-          codeFieldRender.calculateTextPositionViewportOffset(selection.extent) as Offset?;
-      if (caretOffset == null) {
+      final Offset? anchorOffset = codeFieldRender.calculateTextPositionViewportOffset(
+        isComposing ? selection.extent.copyWith(offset: composing.start) : selection.extent,
+      ) as Offset?;
+      if (anchorOffset == null) {
         _recordFailure('光标不在可见区域内');
         return false;
       }
 
-      final Rect localRect = Rect.fromLTWH(caretOffset.dx, caretOffset.dy, 0, lineHeight);
+      final Offset? composingEndOffset = isComposing
+          ? codeFieldRender.calculateTextPositionViewportOffset(
+              selection.extent.copyWith(offset: composing.end),
+            ) as Offset?
+          : null;
+      final Rect localRect = composingEndOffset != null
+          ? Rect.fromPoints(anchorOffset, composingEndOffset + Offset(0, lineHeight))
+          : Rect.fromLTWH(anchorOffset.dx, anchorOffset.dy, 0, lineHeight);
       final RenderBox renderBox = render as RenderBox;
 
       _failureCount = 0;
@@ -190,8 +201,7 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
         size: renderBox.size,
         transform: renderBox.getTransformTo(null).storage,
       );
-      // 组字范围在上屏瞬间可能尚未与最新文本同步，因此定位一律使用选区光标；
-      // 这里把真实光标矩形回填给引擎，使其在任何时刻都基于当前光标定位。
+      // 引擎按组合区域定位组字期间的候选框，无组字时使用光标矩形
       ImeCursorFixer.reportCaretRectToEngine(localRect);
       // 将绝对矩形上报给原生层输入法窗口定位
       final Rect globalRect = renderBox.localToGlobal(localRect.topLeft) & localRect.size;

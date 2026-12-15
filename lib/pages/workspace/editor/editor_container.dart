@@ -124,11 +124,14 @@ class _EditorContainerState extends State<EditorContainer> {
         outlineKeywordService: workspaceProvider.outlineKeywordService,
         sensitiveWordService: workspaceProvider.sensitiveWordService,
       );
-      currentTab.spanBuilder = spanBuilder;
-      currentTab.textController = CodeLineEditingController(
+      final textController = CodeLineEditingController(
         options: const CodeLineOptions(lineBreak: TextLineBreak.lf),
         spanBuilder: spanBuilder.call,
       );
+      // 行样式需要读取当前组合范围，控制器创建后再回填给构建器
+      spanBuilder.controller = textController;
+      currentTab.spanBuilder = spanBuilder;
+      currentTab.textController = textController;
       // 备份预览标签页不需要章节标题控制器
       if (currentTab.type != EditorTabType.backupPreview) {
         currentTab.chapterTitleController = TextEditingController();
