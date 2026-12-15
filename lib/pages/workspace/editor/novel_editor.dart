@@ -565,7 +565,16 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     // 移动端软键盘升降会改变视口高度，度量变化当帧尚未完成布局，
     // 视口尺寸需等布局结束后才能取得，因此统一在帧末处理
     if (PlatformCapabilities.isMobile) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _revealSelectionWhenKeyboardShown());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final bool keyboardWasVisible = _keyboardHeight > 0;
+        _revealSelectionWhenKeyboardShown();
+        // 键盘由弹出变收起时释放焦点，避免残留焦点拦截下一次系统返回键
+        if (keyboardWasVisible && _keyboardHeight <= 0) {
+          if (_focusNode.hasFocus) _focusNode.unfocus();
+          if (_titleFocusNode.hasFocus) _titleFocusNode.unfocus();
+        }
+      });
     }
   }
 
