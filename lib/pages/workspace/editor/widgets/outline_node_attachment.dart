@@ -73,7 +73,9 @@ class OutlineNodeAttachment extends StatefulWidget {
   final bool isEditingNote;
 
   /// 备注内容变化回调
-  final ValueChanged<String> onNoteChanged;
+  ///
+  /// 传入输入框的完整编辑值，供外部区分组字态与已提交文本。
+  final ValueChanged<TextEditingValue> onNoteChanged;
 
   /// 开始编辑备注回调
   final VoidCallback onStartNoteEdit;
@@ -1072,7 +1074,7 @@ class OutlineNodeAttachmentState extends State<OutlineNodeAttachment> {
                 color: widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
               ),
             ),
-            onChanged: widget.onNoteChanged,
+            onChanged: (_) => widget.onNoteChanged(_noteController.value),
           ),
         ),
       );

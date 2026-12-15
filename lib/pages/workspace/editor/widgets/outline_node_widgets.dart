@@ -162,7 +162,7 @@ class OutlineNodeTile extends StatefulWidget {
   final bool isEditingNote;
 
   /// 节点备注内容变化回调
-  final ValueChanged<String> onNoteChanged;
+  final ValueChanged<TextEditingValue> onNoteChanged;
 
   /// 开始编辑节点备注回调
   final VoidCallback onStartNoteEdit;

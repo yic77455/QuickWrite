@@ -118,6 +118,9 @@ class OutlineUndoManager {
   /// 节点 ID 到上次文本值的映射（用于检测变化和合并判断）
   final Map<String, TextEditingValue> _lastValues = {};
 
+  /// 节点 ID 到组字前文本值的映射（拼音组字期间的变化不入撤销栈）
+  final Map<String, TextEditingValue> _composingBaseValues = {};
+
   /// 捕获快照的回调（由编辑器状态提供）
   ///
   /// 可选参数 [focusNodeId] / [focusSelection] 用于在异步聚焦场景下
@@ -213,6 +216,7 @@ class OutlineUndoManager {
     }
     _trackedControllers.remove(nodeId);
     _lastValues.remove(nodeId);
+    _composingBaseValues.remove(nodeId);
   }
 
   /// 清空所有历史记录
@@ -445,6 +449,7 @@ class OutlineUndoManager {
   /// 在撤销/重做或批量操作结束后调用，
   /// 确保后续文本编辑的 before 状态与当前控制器值一致。
   void _refreshLastValues() {
+    _composingBaseValues.clear();
     for (final entry in _trackedControllers.entries) {
       _lastValues[entry.key] = entry.value.value;
     }
@@ -458,6 +463,20 @@ class OutlineUndoManager {
     if (_isUndoRedoing || _isBatching) return;
 
     final currentValue = controller.value;
+
+    // 拼音组字期间不记录撤销，组字前的值留作撤销基准
+    final TextRange composing = currentValue.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      _composingBaseValues.putIfAbsent(nodeId, () => _lastValues[nodeId] ?? currentValue);
+      return;
+    }
+
+    // 组字结束：回退到组字前的值，整段组字只产生一条记录
+    final TextEditingValue? composingBase = _composingBaseValues.remove(nodeId);
+    if (composingBase != null) {
+      _lastValues[nodeId] = composingBase;
+    }
+
     final lastValue = _lastValues[nodeId];
     if (lastValue == null) {
       _lastValues[nodeId] = currentValue;
@@ -586,6 +605,7 @@ class OutlineUndoManager {
     _trackedControllers.clear();
     _listeners.clear();
     _lastValues.clear();
+    _composingBaseValues.clear();
     _undoStack.clear();
     _redoStack.clear();
   }

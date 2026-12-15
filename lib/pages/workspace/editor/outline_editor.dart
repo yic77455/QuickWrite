@@ -517,6 +517,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 正在编辑备注的节点 ID（null 表示没有节点处于备注编辑状态）
   String? _noteEditingNodeId;
 
+  /// 备注组字开始前的文本（组字期间同步内容但不算作撤销起点）
+  String? _noteComposingBase;
+
   /// 节点附加备注区的全局键（节点 ID → 键）
   ///
   /// 备注区内部包含输入框与图片，编辑器据此判断指针是否落在该区域，
@@ -2412,6 +2415,7 @@ class OutlineEditorState extends State<OutlineEditor>
   void _stopNoteEditing(String nodeId) {
     if (_noteEditingNodeId != nodeId) return;
 
+    _noteComposingBase = null;
     final OutlineNode? node = _findNode(nodeId);
     if (node != null && node.note.isNotEmpty && node.note.trim().isEmpty) {
       final TextSelection caret = _selectionAtEnd(nodeId);
@@ -2430,15 +2434,34 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 节点备注内容变化
   ///
   /// 备注输入过程中不刷新节点列表，由备注输入框自身维护显示内容。
-  void _onNodeNoteChanged(String nodeId, String note) {
+  void _onNodeNoteChanged(String nodeId, TextEditingValue value) {
     if (widget.readOnly) return;
     final OutlineNode? node = _findNode(nodeId);
-    if (node == null || node.note == note) return;
+    if (node == null || node.note == value.text) return;
+
+    // 拼音组字期间只同步内容，不入撤销栈
+    final TextRange composing = value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      _noteComposingBase ??= node.note;
+      node.note = value.text;
+      _notifyContentChanged();
+      return;
+    }
+
     // 备注不在节点文本控制器中，需在修改前后各捕获一次快照以记录撤销项
+    final String baseNote = _noteComposingBase ?? node.note;
+    _noteComposingBase = null;
+    // 组字结束后文本回到组字前，无实际变化
+    if (baseNote == value.text) {
+      node.note = value.text;
+      _notifyContentChanged();
+      return;
+    }
     final TextSelection caret = _selectionAtEnd(nodeId);
+    node.note = baseNote;
     final OutlineTreeSnapshot before =
         captureUndoSnapshot(focusNodeId: nodeId, focusSelection: caret);
-    node.note = note;
+    node.note = value.text;
     final OutlineTreeSnapshot after =
         captureUndoSnapshot(focusNodeId: nodeId, focusSelection: caret);
     _undoManager.recordNoteEdit(nodeId: nodeId, before: before, after: after);
@@ -2962,6 +2985,7 @@ class OutlineEditorState extends State<OutlineEditor>
     final bool focusNote = noteChanged && noteNode != null;
     final bool noteEditorSwitched = _noteEditingNodeId != (focusNote ? noteNodeId : null);
     _noteEditingNodeId = focusNote ? noteNodeId : null;
+    _noteComposingBase = null;
 
     setState(() {});
     // 选区已恢复，通知批量工具栏同步选中数量

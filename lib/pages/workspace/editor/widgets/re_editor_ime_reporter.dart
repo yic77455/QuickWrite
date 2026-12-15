@@ -110,13 +110,6 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
   /// 避免首次输入时候选框仍按旧光标显示。
   void _onControllerChanged() {
     if (!PlatformCapabilities.needsImeEngineRectSync) return;
-    final TextRange composing = widget.controller.composing;
-    final CodeLineSelection selection = widget.controller.selection;
-    ImeCursorFixer.log('controllerChanged', {
-      'composing': '${composing.start}-${composing.end}',
-      'selection': '${selection.baseIndex}:${selection.baseOffset}-'
-          '${selection.extentIndex}:${selection.extentOffset}',
-    });
     _tryReportNow();
     // 文本变化会改变排版与滚动，帧后再核对一次最终位置
     _scheduleReport();
@@ -141,7 +134,6 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
   void _onFocusChanged() {
     // 当前平台不需要修正输入法候选框时，跳过整个上报流程
     if (!PlatformCapabilities.needsImeEngineRectSync) return;
-    ImeCursorFixer.log('focusChanged', {'focused': widget.focusNode.hasFocus});
     if (!widget.focusNode.hasFocus) return;
     if (!_tryReportNow()) {
       // 组件刚构建尚未完成布局时读取失败，等下一帧重试
@@ -214,23 +206,13 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
       ImeCursorFixer.reportCaretRectToEngine(localRect);
       // 用与引擎相同的变换计算原生层坐标，避免 localToGlobal 在滚动修正帧给出旧值
       final Rect globalRect = _transformRect(transform, localRect);
-      final Rect globalViaLocal = renderBox.localToGlobal(localRect.topLeft) & localRect.size;
-      final String source = isComposing ? 'composing' : 'caret';
 
       // 字号决定文字字形高度，用于把组字窗口锚定在文字行底部
       final TextStyle textStyle = codeFieldRender.textStyle as TextStyle;
       final double textHeight = textStyle.fontSize ?? lineHeight * 0.7;
-      ImeCursorFixer.log('editorRect', {
-        'source': source,
-        'composing': '${composing.start}-${composing.end}',
-        'local': localRect.toString(),
-        'global': globalRect.toString(),
-        'localToGlobal': globalViaLocal.toString(),
-      });
       ImeCursorFixer.reportRect(
         globalRect,
         textHeight: textHeight,
-        source: source,
       );
       return true;
     } catch (e) {

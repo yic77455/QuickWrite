@@ -23,19 +23,12 @@ class ImeBackspacePause {
     final _ImeBackspaceState state =
         _states.putIfAbsent(node, _ImeBackspaceState.new);
     final DateTime now = DateTime.now();
-    if (ImeCursorFixer.debugLog) {
-      debugPrint('[IME] backspacePause: event=${event.runtimeType} '
-          'composing=${isComposing()} suppress=${state.suppressUntil}');
-    }
-
     if (isComposing()) {
       state.backspaceInComposition = true;
       return KeyEventResult.ignored;
     }
 
     if (state.suppressUntil != null && now.isBefore(state.suppressUntil!)) {
-      debugPrint('[IME] backspacePause: swallow until='
-          '${state.suppressUntil!.microsecondsSinceEpoch} now=${now.microsecondsSinceEpoch}');
       return KeyEventResult.handled;
     }
 
@@ -60,7 +53,6 @@ class ImeBackspacePause {
     }
     if (state.wasComposing && textLength <= state.baselineLength) {
       state.suppressUntil = DateTime.now().add(pause);
-      debugPrint('[IME] backspacePause: armed ${state.suppressUntil}');
     }
     state
       ..wasComposing = false
@@ -93,30 +85,6 @@ class ImeCursorFixer {
   /// 与 C++ 侧通信的通道
   static const MethodChannel _channel = MethodChannel('ime_cursor_channel');
 
-  // 首帧候选框跳位排查日志；定位后改回 false
-  static const bool debugLog = true;
-  static int _sequence = 0;
-
-  /// 同时写到 Dart 控制台和 native 日志，便于按时间线对照
-  static Future<void> log(String tag, Map<String, Object?> fields) async {
-    if (!debugLog) return;
-    final StringBuffer buffer = StringBuffer('[IME][$tag]');
-    fields.forEach((String key, Object? value) {
-      buffer.write(' $key=$value');
-    });
-    final String message = buffer.toString();
-    debugPrint(message);
-    if (!PlatformCapabilities.needsImeCursorFix) return;
-    try {
-      await _channel.invokeMethod<void>('log', <String, Object?>{
-        'message': message,
-        'time': DateTime.now().microsecondsSinceEpoch,
-      });
-    } catch (_) {
-      // 日志通道失败不影响输入
-    }
-  }
-
   /// Windows 原生通道（ime_cursor_channel）仅在 Windows 端注册，
   /// Linux runner 没有该通道，向其发消息只会得到 MissingPluginException。
   static bool get _enabled => PlatformCapabilities.needsImeCursorFix;
@@ -136,31 +104,18 @@ class ImeCursorFixer {
   static Future<void> reportRect(
     Rect globalRect, {
     required double textHeight,
-    String source = '',
   }) async {
     if (!_enabled) return;
-    final int sequence = ++_sequence;
     try {
       await _channel.invokeMethod('updateCursorPosition', {
         'x': globalRect.left,
         'y': globalRect.top,
         'height': globalRect.height,
         'textHeight': textHeight,
-        'source': source,
-        'sequence': sequence,
       });
     } catch (e) {
       debugPrint('ImeCursorFixer channel error: $e');
     }
-    log('nativeRect', {
-      'seq': sequence,
-      'source': source,
-      'x': globalRect.left.toStringAsFixed(1),
-      'y': globalRect.top.toStringAsFixed(1),
-      'w': globalRect.width.toStringAsFixed(1),
-      'h': globalRect.height.toStringAsFixed(1),
-      'textHeight': textHeight.toStringAsFixed(1),
-    });
   }
 
   /// 同步编辑区尺寸与坐标变换到 Flutter 引擎
@@ -175,7 +130,6 @@ class ImeCursorFixer {
     required List<double> transform,
   }) async {
     if (!_engineRectSyncEnabled) return;
-    final int sequence = ++_sequence;
     try {
       await SystemChannels.textInput.invokeMethod<void>('TextInput.setEditableSizeAndTransform', {
         'width': size.width,
@@ -185,12 +139,6 @@ class ImeCursorFixer {
     } catch (e) {
       debugPrint('ImeCursorFixer transform channel error: $e');
     }
-    log('transform', {
-      'seq': sequence,
-      'size': '${size.width.toStringAsFixed(0)}x${size.height.toStringAsFixed(0)}',
-      'dx': transform.length > 12 ? transform[12].toStringAsFixed(1) : '?',
-      'dy': transform.length > 13 ? transform[13].toStringAsFixed(1) : '?',
-    });
   }
 
   /// 用真实光标或组合区域矩形覆盖引擎缓存
@@ -201,7 +149,6 @@ class ImeCursorFixer {
   /// [localRect] 渲染层局部坐标系下的矩形，与引擎的编辑区变换配套使用。
   static Future<void> reportCaretRectToEngine(Rect localRect) async {
     if (!_engineRectSyncEnabled || !localRect.isFinite) return;
-    final int sequence = ++_sequence;
     try {
       await SystemChannels.textInput.invokeMethod<void>('TextInput.setMarkedTextRect', {
         'x': localRect.left,
@@ -212,13 +159,6 @@ class ImeCursorFixer {
     } catch (e) {
       debugPrint('ImeCursorFixer engine channel error: $e');
     }
-    log('engineRect', {
-      'seq': sequence,
-      'x': localRect.left.toStringAsFixed(1),
-      'y': localRect.top.toStringAsFixed(1),
-      'w': localRect.width.toStringAsFixed(1),
-      'h': localRect.height.toStringAsFixed(1),
-    });
   }
 }
 
@@ -391,20 +331,12 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
 
     // 用与引擎相同的变换计算 native 坐标，避免两边缓存出现一帧偏差
     final Rect globalRect = _transformRect(transform, rect);
-    final String source = isComposing ? 'composing' : 'caret';
 
     // 字号决定文字字形高度；缺少样式信息时按行高的 70% 估算
     final double textHeight = renderEditable.text?.style?.fontSize ?? rect.height * 0.7;
-    ImeCursorFixer.log('fieldRect', {
-      'source': source,
-      'composing': '${composing.start}-${composing.end}',
-      'local': rect.toString(),
-      'global': globalRect.toString(),
-    });
     ImeCursorFixer.reportRect(
       globalRect,
       textHeight: textHeight,
-      source: source,
     );
     return true;
   }

@@ -102,7 +102,7 @@ class OutlineMindMapAttachmentDelegate {
   /// 节点是否正在编辑备注
   final bool Function(String nodeId) isNoteEditing;
 
-  final void Function(String nodeId, String note) onNoteChanged;
+  final void Function(String nodeId, TextEditingValue note) onNoteChanged;
   final void Function(String nodeId) onStartNoteEdit;
   final void Function(String nodeId) onStopNoteEdit;
   final void Function(String nodeId) onDeleteImage;
