@@ -3,6 +3,11 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+
 #include "resource.h"
 
 #include <imm.h>
@@ -10,6 +15,87 @@
 
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
+
+void ImeDebugLog(const char* format, ...) {
+#if QUICK_WRITE_IME_DEBUG_LOG
+  static std::mutex log_mutex;
+  static bool session_header_written = false;
+  std::lock_guard<std::mutex> lock(log_mutex);
+
+  wchar_t temp_dir[MAX_PATH] = {};
+  if (::GetTempPathW(MAX_PATH, temp_dir) == 0) {
+    return;
+  }
+  wchar_t path[MAX_PATH] = {};
+  if (swprintf_s(path, L"%lsquick_write_ime_debug.log", temp_dir) < 0) {
+    return;
+  }
+  FILE* file = nullptr;
+  if (_wfopen_s(&file, path, L"a") != 0) {
+    return;
+  }
+
+  if (!session_header_written) {
+    const auto now = std::chrono::system_clock::now()
+                         .time_since_epoch()
+                         .count();
+    fprintf(file, "\n=== session %lld ===\n",
+            static_cast<long long>(now));
+    session_header_written = true;
+  }
+
+  SYSTEMTIME time = {};
+  ::GetLocalTime(&time);
+  fprintf(file, "%02d:%02d:%02d.%03d tid=%lu ", time.wHour, time.wMinute,
+          time.wSecond, time.wMilliseconds, ::GetCurrentThreadId());
+
+  va_list args;
+  va_start(args, format);
+  vfprintf(file, format, args);
+  va_end(args);
+  fputc('\n', file);
+  fclose(file);
+#else
+  (void)format;
+#endif
+}
+
+void ImeDebugLogImeState(HWND hwnd, const char* phase) {
+#if QUICK_WRITE_IME_DEBUG_LOG
+  HIMC imc = ::ImmGetContext(hwnd);
+  if (imc == nullptr) {
+    ImeDebugLog("%s: no HIMC hwnd=%p", phase, hwnd);
+    return;
+  }
+
+  COMPOSITIONFORM composition = {};
+  const bool has_composition =
+      ::ImmGetCompositionWindow(imc, &composition) != FALSE;
+  CANDIDATEFORM candidate = {};
+  const bool has_candidate = ::ImmGetCandidateWindow(imc, 0, &candidate) != FALSE;
+  POINT caret = {};
+  ::GetCaretPos(&caret);
+
+  ImeDebugLog(
+      "%s: comp=%d/%lu,(%ld,%ld) cand=%d/%lu,(%ld,%ld) area=(%ld,%ld,%ld,%ld) caret=(%ld,%ld)",
+      phase, has_composition,
+      has_composition ? static_cast<unsigned long>(composition.dwStyle) : 0UL,
+      has_composition ? composition.ptCurrentPos.x : 0,
+      has_composition ? composition.ptCurrentPos.y : 0, has_candidate,
+      has_candidate ? static_cast<unsigned long>(candidate.dwStyle) : 0UL,
+      has_candidate ? candidate.ptCurrentPos.x : 0,
+      has_candidate ? candidate.ptCurrentPos.y : 0,
+      has_candidate ? candidate.rcArea.left : 0,
+      has_candidate ? candidate.rcArea.top : 0,
+      has_candidate ? candidate.rcArea.right : 0,
+      has_candidate ? candidate.rcArea.bottom : 0, caret.x, caret.y);
+
+  ::ImmReleaseContext(hwnd, imc);
+#else
+  (void)hwnd;
+  (void)phase;
+#endif
+}
 
 namespace {
 
@@ -286,15 +372,25 @@ bool ApplyImeAnchor(HWND target_hwnd,
                     const ImeCursorPosition& pos,
                     bool composition_start) {
   if (!pos.valid) {
+    ImeDebugLog("ApplyImeAnchor skip: cache invalid");
     return false;
   }
 
+  ImeDebugLog(
+      "ApplyImeAnchor enter: start=%d seq=%lld hwnd=%p logical=(%.1f,%.1f,%.1f,%.1f)",
+      composition_start, static_cast<long long>(pos.sequence), target_hwnd,
+      pos.x, pos.y, pos.height, pos.text_height);
+
   HIMC hImc = ImmGetContext(target_hwnd);
   if (!hImc) {
+    ImeDebugLog("ApplyImeAnchor skip: no HIMC hwnd=%p", target_hwnd);
     return false;
   }
 
   const ImePhysicalRect rect = ToPhysicalImeRect(target_hwnd, pos);
+  ImeDebugLog("ApplyImeAnchor physical=(%ld,%ld,%ld) text_height=%ld",
+              rect.left, rect.top, rect.bottom, rect.text_height);
+  ImeDebugLogImeState(target_hwnd, "apply.before");
 
   // Anchor the composition window at the bottom of the text glyphs. IMEs that
   // draw the composing string inside their candidate window derive the
@@ -314,10 +410,22 @@ bool ApplyImeAnchor(HWND target_hwnd,
   cf.ptCurrentPos.y = composition_top;
   ImmSetCompositionWindow(hImc, &cf);
 
-  if (composition_start) {
-    // Some IMEs ignore ImmSetCandidateWindow and read GetCaretPos() instead,
-    // so the temporary system caret has to move along with the anchor.
-    ::SetCaretPos(rect.left, rect.bottom);
+  const bool candidate_open = ::ImmGetOpenStatus(hImc) != FALSE;
+  if (composition_start || candidate_open) {
+    // Some IMEs ignore ImmSetCandidateWindow and read GetCaretPos() instead.
+    // Create the caret only when it does not already belong to this window.
+    GUITHREADINFO thread_info = {};
+    thread_info.cbSize = sizeof(thread_info);
+    const bool has_caret =
+        ::GetGUIThreadInfo(0, &thread_info) != FALSE &&
+        thread_info.hwndCaret == target_hwnd;
+    BOOL caret_created = -1;
+    if (!has_caret) {
+      caret_created = ::CreateCaret(target_hwnd, nullptr, 1, 1);
+    }
+    BOOL caret_moved = ::SetCaretPos(rect.left, rect.bottom);
+    ImeDebugLog("apply.caret: candidateOpen=%d create=%d move=%d",
+                candidate_open, caret_created, caret_moved);
 
     // Mirror the candidate placement the embedder applies from its own caret
     // rect, but with the rect reported by the focused input.
@@ -334,6 +442,7 @@ bool ApplyImeAnchor(HWND target_hwnd,
   }
 
   ImmReleaseContext(target_hwnd, hImc);
+  ImeDebugLogImeState(target_hwnd, "apply.after");
   return true;
 }
 
@@ -364,11 +473,15 @@ void Win32Window::ApplyImeAnchorToView(HWND hwnd, bool composition_start) {
 }
 
 void Win32Window::UpdateImeCursorPosition(double x, double y, double height,
-                                          double text_height) {
+                                          double text_height,
+                                          int64_t sequence) {
+  ImeDebugLog("cache.update seq=%lld: (%.1f,%.1f,%.1f) text_height=%.1f",
+              static_cast<long long>(sequence), x, y, height, text_height);
   ime_cursor_pos_.x = x;
   ime_cursor_pos_.y = y;
   ime_cursor_pos_.height = (height > 0) ? height : 16;
   ime_cursor_pos_.text_height = (text_height > 0) ? text_height : 16;
+  ime_cursor_pos_.sequence = sequence;
   ime_cursor_pos_.valid = true;
 
   if (window_handle_) {
@@ -414,29 +527,51 @@ LRESULT CALLBACK Win32Window::ChildSubclassProc(HWND hWnd, UINT uMsg, WPARAM wPa
   if (that) {
     switch (uMsg) {
       case WM_IME_STARTCOMPOSITION: {
+        ImeDebugLog("msg WM_IME_STARTCOMPOSITION hwnd=%p", hWnd);
+        ImeDebugLogImeState(hWnd, "start.beforeEngine");
         // Call the original window proc first so Flutter creates and positions
         // its IME windows
         LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        ImeDebugLogImeState(hWnd, "start.afterEngine");
         // Then re-anchor them from the rect reported by the focused input. The
         // embedder still uses the caret rect cached before the focus moved or
         // before the window was resized, so the first candidate of a new
         // composition would otherwise show up at the previous position.
         that->ApplyImeAnchorToView(hWnd, /*composition_start=*/true);
+        ImeDebugLogImeState(hWnd, "start.afterOverride");
         return result;
       }
       case WM_IME_COMPOSITION: {
+        ImeDebugLog("msg WM_IME_COMPOSITION lParam=0x%llx",
+                    static_cast<unsigned long long>(lParam));
         // Call the original window proc first so Flutter does its thing
         LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        ImeDebugLogImeState(hWnd, "composition.afterEngine");
         // Then anchor the composition window at the bottom of the text line
         that->ApplyImeAnchorToView(hWnd, /*composition_start=*/false);
         return result;
       }
       case WM_IME_NOTIFY: {
+        ImeDebugLog("msg WM_IME_NOTIFY wParam=0x%llx",
+                    static_cast<unsigned long long>(wParam));
+        const bool open_candidate = wParam == 0x0005 /* IMN_OPENCANDIDATE */;
+        if (open_candidate) {
+          // The IME reads IMM state while handling this message, so the anchor
+          // must already be correct when DefSubclassProc runs.
+          ImeDebugLogImeState(hWnd, "openCandidate.beforePreApply");
+          that->ApplyImeAnchorToView(hWnd, /*composition_start=*/true);
+          ImeDebugLogImeState(hWnd, "openCandidate.afterPreApply");
+        }
         LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        ImeDebugLogImeState(hWnd, "notify.afterEngine");
         // Some IMEs move the composition window themselves; re-anchor it after
         // they do so the candidate stays below the text line
-        if (wParam == 0x000B /* IMN_SETCOMPOSITIONWINDOW */) {
+        if (open_candidate) {
+          that->ApplyImeAnchorToView(hWnd, /*composition_start=*/true);
+          ImeDebugLogImeState(hWnd, "notify.openCandidate.afterOverride");
+        } else if (wParam == 0x000B /* IMN_SETCOMPOSITIONWINDOW */) {
           that->ApplyImeAnchorToView(hWnd, /*composition_start=*/false);
+          ImeDebugLogImeState(hWnd, "notify.afterOverride");
         }
         return result;
       }

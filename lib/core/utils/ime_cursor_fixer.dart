@@ -19,6 +19,30 @@ class ImeCursorFixer {
   /// 与 C++ 侧通信的通道
   static const MethodChannel _channel = MethodChannel('ime_cursor_channel');
 
+  // 首帧候选框跳位排查日志；定位后改回 false
+  static const bool debugLog = true;
+  static int _sequence = 0;
+
+  /// 同时写到 Dart 控制台和 native 日志，便于按时间线对照
+  static Future<void> log(String tag, Map<String, Object?> fields) async {
+    if (!debugLog) return;
+    final StringBuffer buffer = StringBuffer('[IME][$tag]');
+    fields.forEach((String key, Object? value) {
+      buffer.write(' $key=$value');
+    });
+    final String message = buffer.toString();
+    debugPrint(message);
+    if (!PlatformCapabilities.needsImeCursorFix) return;
+    try {
+      await _channel.invokeMethod<void>('log', <String, Object?>{
+        'message': message,
+        'time': DateTime.now().microsecondsSinceEpoch,
+      });
+    } catch (_) {
+      // 日志通道失败不影响输入
+    }
+  }
+
   /// Windows 原生通道（ime_cursor_channel）仅在 Windows 端注册，
   /// Linux runner 没有该通道，向其发消息只会得到 MissingPluginException。
   static bool get _enabled => PlatformCapabilities.needsImeCursorFix;
@@ -35,18 +59,34 @@ class ImeCursorFixer {
   ///
   /// 这里保留亚像素精度，不做取整：C++ 侧与引擎使用相同的「先乘 DPI 再截断」
   /// 换算方式，两者才能得到完全一致的物理像素，避免输入法窗口上下抖动。
-  static Future<void> reportRect(Rect globalRect, {required double textHeight}) async {
+  static Future<void> reportRect(
+    Rect globalRect, {
+    required double textHeight,
+    String source = '',
+  }) async {
     if (!_enabled) return;
+    final int sequence = ++_sequence;
     try {
       await _channel.invokeMethod('updateCursorPosition', {
         'x': globalRect.left,
         'y': globalRect.top,
         'height': globalRect.height,
         'textHeight': textHeight,
+        'source': source,
+        'sequence': sequence,
       });
     } catch (e) {
       debugPrint('ImeCursorFixer channel error: $e');
     }
+    log('nativeRect', {
+      'seq': sequence,
+      'source': source,
+      'x': globalRect.left.toStringAsFixed(1),
+      'y': globalRect.top.toStringAsFixed(1),
+      'w': globalRect.width.toStringAsFixed(1),
+      'h': globalRect.height.toStringAsFixed(1),
+      'textHeight': textHeight.toStringAsFixed(1),
+    });
   }
 
   /// 同步编辑区尺寸与坐标变换到 Flutter 引擎
@@ -61,6 +101,7 @@ class ImeCursorFixer {
     required List<double> transform,
   }) async {
     if (!_engineRectSyncEnabled) return;
+    final int sequence = ++_sequence;
     try {
       await SystemChannels.textInput.invokeMethod<void>('TextInput.setEditableSizeAndTransform', {
         'width': size.width,
@@ -70,6 +111,12 @@ class ImeCursorFixer {
     } catch (e) {
       debugPrint('ImeCursorFixer transform channel error: $e');
     }
+    log('transform', {
+      'seq': sequence,
+      'size': '${size.width.toStringAsFixed(0)}x${size.height.toStringAsFixed(0)}',
+      'dx': transform.length > 12 ? transform[12].toStringAsFixed(1) : '?',
+      'dy': transform.length > 13 ? transform[13].toStringAsFixed(1) : '?',
+    });
   }
 
   /// 用真实光标或组合区域矩形覆盖引擎缓存
@@ -80,6 +127,7 @@ class ImeCursorFixer {
   /// [localRect] 渲染层局部坐标系下的矩形，与引擎的编辑区变换配套使用。
   static Future<void> reportCaretRectToEngine(Rect localRect) async {
     if (!_engineRectSyncEnabled || !localRect.isFinite) return;
+    final int sequence = ++_sequence;
     try {
       await SystemChannels.textInput.invokeMethod<void>('TextInput.setMarkedTextRect', {
         'x': localRect.left,
@@ -90,6 +138,13 @@ class ImeCursorFixer {
     } catch (e) {
       debugPrint('ImeCursorFixer engine channel error: $e');
     }
+    log('engineRect', {
+      'seq': sequence,
+      'x': localRect.left.toStringAsFixed(1),
+      'y': localRect.top.toStringAsFixed(1),
+      'w': localRect.width.toStringAsFixed(1),
+      'h': localRect.height.toStringAsFixed(1),
+    });
   }
 }
 
@@ -135,8 +190,8 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
     super.initState();
     // 监听应用生命周期和窗口变化（例如窗口缩放、拖拽）
     WidgetsBinding.instance.addObserver(this);
-    // 监听文字/光标变化（等下一帧 layout 更新后上报，保证坐标获取准确）
-    widget.controller.addListener(_scheduleReport);
+    // 监听文字/光标变化：先同步上报，再等下一帧核对最终排版
+    widget.controller.addListener(_onControllerChanged);
     // 监听焦点变化（获取焦点时立即同步上报）
     widget.focusNode.addListener(_onFocusChanged);
   }
@@ -145,8 +200,8 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
   void didUpdateWidget(ImeCursorFixerWrapper oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_scheduleReport);
-      widget.controller.addListener(_scheduleReport);
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
     }
     if (oldWidget.focusNode != widget.focusNode) {
       oldWidget.focusNode.removeListener(_onFocusChanged);
@@ -157,7 +212,7 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.controller.removeListener(_scheduleReport);
+    widget.controller.removeListener(_onControllerChanged);
     widget.focusNode.removeListener(_onFocusChanged);
     super.dispose();
   }
@@ -168,6 +223,14 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
     if (widget.focusNode.hasFocus) {
       _scheduleReport();
     }
+  }
+
+  /// 光标或文本变化时立即上报，确保下一次按键前 native 已拿到新坐标
+  void _onControllerChanged() {
+    if (!PlatformCapabilities.needsImeCursorFix) return;
+    _tryReportNow();
+    // 文本变化会改变排版，帧后再核对一次最终位置
+    _scheduleReport();
   }
 
   /// 触发来源 1：文字或光标位置发生变化
@@ -236,23 +299,45 @@ class _ImeCursorFixerWrapperState extends State<ImeCursorFixerWrapper> with Widg
     // 先同步当前编辑区的尺寸与坐标变换。引擎换算下面的局部光标矩形时使用的是
     // 它最近一次收到的变换，焦点刚切换过来时那还是上一个输入框的变换，
     // 直接上报会让引擎把光标换算到上一个输入框所在的位置。
-    final transform = renderEditable.getTransformTo(null);
+    final List<double> transform = renderEditable.getTransformTo(null).storage;
     ImeCursorFixer.reportEditableTransform(
       size: renderEditable.size,
-      transform: transform.storage,
+      transform: transform,
     );
 
     // 用真实光标矩形覆盖引擎缓存，使引擎自身的定位始终正确：
     // 无组合文本时框架会按文本起始位置上报，导致组字开始时窗口先闪到文本开头。
     ImeCursorFixer.reportCaretRectToEngine(rect);
 
-    // 光标/组合区域在视图坐标系下的绝对矩形，交由 C++ 侧定位输入法窗口
-    final globalRect = renderEditable.localToGlobal(rect.topLeft) & rect.size;
+    // 用与引擎相同的变换计算 native 坐标，避免两边缓存出现一帧偏差
+    final Rect globalRect = _transformRect(transform, rect);
+    final String source = isComposing ? 'composing' : 'caret';
 
     // 字号决定文字字形高度；缺少样式信息时按行高的 70% 估算
     final double textHeight = renderEditable.text?.style?.fontSize ?? rect.height * 0.7;
-    ImeCursorFixer.reportRect(globalRect, textHeight: textHeight);
+    ImeCursorFixer.log('fieldRect', {
+      'source': source,
+      'composing': '${composing.start}-${composing.end}',
+      'local': rect.toString(),
+      'global': globalRect.toString(),
+    });
+    ImeCursorFixer.reportRect(
+      globalRect,
+      textHeight: textHeight,
+      source: source,
+    );
     return true;
+  }
+
+  /// 按引擎的矩阵乘法规则换算矩形，保证 native 与引擎使用同一坐标
+  Rect _transformRect(List<double> transform, Rect rect) {
+    final double x = transform[0] * rect.left +
+        transform[1] * rect.top +
+        transform[12];
+    final double y = transform[4] * rect.left +
+        transform[5] * rect.top +
+        transform[13];
+    return Rect.fromLTWH(x, y, rect.width, rect.height);
   }
 
   /// 递归查找 TextField 内部真正负责文字渲染的 RenderEditable 节点

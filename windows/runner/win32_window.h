@@ -3,9 +3,16 @@
 
 #include <windows.h>
 #include <imm.h>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+
+// Temporarily enable to investigate the IME first-frame candidate window jumping; revert to 0 after investigation
+#define QUICK_WRITE_IME_DEBUG_LOG 1
+
+void ImeDebugLog(const char* format, ...);
+void ImeDebugLogImeState(HWND hwnd, const char* phase);
 
 // IME tracking rect; coordinates and size are in logical pixels relative to
 // the Flutter view client area. Sub-pixel values are preserved so that the
@@ -16,6 +23,7 @@ struct ImeCursorPosition {
   double height = 16;     // Rect height, i.e. the full text line height
   double text_height = 16; // Glyph height of the text, used to anchor the
                            // composition window at the bottom of the line
+  int64_t sequence = 0;    // Dart report sequence for log correlation
   bool valid = false;     // Whether a position has been reported by Dart yet
 };  
 
@@ -60,7 +68,7 @@ class Win32Window {
         : width(width), height(height) {}
   };
   void UpdateImeCursorPosition(double x, double y, double height,
-                               double text_height); 
+                               double text_height, int64_t sequence = 0);
 
   Win32Window();
   virtual ~Win32Window();

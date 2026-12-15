@@ -27,8 +27,22 @@ static bool ReadImeCursorPosition(const flutter::EncodableMap& args,
     if (const auto* value = std::get_if<int32_t>(&it->second)) {
       return static_cast<double>(*value);
     }
+    if (const auto* value = std::get_if<int64_t>(&it->second)) {
+      return static_cast<double>(*value);
+    }
     return fallback;
   };
+
+  auto sequence_it = args.find(flutter::EncodableValue("sequence"));
+  if (sequence_it != args.end()) {
+    if (const auto* int64_value =
+            std::get_if<int64_t>(&sequence_it->second)) {
+      pos->sequence = *int64_value;
+    } else if (const auto* int32_value =
+                   std::get_if<int32_t>(&sequence_it->second)) {
+      pos->sequence = *int32_value;
+    }
+  }
 
   pos->x = read("x", 0);
   pos->y = read("y", 0);
@@ -42,6 +56,28 @@ static bool ReadImeCursorPosition(const flutter::EncodableMap& args,
   }
   pos->valid = true;
   return true;
+}
+
+static std::string ReadImeLogSource(const flutter::EncodableMap& args) {
+  auto it = args.find(flutter::EncodableValue("source"));
+  if (it == args.end()) {
+    return "";
+  }
+  if (const auto* value = std::get_if<std::string>(&it->second)) {
+    return *value;
+  }
+  return "";
+}
+
+static void HandleImeDartLog(const flutter::EncodableMap& args) {
+  auto it = args.find(flutter::EncodableValue("message"));
+  if (it == args.end()) {
+    return;
+  }
+  const auto* message = std::get_if<std::string>(&it->second);
+  if (message != nullptr) {
+    ImeDebugLog("dart %s", message->c_str());
+  }
 }
 
 struct ImeWindowContext {
@@ -226,25 +262,45 @@ static LRESULT CALLBACK MultiWindowSubclassProc(HWND hWnd, UINT uMsg, WPARAM wPa
   if (ctx) {
     switch (uMsg) {
       case WM_IME_STARTCOMPOSITION: {
+        ImeDebugLog("multi msg WM_IME_STARTCOMPOSITION hwnd=%p", hWnd);
+        ImeDebugLogImeState(hWnd, "multi.start.beforeEngine");
         LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        ImeDebugLogImeState(hWnd, "multi.start.afterEngine");
         // Re-anchor every IME window from the rect reported by the focused
         // input, because the embedder may still position the first candidate
         // from the caret rect cached before the focus or the window size
         // changed.
         ctx->Apply(hWnd, /*composition_start=*/true);
+        ImeDebugLogImeState(hWnd, "multi.start.afterOverride");
         return result;
       }
       case WM_IME_COMPOSITION: {
+        ImeDebugLog("multi msg WM_IME_COMPOSITION lParam=0x%llx",
+                    static_cast<unsigned long long>(lParam));
         LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        ImeDebugLogImeState(hWnd, "multi.composition.afterEngine");
         ctx->Apply(hWnd, /*composition_start=*/false);
         return result;
       }
       case WM_IME_NOTIFY: {
+        ImeDebugLog("multi msg WM_IME_NOTIFY wParam=0x%llx",
+                    static_cast<unsigned long long>(wParam));
+        const bool open_candidate = wParam == 0x0005 /* IMN_OPENCANDIDATE */;
+        if (open_candidate) {
+          ImeDebugLogImeState(hWnd, "multi.openCandidate.beforePreApply");
+          ctx->Apply(hWnd, /*composition_start=*/true);
+          ImeDebugLogImeState(hWnd, "multi.openCandidate.afterPreApply");
+        }
         LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        ImeDebugLogImeState(hWnd, "multi.notify.afterEngine");
         // Some IMEs move the composition window themselves; re-anchor it after
         // they do so the candidate stays below the text line
-        if (wParam == 0x000B /* IMN_SETCOMPOSITIONWINDOW */) {
+        if (open_candidate) {
+          ctx->Apply(hWnd, /*composition_start=*/true);
+          ImeDebugLogImeState(hWnd, "multi.notify.openCandidate.afterOverride");
+        } else if (wParam == 0x000B /* IMN_SETCOMPOSITIONWINDOW */) {
           ctx->Apply(hWnd, /*composition_start=*/false);
+          ImeDebugLogImeState(hWnd, "multi.notify.afterOverride");
         }
         return result;
       }
@@ -300,12 +356,23 @@ void AttachImeFixerToMultiWindow(flutter::FlutterViewController* controller) {
           const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
           if (args) {
             ReadImeCursorPosition(*args, &ctx->pos);
+            ImeDebugLog(
+                "multi channel.update seq=%lld source=%s (%.1f,%.1f,%.1f) text_height=%.1f",
+                static_cast<long long>(ctx->pos.sequence),
+                ReadImeLogSource(*args).c_str(), ctx->pos.x, ctx->pos.y,
+                ctx->pos.height, ctx->pos.text_height);
             ctx->Apply(hwnd);
-            
+
             result->Success();
           } else {
             result->Error("INVALID_ARGS", "Expected map with x, y, height, textHeight");
           }
+        } else if (call.method_name() == "log") {
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            HandleImeDartLog(*args);
+          }
+          result->Success();
         } else {
           result->NotImplemented();
         }
@@ -355,12 +422,23 @@ bool FlutterWindow::OnCreate() {
             if (args) {
               ImeCursorPosition pos;
               ReadImeCursorPosition(*args, &pos);
+              ImeDebugLog(
+                  "main channel.update seq=%lld source=%s (%.1f,%.1f,%.1f) text_height=%.1f",
+                  static_cast<long long>(pos.sequence),
+                  ReadImeLogSource(*args).c_str(), pos.x, pos.y, pos.height,
+                  pos.text_height);
               UpdateImeCursorPosition(pos.x, pos.y, pos.height,
-                                      pos.text_height);
+                                      pos.text_height, pos.sequence);
               result->Success();
             } else {
               result->Error("INVALID_ARGS", "Expected map with x, y, height, textHeight");
             }
+          } else if (call.method_name() == "log") {
+            const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+            if (args) {
+              HandleImeDartLog(*args);
+            }
+            result->Success();
           } else {
             result->NotImplemented();
           }

@@ -110,6 +110,13 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
   /// 避免首次输入时候选框仍按旧光标显示。
   void _onControllerChanged() {
     if (!PlatformCapabilities.needsImeEngineRectSync) return;
+    final TextRange composing = widget.controller.composing;
+    final CodeLineSelection selection = widget.controller.selection;
+    ImeCursorFixer.log('controllerChanged', {
+      'composing': '${composing.start}-${composing.end}',
+      'selection': '${selection.baseIndex}:${selection.baseOffset}-'
+          '${selection.extentIndex}:${selection.extentOffset}',
+    });
     _tryReportNow();
     // 文本变化会改变排版与滚动，帧后再核对一次最终位置
     _scheduleReport();
@@ -134,6 +141,7 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
   void _onFocusChanged() {
     // 当前平台不需要修正输入法候选框时，跳过整个上报流程
     if (!PlatformCapabilities.needsImeEngineRectSync) return;
+    ImeCursorFixer.log('focusChanged', {'focused': widget.focusNode.hasFocus});
     if (!widget.focusNode.hasFocus) return;
     if (!_tryReportNow()) {
       // 组件刚构建尚未完成布局时读取失败，等下一帧重试
@@ -197,24 +205,49 @@ class ReEditorImeReporterState extends State<ReEditorImeReporter> with WidgetsBi
       // 先同步包含滚动位移的变换矩阵，再同步光标矩形：
       // 引擎按「矩形 × 变换」计算输入法窗口位置，两者都必须是当前值，
       // 否则换行引起滚动后候选框会停留在滚动前的位置。
+      final List<double> transform = renderBox.getTransformTo(null).storage;
       ImeCursorFixer.reportEditableTransform(
         size: renderBox.size,
-        transform: renderBox.getTransformTo(null).storage,
+        transform: transform,
       );
       // 引擎按组合区域定位组字期间的候选框，无组字时使用光标矩形
       ImeCursorFixer.reportCaretRectToEngine(localRect);
-      // 将绝对矩形上报给原生层输入法窗口定位
-      final Rect globalRect = renderBox.localToGlobal(localRect.topLeft) & localRect.size;
+      // 用与引擎相同的变换计算原生层坐标，避免 localToGlobal 在滚动修正帧给出旧值
+      final Rect globalRect = _transformRect(transform, localRect);
+      final Rect globalViaLocal = renderBox.localToGlobal(localRect.topLeft) & localRect.size;
+      final String source = isComposing ? 'composing' : 'caret';
 
       // 字号决定文字字形高度，用于把组字窗口锚定在文字行底部
       final TextStyle textStyle = codeFieldRender.textStyle as TextStyle;
       final double textHeight = textStyle.fontSize ?? lineHeight * 0.7;
-      ImeCursorFixer.reportRect(globalRect, textHeight: textHeight);
+      ImeCursorFixer.log('editorRect', {
+        'source': source,
+        'composing': '${composing.start}-${composing.end}',
+        'local': localRect.toString(),
+        'global': globalRect.toString(),
+        'localToGlobal': globalViaLocal.toString(),
+      });
+      ImeCursorFixer.reportRect(
+        globalRect,
+        textHeight: textHeight,
+        source: source,
+      );
       return true;
     } catch (e) {
       _recordFailure('光标坐标换算失败: $e');
       return false;
     }
+  }
+
+  /// 按引擎的矩阵乘法规则换算矩形，保证 native 与引擎使用同一坐标
+  Rect _transformRect(List<double> transform, Rect rect) {
+    final double x = transform[0] * rect.left +
+        transform[1] * rect.top +
+        transform[12];
+    final double y = transform[4] * rect.left +
+        transform[5] * rect.top +
+        transform[13];
+    return Rect.fromLTWH(x, y, rect.width, rect.height);
   }
 
   /// 记录读取失败并按间隔输出诊断日志
