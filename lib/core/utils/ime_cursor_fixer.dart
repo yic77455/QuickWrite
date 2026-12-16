@@ -3,11 +3,15 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 
-/// 组合态退格结束后的短暂停顿，避免删空拼音后立刻删正文。
+/// 组合态退格结束后的短暂停顿，避免长按删空拼音后立刻删正文。
 class ImeBackspacePause {
   ImeBackspacePause._();
 
   static const Duration pause = Duration(milliseconds: 350);
+
+  /// 删空后仍视为同一次长按的最大间隔
+  static const Duration _holdGap = Duration(milliseconds: 100);
+
   static final Map<FocusNode, _ImeBackspaceState> _states =
       <FocusNode, _ImeBackspaceState>{};
 
@@ -22,16 +26,32 @@ class ImeBackspacePause {
 
     final _ImeBackspaceState state =
         _states.putIfAbsent(node, _ImeBackspaceState.new);
-    final DateTime now = DateTime.now();
     if (isComposing()) {
       state.backspaceInComposition = true;
       return KeyEventResult.ignored;
     }
 
-    if (state.suppressUntil != null && now.isBefore(state.suppressUntil!)) {
+    final DateTime now = DateTime.now();
+    final DateTime? suppressUntil = state.suppressUntil;
+    if (suppressUntil == null || !now.isBefore(suppressUntil)) {
+      return KeyEventResult.ignored;
+    }
+
+    // 停顿只拦长按的延续：重复事件，或删空后紧接着到达的按下事件
+    // （组字期间按键被引擎丢弃，长按的后续消息会以按下事件形式发出）
+    final DateTime? pauseStart = state.pauseStartedAt;
+    final bool isHold = event is KeyRepeatEvent ||
+        (event is KeyDownEvent &&
+            pauseStart != null &&
+            now.difference(pauseStart) <= _holdGap);
+    if (isHold) {
       return KeyEventResult.handled;
     }
 
+    // 窗口内的新按下视为主动删除，清除停顿
+    if (event is KeyDownEvent) {
+      state.suppressUntil = null;
+    }
     return KeyEventResult.ignored;
   }
 
@@ -52,7 +72,10 @@ class ImeBackspacePause {
       return;
     }
     if (state.wasComposing && textLength <= state.baselineLength) {
-      state.suppressUntil = DateTime.now().add(pause);
+      final DateTime now = DateTime.now();
+      state
+        ..suppressUntil = now.add(pause)
+        ..pauseStartedAt = now;
     }
     state
       ..wasComposing = false
@@ -67,6 +90,7 @@ class _ImeBackspaceState {
   bool backspaceInComposition = false;
   int baselineLength = 0;
   DateTime? suppressUntil;
+  DateTime? pauseStartedAt;
 }
 
 /// 核心工具类：上报真实光标矩形，修正 IME 候选框不跟随光标的问题
