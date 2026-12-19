@@ -1283,7 +1283,13 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
   ///
   /// [preferredDx] 为纵向移动期间保持的横向像素坐标，为空时按当前光标横坐标计算。
   CodeLinePosition? getUpPosition(CodeLinePosition position, {double? preferredDx}) {
-    final CodeLineRenderParagraph? paragraph = findDisplayParagraphByLineIndex(position.index);
+    // 光标段落可能已移出可见构建区，按排版宽度临时构建以继续按视觉行移动
+    final double? width = _lineTopsWidth > 0 ? _lineTopsWidth : null;
+    final IParagraph? paragraph =
+        findDisplayParagraphByLineIndex(position.index)?.paragraph ??
+        (position.index >= 0 && position.index < _codes.length
+            ? _buildParagraph(position.index, width)
+            : null);
     if (paragraph == null) {
       return null;
     }
@@ -1293,13 +1299,16 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
     }
     final double dx = preferredDx ?? offset.dx;
     if (offset.dy > 0) {
-      return paragraph.getPosition(Offset(dx, offset.dy - paragraph.preferredLineHeight));
+      return CodeLinePosition.from(
+        index: position.index,
+        position: paragraph.getPosition(Offset(dx, offset.dy - paragraph.preferredLineHeight))
+      );
     }
     // The up position is not in this code line
     IParagraph? upParagraph = findDisplayParagraphByLineIndex(position.index - 1)?.paragraph;
     if (upParagraph == null) {
       if (position.index > 0) {
-        upParagraph = _buildParagraph(position.index - 1);
+        upParagraph = _buildParagraph(position.index - 1, width);
       } else {
         return null;
       }
@@ -1314,7 +1323,13 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
   ///
   /// [preferredDx] 为纵向移动期间保持的横向像素坐标，为空时按当前光标横坐标计算。
   CodeLinePosition? getDownPosition(CodeLinePosition position, {double? preferredDx}) {
-    final CodeLineRenderParagraph? paragraph = findDisplayParagraphByLineIndex(position.index);
+    // 光标段落可能已移出可见构建区，按排版宽度临时构建以继续按视觉行移动
+    final double? width = _lineTopsWidth > 0 ? _lineTopsWidth : null;
+    final IParagraph? paragraph =
+        findDisplayParagraphByLineIndex(position.index)?.paragraph ??
+        (position.index >= 0 && position.index < _codes.length
+            ? _buildParagraph(position.index, width)
+            : null);
     if (paragraph == null) {
       return null;
     }
@@ -1324,13 +1339,16 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
     }
     final double dx = preferredDx ?? offset.dx;
     if (offset.dy < paragraph.height - paragraph.preferredLineHeight) {
-      return paragraph.getPosition(Offset(dx, offset.dy + paragraph.preferredLineHeight));
+      return CodeLinePosition.from(
+        index: position.index,
+        position: paragraph.getPosition(Offset(dx, offset.dy + paragraph.preferredLineHeight))
+      );
     }
     // The up position is not in this code line
     IParagraph? downParagraph = findDisplayParagraphByLineIndex(position.index + 1)?.paragraph;
     if (downParagraph == null) {
       if (position.index < _codes.length - 1) {
-        downParagraph = _buildParagraph(position.index + 1);
+        downParagraph = _buildParagraph(position.index + 1, width);
       } else {
         return null;
       }

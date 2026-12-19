@@ -298,7 +298,26 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
   Widget build(BuildContext context) {
     // 移动端采用编辑区全屏 + 左右抽屉的布局
     if (PlatformCapabilities.isMobile) {
-      return _buildMobileLayout(context);
+      // 移动端连接物理键盘后工作台级快捷键同样可用。
+      // 全屏快捷键依赖原生窗口能力，移动端无对应实现，故仅注册全文搜索。
+      return CallbackShortcuts(
+        bindings: {
+          // 全文搜索：Windows/Linux 用 Ctrl+Shift+F，macOS 用 Command+Shift+F
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            control: true,
+            shift: true,
+            includeRepeats: false,
+          ): _openGlobalSearch,
+          const SingleActivator(
+            LogicalKeyboardKey.keyF,
+            meta: true,
+            shift: true,
+            includeRepeats: false,
+          ): _openGlobalSearch,
+        },
+        child: _buildMobileLayout(context),
+      );
     }
 
     final bool isEditorFullscreen = context.select<WorkspaceProvider, bool>(
