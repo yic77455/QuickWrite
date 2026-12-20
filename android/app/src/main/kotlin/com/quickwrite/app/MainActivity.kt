@@ -384,13 +384,20 @@ class MainActivity : FlutterActivity() {
         if (text.isNullOrEmpty() && html.isNullOrEmpty()) return false
 
         return try {
+            val plainText = text ?: ""
             val clip = if (!html.isNullOrEmpty()) {
-                ClipData.newHtmlText("quick_write", text ?: "", html)
+                ClipData.newHtmlText("quick_write", plainText, html)
             } else {
-                ClipData.newPlainText("quick_write", text)
+                ClipData.newPlainText("quick_write", plainText)
             }
             clipboardManager().setPrimaryClip(clip)
-            true
+
+            // 读回校验：定制系统可能丢弃仅含 text/html 的 ClipData，确认纯文本仍可读取
+            val readBack = clipboardManager().primaryClip ?: return false
+            (0 until readBack.itemCount).any { i ->
+                val item = readBack.getItemAt(i)
+                item.text?.toString() == plainText || item.coerceToText(this).toString() == plainText
+            }
         } catch (e: Exception) {
             false
         }
