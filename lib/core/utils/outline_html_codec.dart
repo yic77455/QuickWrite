@@ -445,7 +445,7 @@ class _HtmlOutlineParser {
 
     final dynamic background = style['backgroundColor'] ?? style['background'];
     if (background is String) {
-      final Color? parsed = _parseCssColor(background);
+      final Color? parsed = _parseBackgroundCssColor(background);
       if (parsed != null) flags = flags.copyWith(backgroundColor: parsed);
     }
     return flags;
@@ -584,7 +584,7 @@ class _HtmlOutlineParser {
       ]);
       if (backgroundName != null) {
         final Color? color = _colorFromName(backgroundName);
-        if (color != null) {
+        if (color != null && !_isOpaqueWhite(color)) {
           flags = flags.copyWith(backgroundColor: color);
         }
       }
@@ -643,7 +643,7 @@ class _HtmlOutlineParser {
           break;
         case 'background-color':
         case 'background':
-          final color = _parseCssColor(value);
+          final color = _parseBackgroundCssColor(value);
           if (color != null) flags = flags.copyWith(backgroundColor: color);
           break;
       }
@@ -685,6 +685,19 @@ class _HtmlOutlineParser {
     if (color != null && _isDefaultBlack(color)) return null;
     return color;
   }
+
+  /// 解析字底色：完全不透明的白色视为无字底色，避免网页复制带入白底
+  ///
+  /// 白色字底在浅色主题下等于没有字底，粘贴时丢弃更符合预期。
+  static Color? _parseBackgroundCssColor(String raw) {
+    final color = _parseCssColor(raw);
+    if (color != null && _isOpaqueWhite(color)) return null;
+    return color;
+  }
+
+  /// 判断是否为完全不透明的纯白
+  static bool _isOpaqueWhite(Color color) =>
+      color.a == 255 && color.r == 255 && color.g == 255 && color.b == 255;
 
   /// 判断颜色是否为纯黑（视为默认文字色）
   static bool _isDefaultBlack(Color color) =>
