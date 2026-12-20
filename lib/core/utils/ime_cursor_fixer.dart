@@ -93,6 +93,26 @@ class _ImeBackspaceState {
   DateTime? pauseStartedAt;
 }
 
+/// 组字态屏蔽会改写正文的快捷键，避免拼音被撤销后候选框仍在导致上屏错位。
+class ImeCompositionShortcutGuard {
+  ImeCompositionShortcutGuard._();
+
+  /// 组字态下命中撤销/恢复/剪切/粘贴快捷键时返回 true，调用方应消费该事件。
+  static bool shouldBlock(KeyEvent event, {required bool Function() isComposing}) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    final LogicalKeyboardKey key = event.logicalKey;
+    if (key != LogicalKeyboardKey.keyZ &&
+        key != LogicalKeyboardKey.keyY &&
+        key != LogicalKeyboardKey.keyX &&
+        key != LogicalKeyboardKey.keyV) {
+      return false;
+    }
+    if (!isComposing()) return false;
+    return HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+  }
+}
+
 /// 核心工具类：上报真实光标矩形，修正 IME 候选框不跟随光标的问题
 ///
 /// Windows：通过 MethodChannel 把坐标送到原生层，由 Win32 消息钩子覆盖引擎错误坐标；

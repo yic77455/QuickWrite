@@ -451,16 +451,23 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     }
   }
 
+  /// 当前正文是否处于拼音组字态
+  bool get _inComposition {
+    final TextRange composing = widget.controller.composing;
+    return composing.isValid && !composing.isCollapsed;
+  }
+
   void _bindImeBackspacePause() {
     _previousEditorKeyEventCallback = _focusNode.onKeyEvent;
     _focusNode.onKeyEvent = (FocusNode node, KeyEvent event) {
+      // 组字态吞掉撤销/恢复等快捷键，防止拼音被撤销而候选框残留导致上屏错位
+      if (ImeCompositionShortcutGuard.shouldBlock(event, isComposing: () => _inComposition)) {
+        return KeyEventResult.handled;
+      }
       final KeyEventResult result = ImeBackspacePause.handle(
         node,
         event,
-        isComposing: () {
-          final TextRange composing = widget.controller.composing;
-          return composing.isValid && !composing.isCollapsed;
-        },
+        isComposing: () => _inComposition,
       );
       if (result == KeyEventResult.handled) return result;
       return _previousEditorKeyEventCallback?.call(node, event) ??
@@ -1335,6 +1342,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
 
   /// 撤销
   void undo() {
+    if (_inComposition) return; // 组字态屏蔽，避免拼音被撤销后候选框残留导致上屏错位
     if (widget.readOnly || !widget.controller.canUndo) return;
     _runEdit(NovelEditType.undo, widget.controller.undo);
     widget.controller.makeCursorCenterIfInvisible();
@@ -1342,6 +1350,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
 
   /// 重做
   void redo() {
+    if (_inComposition) return; // 组字态屏蔽，避免拼音被撤销后候选框残留导致上屏错位
     if (widget.readOnly || !widget.controller.canRedo) return;
     _runEdit(NovelEditType.redo, widget.controller.redo);
     widget.controller.makeCursorCenterIfInvisible();
