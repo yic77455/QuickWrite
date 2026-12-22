@@ -13,6 +13,9 @@ import 'package:quick_write/shared/dialogs/new_book_dialog.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'workspace_opener.dart';
 
+/// 书架卡片封面与书名的间距
+const double bookCoverTitleGap = 16;
+
 /// 带悬停动画的小封面组件
 /// 
 /// 用于右侧网格中的书籍卡片，悬停时有放大和阴影效果
@@ -283,7 +286,7 @@ class _HoverBookItemState extends State<HoverBookItem> {
 
     // 书名区域（只有文字部分有交互，共享悬停状态）
     // 按卡片高度预留书名空间，避免长书名把 Column 撑出边界
-    final titleHeight = (widget.height - widget.width * 4 / 3 - 12)
+    final titleHeight = (widget.height - widget.width * 4 / 3 - bookCoverTitleGap)
         .clamp(0.0, double.infinity)
         .toDouble();
     final fontSize = context.titleMedium?.fontSize ?? 14;
@@ -291,7 +294,9 @@ class _HoverBookItemState extends State<HoverBookItem> {
     final titleArea = SizedBox(
       height: titleHeight,
       child: ClipRect(
-        child: Center(
+        // 顶部对齐，保证单行与双行书名距离封面一致
+        child: Align(
+          alignment: Alignment.topCenter,
           child: ContextMenu(
             menuItems: menuItems,
             enableMobileLongPress: false,
@@ -343,7 +348,7 @@ class _HoverBookItemState extends State<HoverBookItem> {
             // 封面：按照 4 : 3 (高:宽) 比例
             coverArea,
 
-            const SizedBox(height: 12),
+            const SizedBox(height: bookCoverTitleGap),
 
             // 书名：只有文字部分有交互
             titleArea,

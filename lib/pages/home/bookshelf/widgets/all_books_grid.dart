@@ -727,7 +727,7 @@ class _BookGridMetrics {
   static const double _desktopTitleAreaHeight = 46;
   // 桌面端卡片高度
   static const double _desktopItemHeight =
-      _desktopItemWidth * 4 / 3 + 12 + _desktopTitleAreaHeight;
+      _desktopItemWidth * 4 / 3 + bookCoverTitleGap + _desktopTitleAreaHeight;
   // 桌面端列间距
   static const double _desktopItemGap = 24;
   // 桌面端网格单行高度
@@ -754,7 +754,7 @@ class _BookGridMetrics {
           (availableWidth - _mobileCrossAxisSpacing * (crossAxisCount - 1)) /
           crossAxisCount;
       // 封面按 3:4 比例，再叠加信息区间距与书名区域高度
-      final itemHeight = itemWidth * 4 / 3 + 12 + _mobileTitleAreaHeight;
+      final itemHeight = itemWidth * 4 / 3 + bookCoverTitleGap + _mobileTitleAreaHeight;
 
       return _BookGridMetrics(
         crossAxisCount: crossAxisCount,
