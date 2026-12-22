@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
@@ -196,8 +197,11 @@ class _EditorContainerState extends State<EditorContainer> {
           }
         }
       } else if (tab.type == EditorTabType.settings) {
-        // 从文件系统读取设定项内容
-        final item = _findSettingItemByUuid(provider.settingItems, tab.id);
+        // 从文件系统读取设定项/笔记内容
+        final item = _findSettingItemByUuid(
+          tab.isNote ? provider.noteItems : provider.settingItems,
+          tab.id,
+        );
         if (item != null) {
           content = await provider.readSettingItemContent(item);
         }
@@ -563,6 +567,7 @@ class _EditorContainerState extends State<EditorContainer> {
             key: tab.editorKey,
             filePath: graphFilePath,
             title: tab.title,
+            isNote: tab.isNote,
             onContentChanged: () {
               // 编辑后退出预览态
               if (tab.isPreview) {
@@ -574,7 +579,7 @@ class _EditorContainerState extends State<EditorContainer> {
               }
               // 卡片文本或注释变化后刷新查找匹配
               provider.refreshFindIfVisible();
-              provider.triggerAutoSave();
+              provider.triggerAutoSave(recordActivity: !tab.isNote);
             },
             // 图谱载入完成后刷新查找结果，并通知等待内容就绪的调用方（如全文搜索跳转）
             onContentLoaded: () {
@@ -589,14 +594,15 @@ class _EditorContainerState extends State<EditorContainer> {
           );
         }
 
-        // 设定项标签页使用大纲编辑器
+        // 设定项/笔记标签页使用大纲编辑器
         if (tab.type == EditorTabType.settings) {
           return OutlineEditor(
             key: tab.editorKey,
             colorScheme: colorScheme,
             filePath: provider.getTabFilePath(tab),
-            // 书籍与设定项标识用于读写上次编辑节点缓存
-            bookUuid: provider.currentBook?.uuid,
+            isNote: tab.isNote,
+            // 书籍与设定项标识用于读写上次编辑节点缓存（笔记使用保留标识）
+            bookUuid: tab.isNote ? GlobalConstants.notesBookUuid : provider.currentBook?.uuid,
             settingItemUuid: tab.id,
             // 大纲标题取自标签页标题，编辑后随保存同步重命名大纲文件
             title: tab.title,
@@ -615,7 +621,9 @@ class _EditorContainerState extends State<EditorContainer> {
               }
               // 触发自动保存（不含设定字数时，设定编辑不参与码字时长计时）
               provider.triggerAutoSave(
-                recordActivity: provider.sessionTracker?.includeSettingWords ?? true,
+                recordActivity: tab.isNote
+                    ? false
+                    : (provider.sessionTracker?.includeSettingWords ?? true),
               );
             },
             // 查找替换栏可见时为编辑器预留顶边距，避免内容被遮挡
@@ -628,8 +636,8 @@ class _EditorContainerState extends State<EditorContainer> {
             restoreLastEditPosition: tab.restoreLastEditPosition,
             // 标记是否为当前激活的标签页，非激活标签页恢复定位后不抢占键盘焦点
             isActive: index == provider.currentTabIndex,
-            // 关键词服务用于读写节点关键词并同步书籍级索引
-            keywordService: provider.outlineKeywordService,
+            // 关键词服务用于读写节点关键词并同步书籍级索引；笔记不提供关键词绑定
+            keywordService: tab.isNote ? null : provider.outlineKeywordService,
             // 视图模式变化后刷新顶部工具栏的功能按钮
             onViewModeChanged: (_) => provider.notifyOutlineViewModeChanged(),
             // 大纲内容异步加载完成后，若查找替换栏处于打开状态则刷新查找结果，
@@ -638,7 +646,7 @@ class _EditorContainerState extends State<EditorContainer> {
               // 以加载完成时的字数为码字统计基线，加载前的字数不计入码字
               tab.sessionBaselineWordCount = tab.wordCount;
               tab.recordedSessionWords = 0;
-              tab.sessionBaselineInitialized = true;
+              tab.sessionBaselineInitialized = !tab.isNote;
               provider.refreshFindIfVisible(resetIndex: true);
               provider.notifyTabContentLoaded(tab.id);
             },
@@ -654,11 +662,13 @@ class _EditorContainerState extends State<EditorContainer> {
               }
               // 文本或节点结构变化后重新计算查找匹配，使高亮始终基于当前文本
               provider.refreshFindIfVisible();
-              // 内容变化计入码字统计（关闭设定字数时只同步基线）
-              _recordSettingWordsChange(tab, provider);
+              // 内容变化计入码字统计（笔记不计入）
+              if (!tab.isNote) _recordSettingWordsChange(tab, provider);
               // 触发自动保存（不含设定字数时，设定编辑不参与码字时长计时）
               provider.triggerAutoSave(
-                recordActivity: provider.sessionTracker?.includeSettingWords ?? true,
+                recordActivity: tab.isNote
+                    ? false
+                    : (provider.sessionTracker?.includeSettingWords ?? true),
               );
             },
             onSave: () => provider.saveCurrentTab(),

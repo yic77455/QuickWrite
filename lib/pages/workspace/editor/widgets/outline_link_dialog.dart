@@ -23,6 +23,7 @@ class OutlineLinkDialog {
     required GraphNodeReader readSettingGraphNodes,
     required String Function(String volumeUuid) volumeNameOf,
     required String Function(String groupUuid) groupNameOf,
+    String outlineLabel = '设定',
   }) async {
     final FilePositionPick? pick = await FilePositionPickerDialog.show(
       context: context,
@@ -41,6 +42,7 @@ class OutlineLinkDialog {
       volumeNameOf: volumeNameOf,
       groupNameOf: groupNameOf,
       includeWholeFile: false,
+      outlineLabel: outlineLabel,
     );
     if (pick == null) return null;
 

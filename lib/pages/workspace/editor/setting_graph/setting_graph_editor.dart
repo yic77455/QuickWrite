@@ -49,6 +49,7 @@ class SettingGraphEditor extends StatefulWidget {
     super.key,
     required this.filePath,
     required this.title,
+    this.isNote = false,
     this.onContentChanged,
     this.onContentLoaded,
     this.onNodeCountChanged,
@@ -60,6 +61,9 @@ class SettingGraphEditor extends StatefulWidget {
 
   /// 图谱名称（标签页标题）
   final String title;
+
+  /// 是否为全局笔记图谱（引入内容与来源跳转仅作用于笔记作用域）
+  final bool isNote;
 
   /// 图谱内容变化回调
   final VoidCallback? onContentChanged;
@@ -1098,6 +1102,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final SettingGraphImportResult? result = await showSettingGraphImportDialog(
       context: context,
       provider: provider,
+      isNote: widget.isNote,
     );
     if (result == null || !mounted) return;
 
@@ -1152,7 +1157,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     SettingGraphImportResult result,
   ) async {
     final WorkspaceProvider provider = context.read<WorkspaceProvider>();
-    final item = provider.settingItems
+    final item = (widget.isNote ? provider.noteItems : provider.settingItems)
         .where((item) => item.uuid == result.sourceId)
         .firstOrNull;
     if (item == null) return null;
@@ -1340,7 +1345,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         continue;
       }
       final String sourceId = settingGraphNodeSourceId(node);
-      final item = provider.settingItems
+      final item = (widget.isNote ? provider.noteItems : provider.settingItems)
           .where((item) => item.uuid == sourceId)
           .firstOrNull;
       if (item == null) continue;
@@ -1403,6 +1408,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
           : settingGraphNodeTitle(node),
       paragraphIndex: settingGraphNodeSourceParagraphIndex(node),
       paragraphCount: settingGraphNodeSourceParagraphCount(node),
+      isNote: widget.isNote,
     );
     if (!mounted || found) return;
     SnackBarService.show(context, '找不到对应的来源内容');

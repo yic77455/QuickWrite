@@ -949,11 +949,12 @@ class _MobileOutlineToolbarState extends State<MobileOutlineToolbar> with Widget
       context,
       MobileToolbarList(
         children: [
-          _buildActionButton(
-            icon: Icons.sell_outlined,
-            tooltip: '添加关键词',
-            onPressed: state.showKeywordCardForActiveNode,
-          ),
+          if (state.supportsKeywords)
+            _buildActionButton(
+              icon: Icons.sell_outlined,
+              tooltip: '添加关键词',
+              onPressed: state.showKeywordCardForActiveNode,
+            ),
           _buildActionButton(
             icon: Icons.link,
             tooltip: '关联',

@@ -972,9 +972,15 @@ class BookExportService {
         );
       }
 
-      // 获取书籍文件夹路径
-      final worksPath = await AppPaths.instance.getBooksPath();
-      final bookFolderPath = '$worksPath${Platform.pathSeparator}$bookTitle';
+      // 获取设定文件所在根目录（全局笔记使用笔记目录，其余使用书籍文件夹）
+      final bool isNotes = settingItems.first.bookUuid == GlobalConstants.notesBookUuid;
+      final String bookFolderPath;
+      if (isNotes) {
+        bookFolderPath = AppPaths.instance.notesPath;
+      } else {
+        final worksPath = await AppPaths.instance.getBooksPath();
+        bookFolderPath = '$worksPath${Platform.pathSeparator}$bookTitle';
+      }
 
       final extension = format == ExportFormat.txt ? '.txt' : '.docx';
 

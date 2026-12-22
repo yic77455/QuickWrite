@@ -91,9 +91,10 @@ class _HistoryPanelState extends State<HistoryPanel> {
   /// 构建章节信息栏
   Widget _buildChapterInfo(BuildContext context, EditorTab? tab, ColorScheme colorScheme) {
     final isChapter = tab != null && tab.type == EditorTabType.chapter;
-    final isSetting = tab != null && tab.type == EditorTabType.settings;
+    final isSetting = tab != null && tab.type == EditorTabType.settings && !tab.isNote;
+    final isNoteTab = tab != null && tab.isNote;
     final isBackupPreview = tab != null && tab.type == EditorTabType.backupPreview;
-    final hasContent = isChapter || isSetting || isBackupPreview;
+    final hasContent = isChapter || isSetting || isNoteTab || isBackupPreview;
 
     // 备份预览标签页显示原始标题
     String displayTitle;
@@ -147,8 +148,9 @@ class _HistoryPanelState extends State<HistoryPanel> {
 
   /// 构建备份列表区域
   Widget _buildBackupList(BuildContext context, EditorTab? tab, ColorScheme colorScheme) {
-    // 仅章节、大纲和备份预览标签页显示备份列表
+    // 仅章节、大纲和备份预览标签页显示备份列表（笔记不参与作品历史版本）
     final isValidTab = tab != null &&
+        !tab.isNote &&
         (tab.type == EditorTabType.chapter ||
          tab.type == EditorTabType.settings ||
          tab.type == EditorTabType.backupPreview);
@@ -331,7 +333,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
     final tab = provider.currentTab;
     final book = provider.currentBook;
 
-    if (tab == null || book == null) {
+    if (tab == null || book == null || tab.isNote) {
       if (mounted) {
         setState(() {
           _backups = [];

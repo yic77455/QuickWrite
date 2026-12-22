@@ -108,6 +108,12 @@ class FilePositionPickerDialog extends StatefulWidget {
   /// 是否隐藏空节点（引入内容时不需要空节点）
   final bool hideEmptyNodes;
 
+  /// 大纲类型标签（设定或笔记）
+  final String outlineLabel;
+
+  /// 图谱类型标签
+  final String graphLabel;
+
   const FilePositionPickerDialog({
     super.key,
     required this.chapters,
@@ -119,6 +125,8 @@ class FilePositionPickerDialog extends StatefulWidget {
     required this.groupNameOf,
     required this.includeWholeFile,
     this.hideEmptyNodes = false,
+    this.outlineLabel = '设定',
+    this.graphLabel = '图谱',
   });
 
   /// 弹出选择器，取消时返回 null
@@ -136,6 +144,8 @@ class FilePositionPickerDialog extends StatefulWidget {
     required bool includeWholeFile,
     bool hideEmptyNodes = false,
     String? subtitle,
+    String outlineLabel = '设定',
+    String graphLabel = '图谱',
   }) {
     return showDialogBase<FilePositionPick>(
       context: context,
@@ -155,6 +165,8 @@ class FilePositionPickerDialog extends StatefulWidget {
         groupNameOf: groupNameOf,
         includeWholeFile: includeWholeFile,
         hideEmptyNodes: hideEmptyNodes,
+        outlineLabel: outlineLabel,
+        graphLabel: graphLabel,
       ),
     );
   }
@@ -285,16 +297,18 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
         const SizedBox(height: 10),
         Row(
           children: [
-            _buildModeChip(
-              type: FilePickType.chapter,
-              label: '正文',
-              icon: Icons.article_outlined,
-              colorScheme: colorScheme,
-            ),
-            const SizedBox(width: 8),
+            if (widget.chapters.isNotEmpty) ...[
+              _buildModeChip(
+                type: FilePickType.chapter,
+                label: '正文',
+                icon: Icons.article_outlined,
+                colorScheme: colorScheme,
+              ),
+              const SizedBox(width: 8),
+            ],
             _buildModeChip(
               type: FilePickType.outline,
-              label: '设定',
+              label: widget.outlineLabel,
               icon: Icons.account_tree_outlined,
               colorScheme: colorScheme,
             ),
@@ -302,7 +316,7 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
               const SizedBox(width: 8),
               _buildModeChip(
                 type: FilePickType.graph,
-                label: '图谱',
+                label: widget.graphLabel,
                 icon: MaterialIcons.scatter_plot,
                 colorScheme: colorScheme,
               ),
@@ -750,7 +764,7 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
               type: FilePickType.graph,
               uuid: item.uuid,
               title: item.title,
-              subtitle: _groupSubtitle('图谱', item),
+              subtitle: _groupSubtitle(widget.graphLabel, item),
               settingItem: item,
             ),
       ];

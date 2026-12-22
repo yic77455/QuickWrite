@@ -23,6 +23,12 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// 当前书籍的设定项列表
   List<SettingItemModel> _settingItems = [];
 
+  /// 全局笔记分组列表（bookUuid 固定为保留值，不属于任何作品）
+  List<SettingGroupModel> _noteGroups = [];
+
+  /// 全局笔记项列表（bookUuid 固定为保留值，不属于任何作品）
+  List<SettingItemModel> _noteItems = [];
+
   /// 获取当前书籍
   BookModel? get currentBook => _currentBook;
 
@@ -40,6 +46,29 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 获取设定项列表
   List<SettingItemModel> get settingItems => List.unmodifiable(_settingItems);
+
+  /// 获取全局笔记分组列表
+  List<SettingGroupModel> get noteGroups => List.unmodifiable(_noteGroups);
+
+  /// 获取全局笔记项列表
+  List<SettingItemModel> get noteItems => List.unmodifiable(_noteItems);
+
+  /// 按作用域获取设定分组列表
+  List<SettingGroupModel> settingGroupsOf(bool isNote) =>
+      List.unmodifiable(isNote ? _noteGroups : _settingGroups);
+
+  /// 按作用域获取设定项列表
+  List<SettingItemModel> settingItemsOf(bool isNote) =>
+      List.unmodifiable(isNote ? _noteItems : _settingItems);
+
+  /// 按作用域获取可变分组列表
+  List<SettingGroupModel> _groupsFor(bool isNote) => isNote ? _noteGroups : _settingGroups;
+
+  /// 按作用域获取可变设定项列表
+  List<SettingItemModel> _itemsFor(bool isNote) => isNote ? _noteItems : _settingItems;
+
+  /// 按作用域获取设定项所属标识
+  String _bookUuidFor(bool isNote) => isNote ? GlobalConstants.notesBookUuid : _currentBook!.uuid;
 
   // ================= 数据加载 =================
 
@@ -87,6 +116,49 @@ mixin BookDataMixin on WorkspaceStateBase {
         .findAll();
   }
 
+  /// 加载全局笔记分组列表
+  Future<void> _loadNoteGroups() async {
+    _noteGroups = await _isar.settingGroupModels
+        .where()
+        .bookUuidEqualTo(GlobalConstants.notesBookUuid)
+        .sortByOrderIndex()
+        .findAll();
+  }
+
+  /// 加载全局笔记项列表
+  Future<void> _loadNoteItems() async {
+    _noteItems = await _isar.settingItemModels
+        .where()
+        .bookUuidEqualTo(GlobalConstants.notesBookUuid)
+        .sortByOrderIndex()
+        .findAll();
+  }
+
+  /// 按作用域重新加载设定分组
+  Future<void> _reloadSettingGroups(bool isNote) async {
+    if (isNote) {
+      await _loadNoteGroups();
+    } else {
+      await _loadSettingGroups();
+    }
+  }
+
+  /// 按作用域重新加载设定项
+  Future<void> _reloadSettingItems(bool isNote) async {
+    if (isNote) {
+      await _loadNoteItems();
+    } else {
+      await _loadSettingItems();
+    }
+  }
+
+  /// 全局笔记根目录路径（内部含 settings 子目录，与书籍文件夹结构一致）
+  String get notesFolderPath => AppPaths.instance.notesPath;
+
+  /// 按作用域获取 settings 目录路径
+  String _settingsDirOf(bool isNote) =>
+      '${isNote ? notesFolderPath : bookFolderPath}${Platform.pathSeparator}settings';
+
   // ================= 路径辅助 =================
 
   /// 获取书籍文件夹路径
@@ -103,6 +175,10 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 获取设定项文件的完整路径
   String getSettingItemFilePath(SettingItemModel item) {
+    if (item.bookUuid == GlobalConstants.notesBookUuid) {
+      final relativePath = relativePathToPlatform(item.filePath);
+      return '$notesFolderPath${Platform.pathSeparator}settings${Platform.pathSeparator}$relativePath';
+    }
     if (_currentBook == null) return '';
     return _bookFolderService.settingItemFilePath(_currentBook!, item);
   }
@@ -122,7 +198,8 @@ mixin BookDataMixin on WorkspaceStateBase {
       case EditorTabType.settings:
       case EditorTabType.settingGraph:
         try {
-          final item = _settingItems.firstWhere((i) => i.uuid == tab.id);
+          final item = (tab.isNote ? _noteItems : _settingItems)
+              .firstWhere((i) => i.uuid == tab.id);
           return getSettingItemFilePath(item);
         } catch (_) {
           return null;
@@ -1346,30 +1423,34 @@ mixin BookDataMixin on WorkspaceStateBase {
   // ================= 设定数据操作 =================
 
   /// 根据分组 UUID 获取分组名称
-  String getSettingGroupName(String groupUuid) {
+  String getSettingGroupName(String groupUuid, {bool isNote = false}) {
     if (groupUuid.isEmpty) return '';
-    final group = _settingGroups.where((g) => g.uuid == groupUuid).firstOrNull;
+    final group = _groupsFor(isNote).where((g) => g.uuid == groupUuid).firstOrNull;
     return group?.name ?? '';
   }
 
   /// 当前设定分组树
   SettingGroupTree get settingGroupTree => SettingGroupTree(_settingGroups);
 
+  /// 按作用域获取设定分组树
+  SettingGroupTree settingGroupTreeOf(bool isNote) => SettingGroupTree(_groupsFor(isNote));
+
   /// 获取分组从顶层到当前分组的名称路径
-  List<String> getSettingGroupPathNames(String groupUuid) {
+  List<String> getSettingGroupPathNames(String groupUuid, {bool isNote = false}) {
     if (groupUuid.isEmpty) return const [];
-    return SettingGroupTree(_settingGroups).pathNamesOf(groupUuid);
+    return SettingGroupTree(_groupsFor(isNote)).pathNamesOf(groupUuid);
   }
 
   /// 获取分组完整路径显示名（如「角色 / 主角」）
-  String getSettingGroupFullName(String groupUuid) {
+  String getSettingGroupFullName(String groupUuid, {bool isNote = false}) {
     if (groupUuid.isEmpty) return '';
-    return SettingGroupTree(_settingGroups).fullNameOf(groupUuid);
+    return SettingGroupTree(_groupsFor(isNote)).fullNameOf(groupUuid);
   }
 
   /// 展开指定分组及其全部祖先分组
-  Future<void> expandSettingGroupAncestors(String groupUuid) async {
-    final tree = SettingGroupTree(_settingGroups);
+  Future<void> expandSettingGroupAncestors(String groupUuid, {bool isNote = false}) async {
+    final groups = _groupsFor(isNote);
+    final tree = SettingGroupTree(groups);
     final path = tree.pathUuidsOf(groupUuid);
     if (path.isEmpty) return;
 
@@ -1422,6 +1503,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// 返回是否保存成功
   Future<bool> saveSettingItemContent(SettingItemModel item, String content) async {
     try {
+      final bool isNote = item.bookUuid == GlobalConstants.notesBookUuid;
       final filePath = getSettingItemFilePath(item);
       final file = File(filePath);
 
@@ -1444,18 +1526,18 @@ mixin BookDataMixin on WorkspaceStateBase {
       await _isar.writeTxn(() async {
         await _isar.settingItemModels.put(item);
 
-        // 更新书籍修改时间
-        if (_currentBook != null) {
+        // 更新书籍修改时间（笔记不属于任何书籍）
+        if (!isNote && _currentBook != null) {
           _currentBook!.updatedAt = DateTime.now();
           await _isar.bookModels.put(_currentBook!);
         }
       });
 
-      // 刷新设定项列表
-      await _loadSettingItems();
+      // 刷新设定项/笔记列表
+      await _reloadSettingItems(isNote);
 
-      // 通知刷新书架
-      _notifyBookshelfRefresh();
+      // 通知刷新书架（笔记不触发）
+      if (!isNote) _notifyBookshelfRefresh();
 
       debugPrint('设定项保存成功: ${item.title}, 字数: $wordCount');
       return true;
@@ -1466,20 +1548,28 @@ mixin BookDataMixin on WorkspaceStateBase {
   }
 
   /// 记录设定图谱已保存并通知云同步
-  Future<void> markSettingGraphSaved(String itemUuid) async {
-    if (_currentBook == null) return;
-    final SettingItemModel? item = _settingItems
+  Future<void> markSettingGraphSaved(String itemUuid, {bool isNote = false}) async {
+    if (!isNote && _currentBook == null) return;
+    final SettingItemModel? item = _itemsFor(isNote)
         .where((i) => i.uuid == itemUuid)
         .firstOrNull;
     if (item == null) return;
 
     item.updatedAt = DateTime.now();
-    _currentBook!.updatedAt = DateTime.now();
+    if (!isNote) {
+      _currentBook!.updatedAt = DateTime.now();
+    }
     await _isar.writeTxn(() async {
       await _isar.settingItemModels.put(item);
-      await _isar.bookModels.put(_currentBook!);
+      if (!isNote) {
+        await _isar.bookModels.put(_currentBook!);
+      }
     });
-    _notifyBookshelfRefresh();
+    if (isNote) {
+      await _loadNoteItems();
+    } else {
+      _notifyBookshelfRefresh();
+    }
   }
 
   /// 新建设定分组
@@ -1489,27 +1579,29 @@ mixin BookDataMixin on WorkspaceStateBase {
   Future<SettingGroupModel?> addSettingGroup({
     required String name,
     String parentUuid = '',
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return null;
+    if (!isNote && _currentBook == null) return null;
     if (name.trim().isEmpty) return null;
 
-    final tree = SettingGroupTree(_settingGroups);
+    final groups = _groupsFor(isNote);
+    final tree = SettingGroupTree(groups);
     if (parentUuid.isNotEmpty && tree.byUuid(parentUuid) == null) {
       parentUuid = '';
     }
 
     // 同级分组不允许重名
-    if (_settingGroups.any((g) => tree.parentUuidOf(g.uuid) == parentUuid && g.name == name)) {
+    if (groups.any((g) => tree.parentUuidOf(g.uuid) == parentUuid && g.name == name)) {
       return null;
     }
 
     // 计算同级排序序号
-    final siblings = _settingGroups.where((g) => tree.parentUuidOf(g.uuid) == parentUuid);
+    final siblings = groups.where((g) => tree.parentUuidOf(g.uuid) == parentUuid);
     final maxOrder = siblings.fold<int>(0, (max, g) => g.orderIndex > max ? g.orderIndex : max);
 
     final group = SettingGroupModel()
       ..uuid = const Uuid().v4()
-      ..bookUuid = _currentBook!.uuid
+      ..bookUuid = _bookUuidFor(isNote)
       ..parentUuid = parentUuid
       ..name = name
       ..orderIndex = maxOrder + 1
@@ -1520,21 +1612,21 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _isar.writeTxn(() async {
       await _isar.settingGroupModels.put(group);
 
-      // 更新书籍修改时间
-      if (_currentBook != null) {
+      // 更新书籍修改时间（笔记不更新书籍）
+      if (!isNote && _currentBook != null) {
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
       }
     });
 
-    await _loadSettingGroups();
+    await _reloadSettingGroups(isNote);
     if (parentUuid.isNotEmpty) {
-      await expandSettingGroupAncestors(parentUuid);
+      await expandSettingGroupAncestors(parentUuid, isNote: isNote);
     }
     notifyListeners();
 
-    // 新建分组已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 新建分组已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
 
     return group;
   }
@@ -1548,26 +1640,29 @@ mixin BookDataMixin on WorkspaceStateBase {
     required String title,
     String groupUuid = '',
     bool isGraph = false,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return null;
+    if (!isNote && _currentBook == null) return null;
+
+    final items = _itemsFor(isNote);
 
     // 检查同一分组下是否已存在同名设定项
-    final existing = _settingItems.where(
+    final existing = items.where(
       (i) => i.title == title && i.groupUuid == groupUuid,
     );
     if (existing.isNotEmpty) return null;
 
     // 计算排序序号
-    final globalMaxOrder = _settingItems.fold<int>(0, (max, i) => i.orderIndex > max ? i.orderIndex : max);
-    final groupItems = _settingItems.where((i) => i.groupUuid == groupUuid).toList();
+    final globalMaxOrder = items.fold<int>(0, (max, i) => i.orderIndex > max ? i.orderIndex : max);
+    final groupItems = items.where((i) => i.groupUuid == groupUuid).toList();
     final groupMaxOrder = groupItems.fold<int>(0, (max, i) => i.groupOrderIndex > max ? i.groupOrderIndex : max);
 
     // 生成文件路径
-    final String filePath = _settingRelativePath(title, groupUuid, isGraph);
+    final String filePath = _settingRelativePath(title, groupUuid, isGraph, isNote: isNote);
 
     final item = SettingItemModel()
       ..uuid = const Uuid().v4()
-      ..bookUuid = _currentBook!.uuid
+      ..bookUuid = _bookUuidFor(isNote)
       ..title = title
       ..groupUuid = groupUuid
       ..orderIndex = globalMaxOrder + 1
@@ -1595,25 +1690,25 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _isar.writeTxn(() async {
       await _isar.settingItemModels.put(item);
 
-      // 更新书籍修改时间
-      if (_currentBook != null) {
+      // 更新书籍修改时间（笔记不更新书籍）
+      if (!isNote && _currentBook != null) {
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
       }
     });
 
-    await _loadSettingItems();
+    await _reloadSettingItems(isNote);
     notifyListeners();
 
-    // 新建设定项已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 新建设定项已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
 
     return item;
   }
 
   /// 按类型与分组生成设定项相对路径（包含分组层级目录）
-  String _settingRelativePath(String title, String groupUuid, bool isGraph) =>
-      _settingRelativePathWithTree(SettingGroupTree(_settingGroups), title, groupUuid, isGraph);
+  String _settingRelativePath(String title, String groupUuid, bool isGraph, {bool isNote = false}) =>
+      _settingRelativePathWithTree(SettingGroupTree(_groupsFor(isNote)), title, groupUuid, isGraph);
 
   /// 使用指定分组树生成设定项相对路径
   String _settingRelativePathWithTree(
@@ -1639,9 +1734,11 @@ mixin BookDataMixin on WorkspaceStateBase {
     required String title,
     String groupUuid = '',
     String? targetItemUuid,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return SettingImportResult.failure('尚未打开书籍');
+    if (!isNote && _currentBook == null) return SettingImportResult.failure('尚未打开书籍');
 
+    final items = _itemsFor(isNote);
     final kind = settingImportKindOf(sourceFilePath);
     if (kind == null) return SettingImportResult.failure('仅支持导入设定或图谱原格式文件');
     final isGraph = kind == SettingImportKind.graph;
@@ -1650,11 +1747,11 @@ mixin BookDataMixin on WorkspaceStateBase {
     String? oldFilePath;
     String? oldRelativePath;
     if (targetItemUuid != null) {
-      item = _settingItems.where((i) => i.uuid == targetItemUuid).firstOrNull;
+      item = items.where((i) => i.uuid == targetItemUuid).firstOrNull;
       if (item == null) return SettingImportResult.failure('目标设定不存在');
       oldFilePath = getSettingItemFilePath(item);
       oldRelativePath = item.filePath;
-      final newRelativePath = _settingRelativePath(title, groupUuid, isGraph);
+      final newRelativePath = _settingRelativePath(title, groupUuid, isGraph, isNote: isNote);
       if (newRelativePath != item.filePath) {
         item
           ..filePath = newRelativePath
@@ -1662,12 +1759,12 @@ mixin BookDataMixin on WorkspaceStateBase {
         await _isar.writeTxn(() async {
           await _isar.settingItemModels.put(item!);
         });
-        await _loadSettingItems();
+        await _reloadSettingItems(isNote);
       }
     } else {
-      final duplicate = _settingItems.any((i) => i.title == title && i.groupUuid == groupUuid);
+      final duplicate = items.any((i) => i.title == title && i.groupUuid == groupUuid);
       if (duplicate) return SettingImportResult.failure('当前分组已存在同名设定');
-      item = await addSettingItem(title: title, groupUuid: groupUuid, isGraph: isGraph);
+      item = await addSettingItem(title: title, groupUuid: groupUuid, isGraph: isGraph, isNote: isNote);
       if (item == null) return SettingImportResult.failure('创建设定项失败');
     }
 
@@ -1689,7 +1786,7 @@ mixin BookDataMixin on WorkspaceStateBase {
           await _isar.settingItemModels.put(item!);
         });
       }
-      await _loadSettingItems();
+      await _reloadSettingItems(isNote);
       notifyListeners();
       return result;
     }
@@ -1699,7 +1796,7 @@ mixin BookDataMixin on WorkspaceStateBase {
       if (await oldFile.exists()) await oldFile.delete();
     }
     if (isGraph) {
-      await markSettingGraphSaved(item.uuid);
+      await markSettingGraphSaved(item.uuid, isNote: isNote);
     } else {
       final content = await File(targetFilePath).readAsString();
       await saveSettingItemContent(item, content);
@@ -1714,19 +1811,21 @@ mixin BookDataMixin on WorkspaceStateBase {
   Future<bool> renameSettingGroup({
     required String groupUuid,
     required String newName,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return false;
+    if (!isNote && _currentBook == null) return false;
     if (newName.trim().isEmpty) return false;
 
-    final group = _settingGroups.where((g) => g.uuid == groupUuid).firstOrNull;
+    final groups = _groupsFor(isNote);
+    final group = groups.where((g) => g.uuid == groupUuid).firstOrNull;
     if (group == null) return false;
     if (group.name == newName) return true;
 
-    final tree = SettingGroupTree(_settingGroups);
+    final tree = SettingGroupTree(groups);
     final parentUuid = tree.parentUuidOf(groupUuid);
 
     // 同级分组不允许重名
-    if (_settingGroups.any(
+    if (groups.any(
       (g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == parentUuid && g.name == newName,
     )) {
       return false;
@@ -1736,7 +1835,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     final ancestorNames = tree.pathNamesOf(groupUuid)..removeLast();
 
     // 重命名分组目录
-    final settingsDir = '$bookFolderPath${Platform.pathSeparator}settings';
+    final settingsDir = _settingsDirOf(isNote);
     final oldDir = Directory(
       [settingsDir, ...ancestorNames.map(_sanitizeFileName), _sanitizeFileName(oldName)]
           .join(Platform.pathSeparator),
@@ -1760,14 +1859,14 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 获取该分组及所有子分组下的设定项
     final subtreeUuids = tree.subtreeUuidsOf(groupUuid).toSet();
-    final groupItems = _settingItems.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
+    final groupItems = _itemsFor(isNote).where((i) => subtreeUuids.contains(i.groupUuid)).toList();
 
     // 更新分组名称
     group.name = newName;
     group.updatedAt = DateTime.now();
 
     // 按新的分组路径更新所有后代设定项的 filePath
-    final newTree = SettingGroupTree(_settingGroups);
+    final newTree = SettingGroupTree(groups);
     for (final item in groupItems) {
       item.updatedAt = DateTime.now();
       item.filePath = _settingRelativePathWithTree(newTree, item.title, item.groupUuid, item.isGraph);
@@ -1781,13 +1880,13 @@ mixin BookDataMixin on WorkspaceStateBase {
       }
     });
 
-    await _loadSettingGroups();
-    await _loadSettingItems();
+    await _reloadSettingGroups(isNote);
+    await _reloadSettingItems(isNote);
 
     notifyListeners();
 
-    // 分组改名已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 分组改名已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
     return true;
   }
 
@@ -1798,15 +1897,17 @@ mixin BookDataMixin on WorkspaceStateBase {
   Future<bool> renameSettingItem({
     required String itemUuid,
     required String newTitle,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return false;
+    if (!isNote && _currentBook == null) return false;
 
-    final item = _settingItems.where((i) => i.uuid == itemUuid).firstOrNull;
+    final items = _itemsFor(isNote);
+    final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
     if (item == null) return false;
     if (item.title == newTitle) return true;
 
     // 检查同一分组下是否已存在同名设定项
-    if (_settingItems.any((i) => i.title == newTitle && i.groupUuid == item.groupUuid && i.uuid != itemUuid)) return false;
+    if (items.any((i) => i.title == newTitle && i.groupUuid == item.groupUuid && i.uuid != itemUuid)) return false;
 
     // 保存旧标题和文件路径，用于后续重命名文件和备份目录
     final oldTitle = item.title;
@@ -1817,7 +1918,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     item.updatedAt = DateTime.now();
 
     // 生成新的文件路径
-    item.filePath = _settingRelativePath(newTitle, item.groupUuid, item.isGraph);
+    item.filePath = _settingRelativePath(newTitle, item.groupUuid, item.isGraph, isNote: isNote);
 
     // 重命名文件
     final newFilePath = getSettingItemFilePath(item);
@@ -1840,66 +1941,61 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 折叠状态与视图模式为本地专用文件，随正文一同迁移
     await _moveSettingViewStateFile(oldFilePath, newFilePath);
 
-    // 重命名备份目录（沿用标题变更后的新目录名）
-    await BackupService.instance.renameSettingBackupDir(
-      bookUuid: _currentBook!.uuid,
-      oldSettingTitle: oldTitle,
-      newSettingTitle: newTitle,
-    );
+    // 重命名备份目录（沿用标题变更后的新目录名；笔记没有备份）
+    if (!isNote) {
+      await BackupService.instance.renameSettingBackupDir(
+        bookUuid: _currentBook!.uuid,
+        oldSettingTitle: oldTitle,
+        newSettingTitle: newTitle,
+      );
+    }
 
     // 更新数据库
     await _isar.writeTxn(() async {
       await _isar.settingItemModels.put(item);
 
-      if (_currentBook != null) {
+      if (!isNote && _currentBook != null) {
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
       }
     });
 
-    await _loadSettingItems();
+    await _reloadSettingItems(isNote);
 
     // 更新已打开标签页的标题及备份计时器中的标题
     final tab = _openedTabs.where((t) => t.id == itemUuid).firstOrNull;
     if (tab != null) {
       tab.title = newTitle;
-      BackupService.instance.updateTabBackupInfo(tabId: itemUuid, chapterTitle: newTitle);
+      if (!isNote) {
+        BackupService.instance.updateTabBackupInfo(tabId: itemUuid, chapterTitle: newTitle);
+      }
     }
 
     notifyListeners();
 
-    // 设定项改名已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 设定项改名已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
     return true;
   }
 
   /// 删除设定分组（同时删除其子分组与其中的设定项）
   /// [groupUuid] 分组 UUID
   /// 返回是否删除成功
-  Future<bool> deleteSettingGroup({required String groupUuid}) async {
-    if (_currentBook == null) return false;
+  Future<bool> deleteSettingGroup({required String groupUuid, bool isNote = false}) async {
+    if (!isNote && _currentBook == null) return false;
 
-    final group = _settingGroups.where((g) => g.uuid == groupUuid).firstOrNull;
+    final groups = _groupsFor(isNote);
+    final group = groups.where((g) => g.uuid == groupUuid).firstOrNull;
     if (group == null) return false;
 
-    final tree = SettingGroupTree(_settingGroups);
+    final tree = SettingGroupTree(groups);
     final groupName = group.name;
     final ancestorNames = tree.pathNamesOf(groupUuid)..removeLast();
     final subtreeUuids = tree.subtreeUuidsOf(groupUuid);
     final subtreeSet = subtreeUuids.toSet();
 
     // 获取该分组及所有子分组下的设定项
-    final groupItems = _settingItems.where((i) => subtreeSet.contains(i.groupUuid)).toList();
-
-    // 将分组及其子分组、设定项整体移入回收站
-    await RecycleItemService.instance.moveSettingGroupToRecycleBin(
-      group: group,
-      subtreeGroups: tree.subtreePreorderOf(groupUuid),
-      items: groupItems,
-      bookTitle: _currentBook!.title,
-      bookFolderPath: bookFolderPath,
-      tree: tree,
-    );
+    final groupItems = _itemsFor(isNote).where((i) => subtreeSet.contains(i.groupUuid)).toList();
 
     if (groupItems.isNotEmpty) {
       // 集中关闭已打开的设定项标签页
@@ -1909,35 +2005,71 @@ mixin BookDataMixin on WorkspaceStateBase {
         }
       }
 
-      // 集中删除设定项备份目录
-      for (final item in groupItems) {
-        await BackupService.instance.deleteSettingBackups(
-          _currentBook!.uuid,
-          item.title,
-        );
-      }
-
-      // 删除所有设定项记录、更新书籍修改时间
-      await _isar.writeTxn(() async {
+      if (isNote) {
+        // 笔记不属于任何作品，直接删除文件与记录（不进入书籍回收站）
         for (final item in groupItems) {
-          await _isar.settingItemModels.delete(item.id);
+          await _deleteNoteItemFilesDirectly(item);
+          await OutlineLastEditCacheService.instance.removeSettingItem(
+            bookUuid: GlobalConstants.notesBookUuid,
+            settingItemUuid: item.uuid,
+          );
+        }
+        await _isar.writeTxn(() async {
+          for (final item in groupItems) {
+            await _isar.settingItemModels.delete(item.id);
+          }
+        });
+      } else {
+        // 将分组及其子分组、设定项整体移入回收站
+        await RecycleItemService.instance.moveSettingGroupToRecycleBin(
+          group: group,
+          subtreeGroups: tree.subtreePreorderOf(groupUuid),
+          items: groupItems,
+          bookTitle: _currentBook!.title,
+          bookFolderPath: bookFolderPath,
+          tree: tree,
+        );
+
+        // 集中删除设定项备份目录
+        for (final item in groupItems) {
+          await BackupService.instance.deleteSettingBackups(
+            _currentBook!.uuid,
+            item.title,
+          );
         }
 
-        _currentBook!.updatedAt = DateTime.now();
-        await _isar.bookModels.put(_currentBook!);
-      });
+        // 删除所有设定项记录、更新书籍修改时间
+        await _isar.writeTxn(() async {
+          for (final item in groupItems) {
+            await _isar.settingItemModels.delete(item.id);
+          }
 
-      // 清理分组内设定项的上次编辑节点缓存
-      for (final item in groupItems) {
-        await OutlineLastEditCacheService.instance.removeSettingItem(
-          bookUuid: _currentBook!.uuid,
-          settingItemUuid: item.uuid,
-        );
+          _currentBook!.updatedAt = DateTime.now();
+          await _isar.bookModels.put(_currentBook!);
+        });
+
+        // 清理分组内设定项的上次编辑节点缓存
+        for (final item in groupItems) {
+          await OutlineLastEditCacheService.instance.removeSettingItem(
+            bookUuid: _currentBook!.uuid,
+            settingItemUuid: item.uuid,
+          );
+        }
       }
+    } else if (!isNote) {
+      // 分组下没有设定项时同样需要将分组移入回收站
+      await RecycleItemService.instance.moveSettingGroupToRecycleBin(
+        group: group,
+        subtreeGroups: tree.subtreePreorderOf(groupUuid),
+        items: const [],
+        bookTitle: _currentBook!.title,
+        bookFolderPath: bookFolderPath,
+        tree: tree,
+      );
     }
 
     // 删除分组目录（包含子分组目录）
-    final settingsDir = '$bookFolderPath${Platform.pathSeparator}settings';
+    final settingsDir = _settingsDirOf(isNote);
     final groupDir = Directory(
       [settingsDir, ...ancestorNames.map(_sanitizeFileName), _sanitizeFileName(groupName)]
           .join(Platform.pathSeparator),
@@ -1951,7 +2083,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
 
     // 从数据库中删除分组及子分组记录
-    final groupsToDelete = _settingGroups.where((g) => subtreeSet.contains(g.uuid)).toList();
+    final groupsToDelete = groups.where((g) => subtreeSet.contains(g.uuid)).toList();
     await _isar.writeTxn(() async {
       for (final g in groupsToDelete) {
         await _isar.settingGroupModels.delete(g.id);
@@ -1959,22 +2091,23 @@ mixin BookDataMixin on WorkspaceStateBase {
     });
 
     // 一次性刷新设定项和分组列表
-    await _loadSettingItems();
-    await _loadSettingGroups();
+    await _reloadSettingItems(isNote);
+    await _reloadSettingGroups(isNote);
 
-    // 通知 UI 刷新并同步书架最近编辑/字数
+    // 通知 UI 刷新并同步书架最近编辑/字数（笔记不触发）
     notifyListeners();
-    _notifyBookshelfRefresh();
+    if (!isNote) _notifyBookshelfRefresh();
     return true;
   }
 
   /// 删除设定项
   /// [itemUuid] 设定项 UUID
   /// 返回是否删除成功
-  Future<bool> deleteSettingItem({required String itemUuid}) async {
-    if (_currentBook == null) return false;
+  Future<bool> deleteSettingItem({required String itemUuid, bool isNote = false}) async {
+    if (!isNote && _currentBook == null) return false;
 
-    final item = _settingItems.where((i) => i.uuid == itemUuid).firstOrNull;
+    final items = _itemsFor(isNote);
+    final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
     if (item == null) return false;
 
     // 保存标题，用于后续删除对应的备份目录
@@ -1986,42 +2119,95 @@ mixin BookDataMixin on WorkspaceStateBase {
       closeTab(itemUuid);
     }
 
-    // 将设定项移入回收站
-    final groupName = getSettingGroupName(item.groupUuid);
-    await RecycleItemService.instance.moveSettingItemToRecycleBin(
-      item: item,
-      bookTitle: _currentBook!.title,
-      groupName: groupName,
-      itemFilePath: getSettingItemFilePath(item),
-    );
+    if (isNote) {
+      // 笔记不属于任何作品，直接删除文件与记录
+      await _deleteNoteItemFilesDirectly(item);
+      await OutlineLastEditCacheService.instance.removeSettingItem(
+        bookUuid: GlobalConstants.notesBookUuid,
+        settingItemUuid: itemUuid,
+      );
+    } else {
+      // 将设定项移入回收站
+      final groupName = getSettingGroupName(item.groupUuid);
+      await RecycleItemService.instance.moveSettingItemToRecycleBin(
+        item: item,
+        bookTitle: _currentBook!.title,
+        groupName: groupName,
+        itemFilePath: getSettingItemFilePath(item),
+      );
 
-    // 删除对应的设定备份目录
-    await BackupService.instance.deleteSettingBackups(_currentBook!.uuid, itemTitle);
+      // 删除对应的设定备份目录
+      await BackupService.instance.deleteSettingBackups(_currentBook!.uuid, itemTitle);
 
-    // 删除设定项的视图状态文件
-    await _deleteSettingViewStateFile(item);
+      // 删除设定项的视图状态文件
+      await _deleteSettingViewStateFile(item);
 
-    // 清理设定项的上次编辑节点缓存
-    await OutlineLastEditCacheService.instance.removeSettingItem(
-      bookUuid: _currentBook!.uuid,
-      settingItemUuid: itemUuid,
-    );
+      // 清理设定项的上次编辑节点缓存
+      await OutlineLastEditCacheService.instance.removeSettingItem(
+        bookUuid: _currentBook!.uuid,
+        settingItemUuid: itemUuid,
+      );
+    }
 
     // 从数据库中删除设定项记录
     await _isar.writeTxn(() async {
       await _isar.settingItemModels.delete(item.id);
 
-      if (_currentBook != null) {
+      if (!isNote && _currentBook != null) {
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
       }
     });
 
-    await _loadSettingItems();
+    await _reloadSettingItems(isNote);
     notifyListeners();
-    // 同步书架最近编辑与字数显示
-    _notifyBookshelfRefresh();
+    // 同步书架最近编辑与字数显示（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
     return true;
+  }
+
+  /// 直接删除笔记项对应的正文、伴生文件、视图状态与引用图片
+  Future<void> _deleteNoteItemFilesDirectly(SettingItemModel item) async {
+    final String filePath = getSettingItemFilePath(item);
+    final Set<String> imageNames = <String>{};
+    try {
+      final File file = File(filePath);
+      if (await file.exists()) {
+        final String content = await file.readAsString();
+        if (item.isGraph) {
+          imageNames.addAll(SettingGraphStore.imageFileNamesOf(content));
+        }
+        await file.delete();
+      }
+      final String? metaPath = BookFolderService.outlineMetaFilePath(filePath);
+      if (metaPath != null) {
+        final File metaFile = File(metaPath);
+        if (await metaFile.exists()) {
+          final String metaContent = await metaFile.readAsString();
+          final RegExp pattern = RegExp(r'"image"\s*:\s*"([^"]+)"');
+          for (final Match match in pattern.allMatches(metaContent)) {
+            final String name = match.group(1) ?? '';
+            if (name.isNotEmpty) imageNames.add(name);
+          }
+          await metaFile.delete();
+        }
+      }
+    } catch (e) {
+      debugPrint('删除笔记文件失败: $e');
+    }
+    await _deleteSettingViewStateFile(item);
+    final String? imageDir = BookFolderService.settingImageDirectory(filePath);
+    if (imageDir == null || imageNames.isEmpty) return;
+    for (final String name in imageNames) {
+      final String safeName = name.split(RegExp(r'[\\/]')).last.trim();
+      if (safeName.isEmpty) continue;
+      try {
+        final File imageFile = File('$imageDir${Platform.pathSeparator}$safeName');
+        if (await imageFile.exists()) await imageFile.delete();
+      } catch (e) {
+        debugPrint('删除笔记图片失败: $e');
+      }
+    }
   }
 
   /// 删除设定项的大纲视图状态文件
@@ -2134,8 +2320,8 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 切换设定分组展开/折叠状态
   /// [groupUuid] 分组 UUID
-  Future<void> toggleSettingGroupExpanded({required String groupUuid}) async {
-    final group = _settingGroups.where((g) => g.uuid == groupUuid).firstOrNull;
+  Future<void> toggleSettingGroupExpanded({required String groupUuid, bool isNote = false}) async {
+    final group = _groupsFor(isNote).where((g) => g.uuid == groupUuid).firstOrNull;
     if (group == null) return;
 
     group.isExpanded = !group.isExpanded;
@@ -2151,11 +2337,16 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// [groupUuid] 分组 UUID，空字符串表示未分组
   /// [oldIndex] 原始位置
   /// [newIndex] 目标位置
-  Future<void> reorderSettingItemsInGroup(String groupUuid, int oldIndex, int newIndex) async {
-    if (_currentBook == null) return;
+  Future<void> reorderSettingItemsInGroup(
+    String groupUuid,
+    int oldIndex,
+    int newIndex, {
+    bool isNote = false,
+  }) async {
+    if (!isNote && _currentBook == null) return;
 
     // 获取该分组下的所有设定项，并按现有的 groupOrderIndex 排序
-    final groupItems = _settingItems
+    final groupItems = _itemsFor(isNote)
         .where((i) => i.groupUuid == groupUuid)
         .toList()
       ..sort((a, b) => a.groupOrderIndex.compareTo(b.groupOrderIndex));
@@ -2180,25 +2371,27 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
 
     // 重建全局 orderIndex 并写入数据库
-    await _rebuildGlobalSettingOrderIndex();
+    await _rebuildGlobalSettingOrderIndex(isNote: isNote);
 
     notifyListeners();
 
-    // 设定项排序已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 设定项排序已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
   }
 
   /// 重建所有设定项的全局 orderIndex
   ///
   /// 按分组树的先序与组内 groupOrderIndex 重新分配全局 orderIndex，
   /// 同时将更新后的设定项数据批量写入数据库。
-  Future<void> _rebuildGlobalSettingOrderIndex() async {
-    final tree = SettingGroupTree(_settingGroups);
+  Future<void> _rebuildGlobalSettingOrderIndex({bool isNote = false}) async {
+    final groups = _groupsFor(isNote);
+    final items = _itemsFor(isNote);
+    final tree = SettingGroupTree(groups);
     final groupUuids = tree.flattenPreorder().map((g) => g.uuid).toSet();
     final itemsByGroup = <String, List<SettingItemModel>>{};
     final ungrouped = <SettingItemModel>[];
 
-    for (final item in _settingItems) {
+    for (final item in items) {
       if (item.groupUuid.isNotEmpty && groupUuids.contains(item.groupUuid)) {
         itemsByGroup.putIfAbsent(item.groupUuid, () => []).add(item);
       } else {
@@ -2218,8 +2411,8 @@ mixin BookDataMixin on WorkspaceStateBase {
       for (final child in tree.childrenOf(groupUuid)) {
         appendGroup(child.uuid);
       }
-      final items = itemsByGroup[groupUuid];
-      if (items != null) newAllItems.addAll(items);
+      final groupItems = itemsByGroup[groupUuid];
+      if (groupItems != null) newAllItems.addAll(groupItems);
     }
 
     for (final root in tree.rootGroups()) {
@@ -2236,7 +2429,11 @@ mixin BookDataMixin on WorkspaceStateBase {
       item.updatedAt = now;
     }
 
-    _settingItems = newAllItems;
+    if (isNote) {
+      _noteItems = newAllItems;
+    } else {
+      _settingItems = newAllItems;
+    }
 
     // 立即通知 UI 更新，避免拖拽完成后因等待数据库写入而产生的闪烁
     notifyListeners();
@@ -2251,11 +2448,17 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// [parentUuid] 父分组 UUID，空字符串表示顶层
   /// [oldIndex] 原索引
   /// [newIndex] 新索引（onReorder 语义：插入到该位置之前）
-  Future<void> reorderSettingGroups(String parentUuid, int oldIndex, int newIndex) async {
-    if (_currentBook == null) return;
+  Future<void> reorderSettingGroups(
+    String parentUuid,
+    int oldIndex,
+    int newIndex, {
+    bool isNote = false,
+  }) async {
+    if (!isNote && _currentBook == null) return;
 
-    final tree = SettingGroupTree(_settingGroups);
-    final siblings = _settingGroups.where((g) => tree.parentUuidOf(g.uuid) == parentUuid).toList()
+    final groups = _groupsFor(isNote);
+    final tree = SettingGroupTree(groups);
+    final siblings = groups.where((g) => tree.parentUuidOf(g.uuid) == parentUuid).toList()
       ..sort((a, b) {
         final result = a.orderIndex.compareTo(b.orderIndex);
         return result != 0 ? result : a.uuid.compareTo(b.uuid);
@@ -2285,12 +2488,12 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _isar.writeTxn(() async {
       await _isar.settingGroupModels.putAll(siblings);
     });
-    await _rebuildGlobalSettingOrderIndex();
+    await _rebuildGlobalSettingOrderIndex(isNote: isNote);
 
     notifyListeners();
 
-    // 分组排序已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 分组排序已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
   }
 
   /// 移动设定分组到指定父分组
@@ -2301,9 +2504,12 @@ mixin BookDataMixin on WorkspaceStateBase {
     required String groupUuid,
     required String newParentUuid,
     int? newIndex,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return false;
-    final tree = SettingGroupTree(_settingGroups);
+    if (!isNote && _currentBook == null) return false;
+    final groups = _groupsFor(isNote);
+    final items = _itemsFor(isNote);
+    final tree = SettingGroupTree(groups);
     final group = tree.byUuid(groupUuid);
     if (group == null) return false;
     if (!tree.canMoveTo(groupUuid, newParentUuid)) return false;
@@ -2312,14 +2518,14 @@ mixin BookDataMixin on WorkspaceStateBase {
     if (oldParentUuid == newParentUuid) return false;
 
     // 目标父分组下不允许重名
-    if (_settingGroups.any(
+    if (groups.any(
       (g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == newParentUuid && g.name == group.name,
     )) {
       return false;
     }
 
     // 移动分组目录
-    final settingsDir = '$bookFolderPath${Platform.pathSeparator}settings';
+    final settingsDir = _settingsDirOf(isNote);
     final oldAncestorNames = tree.pathNamesOf(groupUuid)..removeLast();
     final newAncestorNames = newParentUuid.isEmpty ? const <String>[] : tree.pathNamesOf(newParentUuid);
     final oldDirPath = [
@@ -2354,7 +2560,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
 
     // 重排旧父分组下的同级序号
-    final oldSiblings = _settingGroups
+    final oldSiblings = groups
         .where((g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == oldParentUuid)
         .toList()
       ..sort(compare);
@@ -2364,7 +2570,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
 
     // 重排新父分组下的同级序号并插入
-    final newSiblings = _settingGroups
+    final newSiblings = groups
         .where((g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == newParentUuid)
         .toList()
       ..sort(compare);
@@ -2377,9 +2583,9 @@ mixin BookDataMixin on WorkspaceStateBase {
     group.parentUuid = newParentUuid;
 
     // 后代设定项路径随分组层级变化
-    final newTree = SettingGroupTree(_settingGroups);
+    final newTree = SettingGroupTree(groups);
     final subtreeUuids = newTree.subtreeUuidsOf(groupUuid).toSet();
-    final subtreeItems = _settingItems.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
+    final subtreeItems = items.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
     for (final item in subtreeItems) {
       item.filePath = _settingRelativePathWithTree(newTree, item.title, item.groupUuid, item.isGraph);
       item.updatedAt = now;
@@ -2396,19 +2602,21 @@ mixin BookDataMixin on WorkspaceStateBase {
       if (subtreeItems.isNotEmpty) {
         await _isar.settingItemModels.putAll(subtreeItems);
       }
-      _currentBook!.updatedAt = now;
-      await _isar.bookModels.put(_currentBook!);
+      if (!isNote && _currentBook != null) {
+        _currentBook!.updatedAt = now;
+        await _isar.bookModels.put(_currentBook!);
+      }
     });
 
-    await _loadSettingGroups();
-    await _loadSettingItems();
+    await _reloadSettingGroups(isNote);
+    await _reloadSettingItems(isNote);
     if (newParentUuid.isNotEmpty) {
-      await expandSettingGroupAncestors(newParentUuid);
+      await expandSettingGroupAncestors(newParentUuid, isNote: isNote);
     }
-    await _rebuildGlobalSettingOrderIndex();
+    await _rebuildGlobalSettingOrderIndex(isNote: isNote);
     notifyListeners();
 
-    _notifyBookshelfRefresh();
+    if (!isNote) _notifyBookshelfRefresh();
     return true;
   }
 
@@ -2419,17 +2627,19 @@ mixin BookDataMixin on WorkspaceStateBase {
   Future<bool> moveSettingItemToGroup({
     required String itemUuid,
     required String targetGroupUuid,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return false;
+    if (!isNote && _currentBook == null) return false;
 
-    final item = _settingItems.where((i) => i.uuid == itemUuid).firstOrNull;
+    final items = _itemsFor(isNote);
+    final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
     if (item == null) return false;
 
     // 目标分组与当前分组相同，无需移动
     if (item.groupUuid == targetGroupUuid) return false;
 
     // 检查目标分组下是否已存在同名设定项
-    final existing = _settingItems.where(
+    final existing = items.where(
       (i) => i.title == item.title && i.groupUuid == targetGroupUuid && i.uuid != itemUuid,
     );
     if (existing.isNotEmpty) return false;
@@ -2442,7 +2652,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     item.updatedAt = DateTime.now();
 
     // 生成新的文件路径
-    item.filePath = _settingRelativePath(item.title, targetGroupUuid, item.isGraph);
+    item.filePath = _settingRelativePath(item.title, targetGroupUuid, item.isGraph, isNote: isNote);
 
     // 重命名文件
     final newFilePath = getSettingItemFilePath(item);
@@ -2466,36 +2676,39 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _moveSettingViewStateFile(oldFilePath, newFilePath);
 
     // 更新组内序号
-    final targetGroupItems = _settingItems.where((i) => i.groupUuid == targetGroupUuid && i.uuid != itemUuid).toList();
+    final targetGroupItems = items.where((i) => i.groupUuid == targetGroupUuid && i.uuid != itemUuid).toList();
     item.groupOrderIndex = targetGroupItems.length;
 
     // 更新数据库
     await _isar.writeTxn(() async {
       await _isar.settingItemModels.put(item);
 
-      if (_currentBook != null) {
+      if (!isNote && _currentBook != null) {
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
       }
     });
 
     // 重建全局 orderIndex 并刷新设定项列表
-    await _rebuildGlobalSettingOrderIndex();
+    await _rebuildGlobalSettingOrderIndex(isNote: isNote);
     notifyListeners();
 
-    // 设定项移动已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 设定项移动已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
     return true;
   }
 
   /// 批量删除设定项
   /// [itemUuids] 要删除的设定项UUID列表
   /// 返回成功删除的数量
-  Future<int> batchDeleteSettingItems({required List<String> itemUuids}) async {
-    if (_currentBook == null || itemUuids.isEmpty) return 0;
+  Future<int> batchDeleteSettingItems({
+    required List<String> itemUuids,
+    bool isNote = false,
+  }) async {
+    if ((!isNote && _currentBook == null) || itemUuids.isEmpty) return 0;
 
     // 取出待删除的设定项对象
-    final itemsToDelete = _settingItems
+    final itemsToDelete = _itemsFor(isNote)
         .where((i) => itemUuids.contains(i.uuid))
         .toList();
     if (itemsToDelete.isEmpty) return 0;
@@ -2507,53 +2720,67 @@ mixin BookDataMixin on WorkspaceStateBase {
       }
     }
 
-    // 批量将设定项移入回收站
-    await RecycleItemService.instance.moveSettingItemsToRecycleBinBatch(
-      items: itemsToDelete,
-      bookTitle: _currentBook!.title,
-      bookFolderPath: bookFolderPath,
-      groupNameOf: getSettingGroupName,
-    );
-
-    // 集中删除设定项备份目录
-    for (final item in itemsToDelete) {
-      await BackupService.instance.deleteSettingBackups(
-        _currentBook!.uuid,
-        item.title,
-      );
-    }
-
-    // 集中删除设定项视图状态文件
-    for (final item in itemsToDelete) {
-      await _deleteSettingViewStateFile(item);
-    }
-
-    // 集中清理设定项的上次编辑节点缓存
-    for (final item in itemsToDelete) {
-      await OutlineLastEditCacheService.instance.removeSettingItem(
-        bookUuid: _currentBook!.uuid,
-        settingItemUuid: item.uuid,
-      );
-    }
-
-    // 删除所有设定项记录、更新书籍修改时间
-    await _isar.writeTxn(() async {
+    if (isNote) {
+      // 笔记不属于任何作品，直接删除文件与记录
       for (final item in itemsToDelete) {
-        await _isar.settingItemModels.delete(item.id);
+        await _deleteNoteItemFilesDirectly(item);
+        await OutlineLastEditCacheService.instance.removeSettingItem(
+          bookUuid: GlobalConstants.notesBookUuid,
+          settingItemUuid: item.uuid,
+        );
+      }
+      await _isar.writeTxn(() async {
+        for (final item in itemsToDelete) {
+          await _isar.settingItemModels.delete(item.id);
+        }
+      });
+    } else {
+      // 批量将设定项移入回收站
+      await RecycleItemService.instance.moveSettingItemsToRecycleBinBatch(
+        items: itemsToDelete,
+        bookTitle: _currentBook!.title,
+        bookFolderPath: bookFolderPath,
+        groupNameOf: getSettingGroupName,
+      );
+
+      // 集中删除设定项备份目录
+      for (final item in itemsToDelete) {
+        await BackupService.instance.deleteSettingBackups(
+          _currentBook!.uuid,
+          item.title,
+        );
       }
 
-      if (_currentBook != null) {
+      // 集中删除设定项视图状态文件
+      for (final item in itemsToDelete) {
+        await _deleteSettingViewStateFile(item);
+      }
+
+      // 集中清理设定项的上次编辑节点缓存
+      for (final item in itemsToDelete) {
+        await OutlineLastEditCacheService.instance.removeSettingItem(
+          bookUuid: _currentBook!.uuid,
+          settingItemUuid: item.uuid,
+        );
+      }
+
+      // 删除所有设定项记录、更新书籍修改时间
+      await _isar.writeTxn(() async {
+        for (final item in itemsToDelete) {
+          await _isar.settingItemModels.delete(item.id);
+        }
+
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
-      }
-    });
+      });
+    }
 
     // 一次性刷新设定项列表
-    await _loadSettingItems();
+    await _reloadSettingItems(isNote);
 
-    // 通知 UI 刷新并同步书架最近编辑/字数
+    // 通知 UI 刷新并同步书架最近编辑/字数（笔记不触发）
     notifyListeners();
-    _notifyBookshelfRefresh();
+    if (!isNote) _notifyBookshelfRefresh();
 
     return itemsToDelete.length;
   }
@@ -2565,19 +2792,22 @@ mixin BookDataMixin on WorkspaceStateBase {
   Future<int> batchMoveSettingItemsToGroup({
     required List<String> itemUuids,
     required String targetGroupUuid,
+    bool isNote = false,
   }) async {
-    if (_currentBook == null) return 0;
+    if (!isNote && _currentBook == null) return 0;
 
-    final tree = SettingGroupTree(_settingGroups);
+    final groups = _groupsFor(isNote);
+    final items = _itemsFor(isNote);
+    final tree = SettingGroupTree(groups);
 
     // 收集可移动的设定项（跳过目标分组相同和目标分组下重名的）
     final itemsToMove = <SettingItemModel>[];
     for (final itemUuid in itemUuids) {
-      final item = _settingItems.where((i) => i.uuid == itemUuid).firstOrNull;
+      final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
       if (item == null) continue;
       if (item.groupUuid == targetGroupUuid) continue;
       // 检查目标分组下是否已存在同名设定项
-      final existing = _settingItems.where(
+      final existing = items.where(
         (i) => i.title == item.title && i.groupUuid == targetGroupUuid,
       );
       if (existing.isNotEmpty) continue;
@@ -2590,7 +2820,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     itemsToMove.sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
     // 计算目标分组内的起始排序序号
-    final targetGroupItems = _settingItems.where((i) => i.groupUuid == targetGroupUuid).toList();
+    final targetGroupItems = items.where((i) => i.groupUuid == targetGroupUuid).toList();
     int nextGroupOrderIndex = targetGroupItems.length;
 
     // 逐个移动文件（文件系统操作无法批量）
@@ -2629,16 +2859,18 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 单事务批量更新所有设定项记录和书籍修改时间
     await _isar.writeTxn(() async {
       await _isar.settingItemModels.putAll(itemsToMove);
-      _currentBook!.updatedAt = DateTime.now();
-      await _isar.bookModels.put(_currentBook!);
+      if (!isNote && _currentBook != null) {
+        _currentBook!.updatedAt = DateTime.now();
+        await _isar.bookModels.put(_currentBook!);
+      }
     });
 
     // 重建全局 orderIndex 并刷新设定项列表
-    await _rebuildGlobalSettingOrderIndex();
+    await _rebuildGlobalSettingOrderIndex(isNote: isNote);
     notifyListeners();
 
-    // 设定项移动已落盘，交由云同步服务安排一次同步
-    _notifyBookshelfRefresh();
+    // 设定项移动已落盘，交由云同步服务安排一次同步（笔记不触发）
+    if (!isNote) _notifyBookshelfRefresh();
 
     return itemsToMove.length;
   }

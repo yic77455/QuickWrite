@@ -14,11 +14,15 @@ import 'package:quick_write/shared/widgets/widgets.dart';
 /// 显示导入设定对话框
 ///
 /// [provider] 由调用方传入，避免弹窗路由上下文中找不到工作台 Provider
-Future<void> showImportSettingDialog(BuildContext context, WorkspaceProvider provider) {
+Future<void> showImportSettingDialog(
+  BuildContext context,
+  WorkspaceProvider provider, {
+  bool isNotes = false,
+}) {
   final interactiveNotifier = ValueNotifier<bool>(true);
   return showDialogBase(
     context: context,
-    title: '导入设定',
+    title: isNotes ? '导入笔记' : '导入设定',
     width: 480,
     height: 600,
     adaptiveHeight: true,
@@ -27,6 +31,7 @@ Future<void> showImportSettingDialog(BuildContext context, WorkspaceProvider pro
     content: _ImportSettingDialogContent(
       interactiveNotifier: interactiveNotifier,
       provider: provider,
+      isNotes: isNotes,
     ),
   );
 }
@@ -60,10 +65,12 @@ class _ImportConflict {
 class _ImportSettingDialogContent extends StatefulWidget {
   final ValueNotifier<bool> interactiveNotifier;
   final WorkspaceProvider provider;
+  final bool isNotes;
 
   const _ImportSettingDialogContent({
     required this.interactiveNotifier,
     required this.provider,
+    this.isNotes = false,
   });
 
   @override
@@ -185,12 +192,12 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
       return;
     }
 
-    final existing = widget.provider.settingItems
+    final existing = widget.provider.settingItemsOf(widget.isNotes)
         .where((i) => i.title == title && i.groupUuid == _groupUuid)
         .firstOrNull;
     String? targetUuid;
     if (existing != null) {
-      final kindText = _preview?.isGraph == true ? '图谱' : '设定';
+      final kindText = _preview?.isGraph == true ? '图谱' : (widget.isNotes ? '笔记' : '设定');
       final overwrite = await showConfirmDialog(
         context: context,
         title: '同名$kindText',
@@ -221,6 +228,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
       title: title,
       groupUuid: _groupUuid,
       targetItemUuid: targetUuid,
+      isNote: widget.isNotes,
     );
     if (!mounted) return;
 
@@ -236,9 +244,12 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
     Navigator.of(context).pop();
     final details = <String>[];
     if (result.imageCount > 0) details.add('${result.imageCount} 张图片');
+    final itemLabel = widget.isNotes ? '笔记' : '设定';
     SnackBarService.show(
       context,
-      details.isEmpty ? '设定「$title」导入成功' : '设定「$title」导入成功：${details.join('、')}',
+      details.isEmpty
+          ? '$itemLabel「$title」导入成功'
+          : '$itemLabel「$title」导入成功：${details.join('、')}',
     );
   }
 
@@ -250,7 +261,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
       return;
     }
 
-    final existingGroups = widget.provider.settingGroups;
+    final existingGroups = widget.provider.settingGroupsOf(widget.isNotes);
     final tree = SettingGroupTree(existingGroups);
     final groupUuidByPath = <String, String>{
       for (final group in tree.flattenPreorder())
@@ -262,7 +273,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
       // 目标分组尚未创建时不会与现有设定冲突
       if (item.groupPathKey.isNotEmpty && !groupUuidByPath.containsKey(item.groupPathKey)) continue;
       final groupUuid = groupUuidByPath[item.groupPathKey] ?? '';
-      final existing = widget.provider.settingItems
+      final existing = widget.provider.settingItemsOf(widget.isNotes)
           .where((current) => current.title == item.title && current.groupUuid == groupUuid)
           .firstOrNull;
       if (existing == null) continue;
@@ -306,7 +317,11 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
         pathKey = pathKey.isEmpty ? name : '$pathKey/$name';
         var uuid = groupUuidByPath[pathKey];
         if (uuid == null) {
-          final group = await widget.provider.addSettingGroup(name: name, parentUuid: parentUuid);
+          final group = await widget.provider.addSettingGroup(
+            name: name,
+            parentUuid: parentUuid,
+            isNote: widget.isNotes,
+          );
           if (group == null) return null;
           uuid = group.uuid;
           groupUuidByPath[pathKey] = uuid;
@@ -350,6 +365,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
             title: item.title,
             groupUuid: groupUuid,
             targetItemUuid: targetItemUuids[i],
+            isNote: widget.isNotes,
           );
           if (result.success) {
             successCount++;
@@ -520,7 +536,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
 
   /// 构建文件导入页
   Widget _buildFilePage(ColorScheme colorScheme) {
-    final groups = widget.provider.settingGroups;
+    final groups = widget.provider.settingGroupsOf(widget.isNotes);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,

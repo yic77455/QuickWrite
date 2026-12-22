@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/models/setting_group.dart';
@@ -38,13 +39,14 @@ Future<void> showNewSettingDialog({
   required WorkspaceProvider workspaceProvider,
   required List<SettingGroupModel> groups,
   String initialGroupUuid = '',
+  bool isNotes = false,
   void Function(SettingItemModel, NewSettingType)? onCreated,
 }) async {
-  final titleNotifier = ValueNotifier<String>('新建设定');
+  final titleNotifier = ValueNotifier<String>(isNotes ? '新建笔记' : '新建设定');
   try {
     await showDialogBase(
       context: context,
-      title: '新建设定',
+      title: isNotes ? '新建笔记' : '新建设定',
       titleNotifier: titleNotifier,
       width: 400,
       height: 500,
@@ -54,6 +56,7 @@ Future<void> showNewSettingDialog({
         workspaceProvider: workspaceProvider,
         groups: groups,
         initialGroupUuid: initialGroupUuid,
+        isNotes: isNotes,
         titleNotifier: titleNotifier,
         onCreated: onCreated,
       ),
@@ -71,6 +74,8 @@ class _NewSettingDialogContent extends StatefulWidget {
   final List<SettingGroupModel> groups;
   /// 初始选中的分组 UUID
   final String initialGroupUuid;
+  /// 是否为全局笔记
+  final bool isNotes;
   /// 动态标题
   final ValueNotifier<String> titleNotifier;
   /// 设定创建成功后的回调
@@ -81,6 +86,7 @@ class _NewSettingDialogContent extends StatefulWidget {
     required this.groups,
     required this.titleNotifier,
     this.initialGroupUuid = '',
+    this.isNotes = false,
     this.onCreated,
   });
 
@@ -149,7 +155,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
 
     // 标题必填校验
     if (title.isEmpty) {
-      setState(() => _errorMessage = '请输入设定名称');
+      setState(() => _errorMessage = widget.isNotes ? '请输入笔记名称' : '请输入设定名称');
       return;
     }
 
@@ -165,23 +171,26 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
       title: title,
       groupUuid: _selectedGroupUuid,
       isGraph: _settingType == NewSettingType.settingGraph,
+      isNote: widget.isNotes,
     );
 
     if (!mounted) return;
 
     if (settingItem != null) {
       // 创建成功，保存分组选择记忆
-      final bookUuid = workspaceProvider.currentBook?.uuid;
-      if (bookUuid != null) {
-        MiscCacheService.instance.saveLastSelectedSettingGroup(bookUuid, _selectedGroupUuid);
+      final cacheKey = widget.isNotes
+          ? GlobalConstants.notesBookUuid
+          : workspaceProvider.currentBook?.uuid;
+      if (cacheKey != null) {
+        MiscCacheService.instance.saveLastSelectedSettingGroup(cacheKey, _selectedGroupUuid);
       }
       widget.onCreated?.call(settingItem, _settingType);
       Navigator.of(context).pop();
-      SnackBarService.show(context, '设定创建成功');
+      SnackBarService.show(context, widget.isNotes ? '笔记创建成功' : '设定创建成功');
     } else {
       // 创建失败（同名设定已存在）
       setState(() {
-        _errorMessage = '已存在同名设定';
+        _errorMessage = widget.isNotes ? '已存在同名笔记' : '已存在同名设定';
         _isLoading = false;
       });
     }
@@ -217,15 +226,18 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     final newGroup = await workspaceProvider.addSettingGroup(
       name: groupName,
       parentUuid: _selectedParentGroupUuid,
+      isNote: widget.isNotes,
     );
 
     if (!mounted) return;
 
     if (newGroup != null) {
       // 创建成功，保存分组选择记忆
-      final bookUuid = workspaceProvider.currentBook?.uuid;
-      if (bookUuid != null) {
-        MiscCacheService.instance.saveLastSelectedSettingGroup(bookUuid, newGroup.uuid);
+      final cacheKey = widget.isNotes
+          ? GlobalConstants.notesBookUuid
+          : workspaceProvider.currentBook?.uuid;
+      if (cacheKey != null) {
+        MiscCacheService.instance.saveLastSelectedSettingGroup(cacheKey, newGroup.uuid);
       }
       Navigator.of(context).pop();
       SnackBarService.show(context, '分组创建成功');
@@ -260,14 +272,16 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
           children: [
             // 页面切换分段选择器
             SegmentedControl(
-              labels: const ['新建设定', '新建分组'],
+              labels: [widget.isNotes ? '新建笔记' : '新建设定', '新建分组'],
               selectedIndex: _pageIndex,
               onChanged: (index) {
                 setState(() {
                   _pageIndex = index;
                   _errorMessage = null;
                 });
-                widget.titleNotifier.value = index == 0 ? '新建设定' : '新建分组';
+                widget.titleNotifier.value = index == 0
+                    ? (widget.isNotes ? '新建笔记' : '新建设定')
+                    : '新建分组';
                 // 切换后自动聚焦对应输入框，并将光标定位到末尾
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted) return;
@@ -347,7 +361,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '设定类型',
+          widget.isNotes ? '笔记类型' : '设定类型',
           style: context.bodyMedium?.copyWith(
             color: colorScheme.onSurface.withValues(alpha: 0.7),
           ),
@@ -376,8 +390,8 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
             focusNode: _settingTitleFocusNode,
             autofocus: true,
             decoration: InputDecoration(
-              labelText: '设定名称',
-              hintText: '请输入设定名称',
+              labelText: widget.isNotes ? '笔记名称' : '设定名称',
+              hintText: widget.isNotes ? '请输入笔记名称' : '请输入设定名称',
               errorText: _pageIndex == 0 ? _errorMessage : null,
             ),
             onChanged: (_) {
@@ -448,7 +462,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     final colorScheme = Theme.of(context).colorScheme;
     final tree = SettingGroupTree(widget.groups);
     final parentItems = <DropdownItem>[
-      const DropdownItem(displayText: '顶层分组', value: ''),
+      const DropdownItem(displayText: '无', value: ''),
       for (final group in tree.flattenPreorder())
         DropdownItem(displayText: tree.fullNameOf(group.uuid), value: group.uuid),
     ];

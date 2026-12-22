@@ -208,6 +208,11 @@ class WorkspaceProvider extends WorkspaceStateBase
     await _loadSettingGroups();
     await _loadSettingItems();
 
+    // 加载全局笔记数据（不属于任何作品，跨作品共用）
+    await _loadNoteGroups();
+    await _loadNoteItems();
+    await Directory('$notesFolderPath${Platform.pathSeparator}settings').create(recursive: true);
+
     // 首次迁移：将文件系统中的分卷目录迁移为数据库记录
     // 若执行了迁移，需重新加载分卷与章节数据
     if (await _volumeMigrationService.runIfNeeded(
@@ -509,6 +514,12 @@ class EditorTab {
   /// 标签页类型（章节、大纲、角色设定等）
   final EditorTabType type;
 
+  /// 是否为全局笔记标签页
+  ///
+  /// 笔记与设定使用相同的编辑器与标签页类型，但数据、关联、图谱引入
+  /// 仅作用于笔记作用域，不与任何作品产生交互。
+  final bool isNote;
+
   /// 标签页图标
   final IconData? icon;
 
@@ -632,6 +643,7 @@ class EditorTab {
     required this.id,
     required this.title,
     required this.type,
+    this.isNote = false,
     this.icon,
     this.isModified = false,
     this.isPreview = false,

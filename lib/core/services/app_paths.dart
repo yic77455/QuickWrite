@@ -70,6 +70,9 @@ class AppPaths {
   /// 云同步目录名
   static const String _syncDirName = 'sync';
 
+  /// 全局笔记目录名
+  static const String _notesDirName = 'notes';
+
   // ================= 状态属性 =================
   
   /// 应用根目录（文档目录下的 QuickWrite 文件夹）
@@ -173,6 +176,12 @@ class AppPaths {
   String get sensitiveWordFilePath {
     _assertInitialized();
     return '$_appRootPath${Platform.pathSeparator}$sensitiveWordFileName';
+  }
+
+  /// 全局笔记根目录路径（内部结构与书籍文件夹一致，含 settings 子目录）
+  String get notesPath {
+    _assertInitialized();
+    return '$_appRootPath${Platform.pathSeparator}$_notesDirName';
   }
 
   /// 应用名称

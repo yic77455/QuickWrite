@@ -11,6 +11,11 @@ class GlobalConstants {
   /// 设定图谱文件扩展名
   static const String settingGraphFileExtension = '.graph.json';
 
+  /// 全局笔记在设定分组/设定项集合中使用的保留 bookUuid
+  ///
+  /// 笔记不属于任何作品，以该值作为所属标识与作品数据隔离
+  static const String notesBookUuid = '__global_notes__';
+
   /// 双击间隔阈值（毫秒）
   /// 两次点击间隔小于此值视为双击
   static const int doubleTapThreshold = 300;

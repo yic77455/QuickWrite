@@ -36,26 +36,31 @@ class SettingGraphImportResult {
 Future<SettingGraphImportResult?> showSettingGraphImportDialog({
   required BuildContext context,
   required WorkspaceProvider provider,
+  bool isNote = false,
 }) async {
-  // 图谱文件自身不能再作为内容来源
+  final itemLabel = isNote ? '笔记' : '设定';
+  // 图谱文件自身不能再作为内容来源；笔记只能引入笔记内的内容
   final outlineItems = [
-    for (final item in provider.settingItems)
+    for (final item in (isNote ? provider.noteItems : provider.settingItems))
       if (!item.isGraph) item,
   ];
 
   final FilePositionPick? pick = await FilePositionPickerDialog.show(
     context: context,
     title: '引入内容',
-    subtitle: '选择要引入的设定或正文',
+    subtitle: isNote ? '选择要引入的笔记' : '选择要引入的设定或正文',
     titleIcon: Icons.library_add_outlined,
-    chapters: provider.chapters,
+    chapters: isNote ? const [] : provider.chapters,
     settingItems: outlineItems,
     readChapterContent: provider.readChapterContent,
     readSettingItemContent: provider.readSettingItemContent,
     volumeNameOf: provider.getVolumeName,
-    groupNameOf: provider.getSettingGroupFullName,
+    groupNameOf: isNote
+        ? (uuid) => provider.getSettingGroupFullName(uuid, isNote: true)
+        : provider.getSettingGroupFullName,
     includeWholeFile: true,
     hideEmptyNodes: true,
+    outlineLabel: itemLabel,
   );
   if (pick == null) return null;
 
@@ -79,7 +84,7 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
       title: pick.fileTitle,
       content: pick.content,
       sourceId: pick.fileUuid,
-      sourceLabel: _outlineSourceLabel(provider, pick.fileUuid),
+      sourceLabel: _outlineSourceLabel(provider, pick.fileUuid, isNote),
     );
   }
 
@@ -88,20 +93,21 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
     title: pick.text,
     content: pick.content,
     sourceId: pick.fileUuid,
-    sourceLabel: '设定 · ${pick.fileTitle}',
+    sourceLabel: '$itemLabel · ${pick.fileTitle}',
     sourceNodeId: pick.nodeId,
     sourceNodePath: pick.nodePath,
   );
 }
 
-/// 设定所在分组的来源说明
-String _outlineSourceLabel(WorkspaceProvider provider, String uuid) {
-  for (final item in provider.settingItems) {
+/// 设定/笔记所在分组的来源说明
+String _outlineSourceLabel(WorkspaceProvider provider, String uuid, bool isNote) {
+  final String itemLabel = isNote ? '笔记' : '设定';
+  for (final item in (isNote ? provider.noteItems : provider.settingItems)) {
     if (item.uuid != uuid) continue;
-    final String groupName = provider.getSettingGroupFullName(item.groupUuid);
-    return groupName.isEmpty ? '设定' : '设定 · $groupName';
+    final String groupName = provider.getSettingGroupFullName(item.groupUuid, isNote: isNote);
+    return groupName.isEmpty ? itemLabel : '$itemLabel · $groupName';
   }
-  return '设定';
+  return itemLabel;
 }
 
 String _shortTitle(String text, {int maxLength = 18}) {

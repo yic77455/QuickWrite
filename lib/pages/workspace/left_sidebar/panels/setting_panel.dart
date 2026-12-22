@@ -22,11 +22,14 @@ import '../widgets/contents_list_widgets.dart';
 import '../widgets/contents_top_bar.dart';
 import '../widgets/contents_sortable.dart';
 
-/// 设定面板
+/// 设定/笔记面板
 ///
-/// 包含大纲、角色设定等设定内容
+/// 包含大纲、角色设定等设定内容；[isNotes] 为 true 时展示全局笔记目录，
+/// 数据与设定相同但不属于任何作品
 class SettingPanel extends StatefulWidget {
-  const SettingPanel({super.key});
+  final bool isNotes;
+
+  const SettingPanel({super.key, this.isNotes = false});
 
   @override
   State<SettingPanel> createState() => _SettingPanelState();
@@ -34,6 +37,26 @@ class SettingPanel extends StatefulWidget {
 
 class _SettingPanelState extends State<SettingPanel>
     with AutomaticKeepAliveClientMixin, ContentsSortMixin {
+  bool get _isNote => widget.isNotes;
+
+  /// 当前作用域下的设定分组
+  List<SettingGroupModel> _groupsOf(WorkspaceProvider provider) => provider.settingGroupsOf(_isNote);
+
+  /// 当前作用域下的设定项
+  List<SettingItemModel> _itemsOf(WorkspaceProvider provider) => provider.settingItemsOf(_isNote);
+
+  /// 当前作用域下的分组树
+  SettingGroupTree _treeOf(WorkspaceProvider provider) => provider.settingGroupTreeOf(_isNote);
+
+  /// 当前作用域在本地缓存中的键（笔记使用保留标识）
+  String _cacheKeyOf(WorkspaceProvider provider) =>
+      _isNote ? GlobalConstants.notesBookUuid : (provider.currentBook?.uuid ?? '');
+
+  String _groupName(WorkspaceProvider provider, String uuid) =>
+      provider.getSettingGroupName(uuid, isNote: _isNote);
+
+  String _groupFullName(WorkspaceProvider provider, String uuid) =>
+      provider.getSettingGroupFullName(uuid, isNote: _isNote);
   /// 滚动控制器
   final ScrollController _scrollController = ScrollController();
 
@@ -139,7 +162,7 @@ class _SettingPanelState extends State<SettingPanel>
       getSelectedIds: () => _selectedItemIds,
       getFlatDisplayIds: () {
         final provider = context.read<WorkspaceProvider>();
-        return _buildFlatDisplayItems(provider.settingItems, provider.settingGroups)
+        return _buildFlatDisplayItems(_itemsOf(provider), _groupsOf(provider))
             .map((i) => i.uuid)
             .toList();
       },
@@ -154,10 +177,10 @@ class _SettingPanelState extends State<SettingPanel>
   /// 从缓存加载分组展开状态
   void _loadExpandedState() {
     final provider = context.read<WorkspaceProvider>();
-    final bookUuid = provider.currentBook?.uuid;
-    if (bookUuid != null) {
-      _isUnassignedCollapsed = MiscCacheService.instance.isSettingUnassignedCollapsed(bookUuid);
-      _currentBookUuid = bookUuid;
+    final cacheKey = _cacheKeyOf(provider);
+    if (cacheKey.isNotEmpty) {
+      _isUnassignedCollapsed = MiscCacheService.instance.isSettingUnassignedCollapsed(cacheKey);
+      _currentBookUuid = cacheKey;
     } else {
       _isUnassignedCollapsed = false;
     }
@@ -232,18 +255,18 @@ class _SettingPanelState extends State<SettingPanel>
     super.didChangeDependencies();
     final provider = Provider.of<WorkspaceProvider>(context);
 
-    // 检测书籍切换，重新加载展开状态
-    final bookUuid = provider.currentBook?.uuid;
+    // 检测书籍切换，重新加载展开状态（笔记目录使用固定缓存键）
+    final bookUuid = _cacheKeyOf(provider);
     if (bookUuid != _currentBookUuid) {
       _currentBookUuid = bookUuid;
-      if (bookUuid != null) {
+      if (bookUuid.isNotEmpty) {
         _isUnassignedCollapsed = MiscCacheService.instance.isSettingUnassignedCollapsed(bookUuid);
       } else {
         _isUnassignedCollapsed = false;
       }
     }
 
-    // 检测标签页切换，自动定位到对应设定项
+    // 检测标签页切换，自动定位到对应设定项（仅响应当前作用域的标签页）
     final tab = provider.currentTab;
     if (tab?.id != _currentTabId) {
       _currentTabId = tab?.id;
@@ -295,12 +318,14 @@ class _SettingPanelState extends State<SettingPanel>
       isAllSelected: _isAllSelected(),
       onToggleSelectAll: _toggleSelectAll,
       onExitBatchMode: _exitBatchMode,
-      addTooltip: '新建设定/分组',
+      addTooltip: _isNote ? '新建笔记/分组' : '新建设定/分组',
       onAdd: () {
         final provider = context.read<WorkspaceProvider>();
         // 从缓存读取上次选择的分组
-        final bookUuid = provider.currentBook?.uuid;
-        final lastGroup = bookUuid != null ? MiscCacheService.instance.getLastSelectedSettingGroup(bookUuid) : '';
+        final cacheKey = _cacheKeyOf(provider);
+        final lastGroup = cacheKey.isNotEmpty
+            ? MiscCacheService.instance.getLastSelectedSettingGroup(cacheKey)
+            : '';
         _showNewSettingDialog(initialGroupUuid: lastGroup);
       },
       isReversed: _isReversed,
@@ -314,15 +339,15 @@ class _SettingPanelState extends State<SettingPanel>
       onToggleSidebar: () {
         context.read<WorkspaceProvider>().toggleLeftSidebar();
       },
-      menuItems: const [
-        PopupMenuItem<String>(value: 'batch', height: 32, child: Text('批量操作')),
-        PopupMenuItem<String>(value: 'import', height: 32, child: Text('导入设定')),
+      menuItems: [
+        const PopupMenuItem<String>(value: 'batch', height: 32, child: Text('批量操作')),
+        PopupMenuItem<String>(value: 'import', height: 32, child: Text(_isNote ? '导入笔记' : '导入设定')),
       ],
       onMenuAction: (value) {
         if (value == 'batch') {
           _enterBatchMode();
         } else if (value == 'import') {
-          showImportSettingDialog(context, context.read<WorkspaceProvider>());
+          showImportSettingDialog(context, context.read<WorkspaceProvider>(), isNotes: _isNote);
         }
       },
     );
@@ -410,7 +435,7 @@ class _SettingPanelState extends State<SettingPanel>
     final isUnassigned = groupUuid.isEmpty;
     final groupItems = _subtreeItemsByUuid[groupUuid] ?? const <SettingItemModel>[];
     final isExpanded = _isGroupExpanded(groupUuid);
-    final groupName = isUnassigned ? '未分组' : provider.getSettingGroupName(groupUuid);
+    final groupName = isUnassigned ? '未分组' : _groupName(provider, groupUuid);
 
     if (_isBatchMode) {
       return _buildBatchGroupHeader(
@@ -433,7 +458,7 @@ class _SettingPanelState extends State<SettingPanel>
       leftIndent: depth * _groupIndentExtent,
       onTap: () => _toggleGroup(groupUuid),
       onAddPressed: isUnassigned ? null : () => _showNewSettingDialog(initialGroupUuid: groupUuid),
-      addTooltip: '新建设定',
+      addTooltip: _isNote ? '新建笔记' : '新建设定',
       onMenuPressed: isUnassigned
           ? null
           : (buttonContext) {
@@ -534,8 +559,8 @@ class _SettingPanelState extends State<SettingPanel>
   @override
   List<ContentsRow> buildContentsRows() {
     final provider = context.read<WorkspaceProvider>();
-    final items = provider.settingItems;
-    final groups = provider.settingGroups;
+    final items = _itemsOf(provider);
+    final groups = _groupsOf(provider);
     final tree = SettingGroupTree(groups);
 
     _groupTree = tree;
@@ -708,7 +733,12 @@ class _SettingPanelState extends State<SettingPanel>
     required int oldDataIndex,
     required int newDataIndex,
   }) {
-    context.read<WorkspaceProvider>().reorderSettingGroups(row.parentUuid, oldDataIndex, newDataIndex);
+    context.read<WorkspaceProvider>().reorderSettingGroups(
+      row.parentUuid,
+      oldDataIndex,
+      newDataIndex,
+      isNote: _isNote,
+    );
   }
 
   @override
@@ -722,7 +752,7 @@ class _SettingPanelState extends State<SettingPanel>
     final provider = context.read<WorkspaceProvider>();
     final itemUuid = row.itemUuid!;
     // 目标分组的设定项总数（包含折叠分组中未显示的行）
-    final targetCount = provider.settingItems.where((i) => i.groupUuid == targetGroupUuid).length;
+    final targetCount = _itemsOf(provider).where((i) => i.groupUuid == targetGroupUuid).length;
 
     if (sameGroup) {
       final rawNew = rawReorderIndex(oldIndexInGroup, position);
@@ -732,7 +762,12 @@ class _SettingPanelState extends State<SettingPanel>
         length: targetCount,
         reversed: _isReversed,
       );
-      provider.reorderSettingItemsInGroup(targetGroupUuid, indices.dataOldIndex, indices.dataNewIndex);
+      provider.reorderSettingItemsInGroup(
+        targetGroupUuid,
+        indices.dataOldIndex,
+        indices.dataNewIndex,
+        isNote: _isNote,
+      );
       return;
     }
 
@@ -741,6 +776,7 @@ class _SettingPanelState extends State<SettingPanel>
       final moved = await provider.moveSettingItemToGroup(
         itemUuid: itemUuid,
         targetGroupUuid: targetGroupUuid,
+        isNote: _isNote,
       );
       if (!moved) return;
 
@@ -753,7 +789,12 @@ class _SettingPanelState extends State<SettingPanel>
         length: targetCount + 1,
         reversed: _isReversed,
       );
-      await provider.reorderSettingItemsInGroup(targetGroupUuid, indices.dataOldIndex, indices.dataNewIndex);
+      await provider.reorderSettingItemsInGroup(
+        targetGroupUuid,
+        indices.dataOldIndex,
+        indices.dataNewIndex,
+        isNote: _isNote,
+      );
     }();
   }
 
@@ -791,10 +832,10 @@ class _SettingPanelState extends State<SettingPanel>
         children: [
           Icon(Icons.folder_open_outlined, size: 48, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4)),
           const SizedBox(height: 12),
-          Text('暂无设定', style: TextStyle(color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6), fontSize: 14)),
+          Text(_isNote ? '暂无笔记' : '暂无设定', style: TextStyle(color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6), fontSize: 14)),
           const SizedBox(height: 8),
           Text(
-            '点击上方 + 添加设定',
+            _isNote ? '点击上方 + 添加笔记' : '点击上方 + 添加设定',
             style: TextStyle(color: colorScheme.onSurfaceVariant.withValues(alpha: 0.4), fontSize: 12),
           ),
         ],
@@ -1035,14 +1076,15 @@ class _SettingPanelState extends State<SettingPanel>
     );
   }
 
-  /// 显示新建设定/分组对话框
+  /// 显示新建设定/笔记/分组对话框
   void _showNewSettingDialog({String initialGroupUuid = ''}) {
     final provider = context.read<WorkspaceProvider>();
     showNewSettingDialog(
       context: context,
       workspaceProvider: provider,
-      groups: provider.settingGroups,
+      groups: _groupsOf(provider),
       initialGroupUuid: initialGroupUuid,
+      isNotes: _isNote,
       onCreated: (settingItem, type) {
         // 创建成功后按所选类型打开设定项或设定图谱
         final bool isGraph = type == NewSettingType.settingGraph;
@@ -1050,6 +1092,7 @@ class _SettingPanelState extends State<SettingPanel>
           id: settingItem.uuid,
           title: settingItem.title,
           type: isGraph ? EditorTabType.settingGraph : EditorTabType.settings,
+          isNote: _isNote,
           autoFocusFirstNode: !isGraph,
           initialViewMode: isGraph ? null : type.viewMode,
         ));
@@ -1066,7 +1109,7 @@ class _SettingPanelState extends State<SettingPanel>
     Size? anchorSize,
   }) {
     final provider = context.read<WorkspaceProvider>();
-    final group = provider.settingGroups.where((g) => g.uuid == groupUuid).firstOrNull;
+    final group = _groupsOf(provider).where((g) => g.uuid == groupUuid).firstOrNull;
     if (group == null) return;
 
     final items = _buildGroupMenuItems(groupUuid, group.name, includeAddItem: type == ContextMenuType.contextMenu);
@@ -1100,12 +1143,12 @@ class _SettingPanelState extends State<SettingPanel>
   List<ContextMenuItem> _buildGroupMenuItems(String groupUuid, String groupName, {bool includeAddItem = false}) {
     final theme = Theme.of(context);
     final provider = context.read<WorkspaceProvider>();
-    final tree = provider.settingGroupTree;
+    final tree = _treeOf(provider);
     final items = <ContextMenuItem>[];
 
     if (includeAddItem) {
       items.add(ContextMenuItem(
-        labelText: '新建设定',
+        labelText: _isNote ? '新建笔记' : '新建设定',
         onTap: () => _showNewSettingDialog(initialGroupUuid: groupUuid),
       ));
       items.add(const ContextMenuItem.divider());
@@ -1121,7 +1164,7 @@ class _SettingPanelState extends State<SettingPanel>
           children: [
             Icon(Icons.check, size: 16, color: disabledColor),
             const SizedBox(width: 8),
-            Text('顶层', style: TextStyle(color: disabledColor)),
+            Text('无', style: TextStyle(color: disabledColor)),
           ],
         ),
         enabled: false,
@@ -1131,7 +1174,7 @@ class _SettingPanelState extends State<SettingPanel>
         label: Row(
           children: [
             const SizedBox(width: 24),
-            const Text('顶层'),
+            const Text('无'),
             const SizedBox(width: 24),
           ],
         ),
@@ -1166,7 +1209,11 @@ class _SettingPanelState extends State<SettingPanel>
             cancelText: '取消',
             onConfirm: (newName) async {
               if (newName == groupName) return null;
-              final success = await provider.renameSettingGroup(groupUuid: groupUuid, newName: newName);
+              final success = await provider.renameSettingGroup(
+                groupUuid: groupUuid,
+                newName: newName,
+                isNote: _isNote,
+              );
               return success ? null : '同级已存在同名分组';
             },
           );
@@ -1272,7 +1319,7 @@ class _SettingPanelState extends State<SettingPanel>
   /// 在指定分组下新建子分组
   void _createSubGroup(String parentGroupUuid) {
     final provider = context.read<WorkspaceProvider>();
-    final parentName = provider.getSettingGroupFullName(parentGroupUuid);
+    final parentName = _groupFullName(provider, parentGroupUuid);
     showInputDialog(
       context: context,
       title: '新建子分组',
@@ -1281,7 +1328,11 @@ class _SettingPanelState extends State<SettingPanel>
       confirmText: '创建',
       cancelText: '取消',
       onConfirm: (name) async {
-        final group = await provider.addSettingGroup(name: name, parentUuid: parentGroupUuid);
+        final group = await provider.addSettingGroup(
+          name: name,
+          parentUuid: parentGroupUuid,
+          isNote: _isNote,
+        );
         return group != null ? null : '同级已存在同名分组';
       },
     );
@@ -1293,6 +1344,7 @@ class _SettingPanelState extends State<SettingPanel>
     final success = await provider.moveSettingGroup(
       groupUuid: groupUuid,
       newParentUuid: newParentUuid,
+      isNote: _isNote,
     );
     if (!mounted) return;
     if (!success) {
@@ -1303,19 +1355,21 @@ class _SettingPanelState extends State<SettingPanel>
   /// 确认删除分组
   void _confirmDeleteGroup(String groupUuid, String groupName) {
     final provider = context.read<WorkspaceProvider>();
-    final subtreeUuids = provider.settingGroupTree.subtreeUuidsOf(groupUuid).toSet();
+    final subtreeUuids = _treeOf(provider).subtreeUuidsOf(groupUuid).toSet();
     final childGroupCount = subtreeUuids.length - 1;
-    final groupItems = provider.settingItems.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
+    final groupItems = _itemsOf(provider).where((i) => subtreeUuids.contains(i.groupUuid)).toList();
+    final itemLabel = _isNote ? '笔记' : '设定项';
+    final removeDesc = _isNote ? '永久删除' : '移入回收站';
 
     final String description;
     if (childGroupCount > 0) {
       description = groupItems.isNotEmpty
-          ? '分组「$groupName」及其 $childGroupCount 个子分组、${groupItems.length} 个设定项将被移入回收站。'
-          : '分组「$groupName」及其 $childGroupCount 个子分组将被移入回收站。';
+          ? '分组「$groupName」及其 $childGroupCount 个子分组、${groupItems.length} 个$itemLabel将被$removeDesc。'
+          : '分组「$groupName」及其 $childGroupCount 个子分组将被$removeDesc。';
     } else {
       description = groupItems.isNotEmpty
-          ? '分组「$groupName」及其中的 ${groupItems.length} 个设定项将被移入回收站。'
-          : '分组「$groupName」将被移入回收站。';
+          ? '分组「$groupName」及其中的 ${groupItems.length} 个$itemLabel将被$removeDesc。'
+          : '分组「$groupName」将被$removeDesc。';
     }
 
     showConfirmDialog(
@@ -1331,12 +1385,15 @@ class _SettingPanelState extends State<SettingPanel>
           message: '正在删除分组，请稍候...',
         );
         try {
-          final success = await provider.deleteSettingGroup(groupUuid: groupUuid);
+          final success = await provider.deleteSettingGroup(
+            groupUuid: groupUuid,
+            isNote: _isNote,
+          );
           if (!mounted) return;
           if (success) {
             SnackBarService.show(
               context,
-              '分组「$groupName」已移入回收站',
+              _isNote ? '分组「$groupName」已删除' : '分组「$groupName」已移入回收站',
             );
           }
         } finally {
@@ -1349,13 +1406,13 @@ class _SettingPanelState extends State<SettingPanel>
   /// 处理分组导出（包含子分组下的设定项）
   void _handleGroupExport(String groupUuid, String groupName) {
     final provider = context.read<WorkspaceProvider>();
-    final subtreeUuids = provider.settingGroupTree.subtreeUuidsOf(groupUuid).toSet();
-    final groupItems = provider.settingItems
+    final subtreeUuids = _treeOf(provider).subtreeUuidsOf(groupUuid).toSet();
+    final groupItems = _itemsOf(provider)
         .where((i) => subtreeUuids.contains(i.groupUuid))
         .toList();
 
     if (groupItems.isEmpty) {
-      SnackBarService.show(context, '该分组下没有设定项可导出');
+      SnackBarService.show(context, _isNote ? '该分组下没有笔记可导出' : '该分组下没有设定项可导出');
       return;
     }
 
@@ -1363,7 +1420,7 @@ class _SettingPanelState extends State<SettingPanel>
       context: context,
       mode: ExportMode.settingGroup,
       settingItems: groupItems,
-      bookTitle: provider.bookTitle,
+      bookTitle: _isNote ? '笔记' : provider.bookTitle,
       groupName: groupName,
       groupUuid: groupUuid,
     );
@@ -1377,7 +1434,7 @@ class _SettingPanelState extends State<SettingPanel>
       context: context,
       mode: ExportMode.setting,
       settingItems: [item],
-      bookTitle: provider.bookTitle,
+      bookTitle: _isNote ? '笔记' : provider.bookTitle,
     );
   }
 
@@ -1417,13 +1474,13 @@ class _SettingPanelState extends State<SettingPanel>
   /// 构建设定项菜单项
   List<ContextMenuItem> _buildItemMenuItems(SettingItemModel item) {
     final provider = context.read<WorkspaceProvider>();
-    final hasGroups = provider.settingGroups.isNotEmpty;
+    final hasGroups = _groupsOf(provider).isNotEmpty;
     final theme = Theme.of(context);
 
     // 构建移动至子菜单项：按分组层级逐级展开
     List<ContextMenuItem> moveToChildren = [];
     if (hasGroups) {
-      final tree = provider.settingGroupTree;
+      final tree = _treeOf(provider);
       final currentGroupUuid = item.groupUuid;
       moveToChildren.addAll(_buildHierarchicalMoveTargets(
         tree: tree,
@@ -1432,6 +1489,7 @@ class _SettingPanelState extends State<SettingPanel>
         onMove: (targetUuid) => provider.moveSettingItemToGroup(
           itemUuid: item.uuid,
           targetGroupUuid: targetUuid,
+          isNote: _isNote,
         ),
       ));
 
@@ -1441,7 +1499,11 @@ class _SettingPanelState extends State<SettingPanel>
         moveToChildren.add(
           ContextMenuItem(
             label: Row(children: [const SizedBox(width: 24), Text('未分组')]),
-            onTap: () => provider.moveSettingItemToGroup(itemUuid: item.uuid, targetGroupUuid: ''),
+            onTap: () => provider.moveSettingItemToGroup(
+              itemUuid: item.uuid,
+              targetGroupUuid: '',
+              isNote: _isNote,
+            ),
           ),
         );
       }
@@ -1454,6 +1516,7 @@ class _SettingPanelState extends State<SettingPanel>
           id: item.uuid,
           title: item.title,
           type: item.isGraph ? EditorTabType.settingGraph : EditorTabType.settings,
+          isNote: _isNote,
         )),
       ),
       ContextMenuItem(
@@ -1461,15 +1524,19 @@ class _SettingPanelState extends State<SettingPanel>
         onTap: () {
           showInputDialog(
             context: context,
-            title: '重命名设定',
-            hintText: '请输入设定标题',
+            title: _isNote ? '重命名笔记' : '重命名设定',
+            hintText: _isNote ? '请输入笔记标题' : '请输入设定标题',
             initialValue: item.title,
             confirmText: '确定',
             cancelText: '取消',
             onConfirm: (newTitle) async {
               if (newTitle == item.title) return null;
-              final success = await provider.renameSettingItem(itemUuid: item.uuid, newTitle: newTitle);
-              return success ? null : '已存在同名设定';
+              final success = await provider.renameSettingItem(
+                itemUuid: item.uuid,
+                newTitle: newTitle,
+                isNote: _isNote,
+              );
+              return success ? null : (_isNote ? '已存在同名笔记' : '已存在同名设定');
             },
           );
         },
@@ -1483,7 +1550,7 @@ class _SettingPanelState extends State<SettingPanel>
           onTap: () => FileExplorer.revealAll([provider.getSettingItemFilePath(item)]),
         ),
       ContextMenuItem(
-        labelText: '导出设定',
+        labelText: _isNote ? '导出笔记' : '导出设定',
         onTap: () {
           _handleSettingItemExport(item);
         },
@@ -1495,16 +1562,24 @@ class _SettingPanelState extends State<SettingPanel>
         onTap: () {
           showConfirmDialog(
             context: context,
-            title: '删除设定',
-            description: '设定「${item.title}」将被移入回收站，\n你可以在回收站中恢复。',
+            title: _isNote ? '删除笔记' : '删除设定',
+            description: _isNote
+                ? '笔记「${item.title}」将被永久删除，无法恢复。'
+                : '设定「${item.title}」将被移入回收站，\n你可以在回收站中恢复。',
             type: ConfirmType.delete,
             confirmText: '删除',
             cancelText: '取消',
             onConfirm: () async {
-              final success = await provider.deleteSettingItem(itemUuid: item.uuid);
+              final success = await provider.deleteSettingItem(
+                itemUuid: item.uuid,
+                isNote: _isNote,
+              );
               if (!mounted) return;
               if (success) {
-                SnackBarService.show(context, '设定「${item.title}」已移入回收站');
+                SnackBarService.show(
+                  context,
+                  _isNote ? '笔记「${item.title}」已删除' : '设定「${item.title}」已移入回收站',
+                );
               }
             },
           );
@@ -1522,7 +1597,7 @@ class _SettingPanelState extends State<SettingPanel>
     // 判断当前是否为展开状态
     final isCurrentlyExpanded = isUnassigned
         ? !_isUnassignedCollapsed
-        : (provider.settingGroups.where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
+        : (_groupsOf(provider).where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
 
     // 折叠当前吸顶分组时，记录其起始偏移，折叠后跳转到此位置使分组标题保持可见
     if (isCurrentlyExpanded && _stickyGroupUuid == groupUuid) {
@@ -1540,7 +1615,7 @@ class _SettingPanelState extends State<SettingPanel>
       _saveUnassignedCollapsedState();
     } else {
       // 切换分组的展开状态（通过 Provider 写入数据库）
-      provider.toggleSettingGroupExpanded(groupUuid: groupUuid);
+      provider.toggleSettingGroupExpanded(groupUuid: groupUuid, isNote: _isNote);
     }
   }
 
@@ -1563,7 +1638,13 @@ class _SettingPanelState extends State<SettingPanel>
     } else {
       // 单击：以预览模式打开
       workspaceProvider.openTab(
-        EditorTab(id: item.uuid, title: item.title, type: tabType, isPreview: true),
+        EditorTab(
+          id: item.uuid,
+          title: item.title,
+          type: tabType,
+          isNote: _isNote,
+          isPreview: true,
+        ),
         isPreview: true,
       );
     }
@@ -1580,16 +1661,17 @@ class _SettingPanelState extends State<SettingPanel>
     final tab = provider.currentTab;
     if (tab == null) return;
 
-    // 仅处理设定类标签页
+    // 仅处理当前作用域的设定类标签页
     if (tab.type != EditorTabType.settings && tab.type != EditorTabType.settingGraph) {
       return;
     }
+    if (tab.isNote != _isNote) return;
 
     // 查找设定项
-    final targetItem = provider.settingItems.where((i) => i.uuid == tab.id).firstOrNull;
+    final targetItem = _itemsOf(provider).where((i) => i.uuid == tab.id).firstOrNull;
     if (targetItem == null) return;
 
-    final tree = provider.settingGroupTree;
+    final tree = _treeOf(provider);
     final groupUuid = targetItem.groupUuid;
 
     // 未分组（或分组已不存在）时展开未分组后滚动
@@ -1610,7 +1692,7 @@ class _SettingPanelState extends State<SettingPanel>
     final path = tree.pathUuidsOf(groupUuid);
     final hasCollapsed = path.any((uuid) => !(tree.byUuid(uuid)?.isExpanded ?? true));
     if (hasCollapsed) {
-      provider.expandSettingGroupAncestors(groupUuid).then((_) {
+      provider.expandSettingGroupAncestors(groupUuid, isNote: _isNote).then((_) {
         if (!mounted) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _scrollToSettingItemOffset(targetItem.uuid);
@@ -1666,7 +1748,7 @@ class _SettingPanelState extends State<SettingPanel>
   /// 全选/取消全选
   void _toggleSelectAll() {
     setState(() {
-      final allItems = context.read<WorkspaceProvider>().settingItems;
+      final allItems = _itemsOf(context.read<WorkspaceProvider>());
       if (_selectedItemIds.length == allItems.length) {
         _selectedItemIds.clear();
       } else {
@@ -1691,7 +1773,7 @@ class _SettingPanelState extends State<SettingPanel>
 
   /// 判断是否全选
   bool _isAllSelected() {
-    final allItems = context.read<WorkspaceProvider>().settingItems;
+    final allItems = _itemsOf(context.read<WorkspaceProvider>());
     return allItems.isNotEmpty && _selectedItemIds.length == allItems.length;
   }
 
@@ -1828,7 +1910,7 @@ class _SettingPanelState extends State<SettingPanel>
   /// 处理批量导出
   void _handleBatchExport() {
     final workspaceProvider = context.read<WorkspaceProvider>();
-    final selectedItems = workspaceProvider.settingItems
+    final selectedItems = _itemsOf(workspaceProvider)
         .where((i) => _selectedItemIds.contains(i.uuid))
         .toList();
 
@@ -1838,14 +1920,14 @@ class _SettingPanelState extends State<SettingPanel>
       context: context,
       mode: ExportMode.setting,
       settingItems: selectedItems,
-      bookTitle: workspaceProvider.bookTitle,
+      bookTitle: _isNote ? '笔记' : workspaceProvider.bookTitle,
     );
   }
 
   /// 处理批量移动到分组
   void _handleBatchMoveToGroup() {
     final workspaceProvider = context.read<WorkspaceProvider>();
-    final groups = workspaceProvider.settingGroups;
+    final groups = _groupsOf(workspaceProvider);
 
     // 没有分组时无法移动
     if (groups.isEmpty) return;
@@ -1854,7 +1936,7 @@ class _SettingPanelState extends State<SettingPanel>
     final menuItems = <ContextMenuItem>[];
 
     // 添加各分组选项（按分组树顺序显示完整路径）
-    final tree = workspaceProvider.settingGroupTree;
+    final tree = _treeOf(workspaceProvider);
     for (final group in tree.flattenPreorder()) {
       menuItems.add(ContextMenuItem(
         labelText: tree.fullNameOf(group.uuid),
@@ -1895,6 +1977,7 @@ class _SettingPanelState extends State<SettingPanel>
     final count = await workspaceProvider.batchMoveSettingItemsToGroup(
       itemUuids: _selectedItemIds.toList(),
       targetGroupUuid: targetGroupUuid,
+      isNote: _isNote,
     );
 
     if (!mounted) return;
@@ -1902,37 +1985,47 @@ class _SettingPanelState extends State<SettingPanel>
     if (count > 0) {
       final groupName = targetGroupUuid.isEmpty
           ? '未分组'
-          : workspaceProvider.getSettingGroupFullName(targetGroupUuid);
-      SnackBarService.show(context, '已移动 $count 个设定项至「$groupName」');
+          : _groupFullName(workspaceProvider, targetGroupUuid);
+      SnackBarService.show(
+        context,
+        _isNote ? '已移动 $count 个笔记至「$groupName」' : '已移动 $count 个设定项至「$groupName」',
+      );
       _exitBatchMode();
     } else {
-      SnackBarService.show(context, '移动失败，目标分组下可能存在同名设定项');
+      SnackBarService.show(
+        context,
+        _isNote ? '移动失败，目标分组下可能存在同名笔记' : '移动失败，目标分组下可能存在同名设定项',
+      );
     }
   }
 
   /// 处理批量删除
   void _handleBatchDelete() {
     final count = _selectedItemIds.length;
+    final itemLabel = _isNote ? '笔记' : '设定项';
 
     showConfirmDialog(
       context: context,
-      title: '批量删除设定',
-      description: '确定要删除选中的 $count 个设定项吗？\n删除后可在回收站中恢复。',
+      title: _isNote ? '批量删除笔记' : '批量删除设定',
+      description: _isNote
+          ? '确定要永久删除选中的 $count 个笔记吗？\n删除后无法恢复。'
+          : '确定要删除选中的 $count 个设定项吗？\n删除后可在回收站中恢复。',
       type: ConfirmType.delete,
       confirmText: '删除',
       cancelText: '取消',
       onConfirm: () async {
         final dismissLoading = showLoadingDialog(
           context: context,
-          message: '正在删除 $count 个设定项，请稍候...',
+          message: '正在删除 $count 个$itemLabel，请稍候...',
         );
         try {
           final deletedCount = await context.read<WorkspaceProvider>().batchDeleteSettingItems(
             itemUuids: _selectedItemIds.toList(),
+            isNote: _isNote,
           );
           if (!mounted) return;
           if (deletedCount > 0) {
-            SnackBarService.show(context, '已删除 $deletedCount 个设定项');
+            SnackBarService.show(context, '已删除 $deletedCount 个$itemLabel');
             _exitBatchMode();
           }
         } finally {

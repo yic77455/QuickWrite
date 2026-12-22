@@ -7,7 +7,7 @@ import 'panels/setting_panel.dart';
 
 /// 工作台左侧边栏组件
 ///
-/// 包含章节目录和设定两个可切换的面板
+/// 包含章节目录、设定与笔记三个可切换的面板
 /// 支持左右滑动切换面板
 /// 支持平滑的展开/收起动画
 class LeftSidebar extends StatefulWidget {
@@ -127,9 +127,10 @@ class _LeftSidebarState extends State<LeftSidebar>
     }
   }
 
-  /// 标签页对应的面板索引：设定与设定图谱为 1，其余为 0；备份预览与无标签页不联动面板
+  /// 标签页对应的面板索引：笔记为 2，设定与设定图谱为 1，其余为 0；备份预览与无标签页不联动面板
   int? _panelIndexForTab(EditorTab? tab) {
     if (tab == null || tab.type == EditorTabType.backupPreview) return null;
+    if (tab.isNote) return 2;
     return tab.type == EditorTabType.settings ||
             tab.type == EditorTabType.settingGraph
         ? 1
@@ -246,7 +247,7 @@ class _LeftSidebarState extends State<LeftSidebar>
   /// 构建标签切换按钮组（iOS 分段控制器风格）
   Widget _buildTabButtons(BuildContext context, WorkspaceProvider provider) {
     return SegmentedControl(
-      labels: const ['章节', '设定'],
+      labels: const ['章节', '设定', '笔记'],
       selectedIndex: _currentPageIndex,
       onChanged: (index) => _onTabPressed(index, provider),
     );
@@ -301,7 +302,11 @@ class _LeftSidebarState extends State<LeftSidebar>
           provider.setLeftSidebarSelectedIndex(index);
         }
       },
-      children: const [ChapterPanel(), SettingPanel()],
+      children: const [
+        ChapterPanel(),
+        SettingPanel(),
+        SettingPanel(isNotes: true),
+      ],
     );
   }
 }

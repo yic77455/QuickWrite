@@ -145,6 +145,9 @@ class OutlineEditor extends StatefulWidget {
   /// 为空时不启用关键词功能（如未提供工作台的场景）。
   final OutlineKeywordService? keywordService;
 
+  /// 是否为全局笔记（关联仅在笔记作用域内生效，不提供关键词绑定）
+  final bool isNote;
+
   /// 视图模式变化回调（节点树 ↔ 思维导图）
   ///
   /// 顶部工具栏据此在「段落整理」与「平衡布局」之间切换功能按钮。
@@ -170,6 +173,7 @@ class OutlineEditor extends StatefulWidget {
     this.restoreLastEditPosition = false,
     this.isActive = true,
     this.keywordService,
+    this.isNote = false,
     this.onViewModeChanged,
   });
 
@@ -1935,10 +1939,14 @@ class OutlineEditorState extends State<OutlineEditor>
     _restoreMindMapFocusIfIdle();
   }
 
+  /// 当前大纲是否支持绑定关键词（笔记不提供该功能）
+  bool get supportsKeywords => !widget.isNote && widget.keywordService != null;
+
   /// 为当前活动节点打开关键词绑定卡片
   ///
-  /// 供移动端工具栏等外部入口调用；无活动节点或只读时不响应。
+  /// 供移动端工具栏等外部入口调用；无活动节点、只读或笔记时不响应。
   void showKeywordCardForActiveNode() {
+    if (!supportsKeywords) return;
     final String? nodeId = _activeNodeId;
     if (nodeId != null) _showKeywordCard(nodeId);
   }
@@ -2096,16 +2104,21 @@ class OutlineEditorState extends State<OutlineEditor>
     if (start >= end) return;
 
     final WorkspaceProvider provider = context.read<WorkspaceProvider>();
+    final bool isNote = widget.isNote;
     final OutlineLinkTarget? target = await OutlineLinkDialog.show(
       context: context,
-      chapters: provider.chapters,
-      settingItems: provider.settingItems,
+      // 笔记不与任何作品交互，只能关联笔记内的文件
+      chapters: isNote ? const [] : provider.chapters,
+      settingItems: isNote ? provider.noteItems : provider.settingItems,
       currentSettingItemUuid: widget.settingItemUuid ?? '',
       readChapterContent: provider.readChapterContent,
       readSettingItemContent: provider.readSettingItemContent,
       readSettingGraphNodes: provider.readSettingGraphNodes,
       volumeNameOf: provider.getVolumeName,
-      groupNameOf: provider.getSettingGroupFullName,
+      groupNameOf: isNote
+          ? (uuid) => provider.getSettingGroupFullName(uuid, isNote: true)
+          : provider.getSettingGroupFullName,
+      outlineLabel: isNote ? '笔记' : '设定',
     );
     if (target == null || !mounted) return;
 
@@ -2251,7 +2264,9 @@ class OutlineEditorState extends State<OutlineEditor>
       return;
     }
 
-    final bool located = await context.read<WorkspaceProvider>().navigateToOutlineLink(target);
+    final bool located = await context
+        .read<WorkspaceProvider>()
+        .navigateToOutlineLink(target, isNote: widget.isNote);
     if (!located && mounted) {
       SnackBarService.showError(context, '无法定位关联目标，目标可能已被修改或删除');
     }
@@ -7621,12 +7636,14 @@ class OutlineEditorState extends State<OutlineEditor>
       labelText: '插入',
       icon: Icons.library_add_outlined,
       children: [
-        ContextMenuItem(
-          labelText: '关键词',
-          icon: Icons.sell_outlined,
-          enabled: !isReadOnly && !hasNodeSelection && hasTarget,
-          onTap: () => _showKeywordCardForContextMenu(nodeId),
-        ),
+        // 笔记不提供大纲关键词绑定
+        if (!widget.isNote && widget.keywordService != null)
+          ContextMenuItem(
+            labelText: '关键词',
+            icon: Icons.sell_outlined,
+            enabled: !isReadOnly && !hasNodeSelection && hasTarget,
+            onTap: () => _showKeywordCardForContextMenu(nodeId),
+          ),
         ContextMenuItem(
           labelText: '关联',
           icon: Icons.link,

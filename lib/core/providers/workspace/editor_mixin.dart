@@ -1425,13 +1425,15 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 正文目标打开章节标签页并按段落定位，设定目标打开设定标签页并定位节点，
   /// 图谱目标打开图谱标签页并选中节点。
   /// 返回 false 表示目标已被删除或无法定位，供调用方提示用户。
-  Future<bool> navigateToOutlineLink(OutlineLinkTarget target) async {
+  Future<bool> navigateToOutlineLink(OutlineLinkTarget target, {bool isNote = false}) async {
     switch (target.type) {
       case OutlineLinkTargetType.setting:
-        return _navigateToLinkedSetting(target);
+        return _navigateToLinkedSetting(target, isNote: isNote);
       case OutlineLinkTargetType.graphNode:
-        return _navigateToLinkedGraphNode(target);
+        return _navigateToLinkedGraphNode(target, isNote: isNote);
       case OutlineLinkTargetType.chapter:
+        // 笔记不与任何作品交互，不跳转到作品章节
+        if (isNote) return false;
         return _navigateToLinkedChapter(target);
     }
   }
@@ -1450,11 +1452,13 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     String anchorText = '',
     int paragraphIndex = -1,
     int paragraphCount = 0,
+    bool isNote = false,
   }) async {
     if (sourceUuid.isEmpty) return false;
 
     final int existingIndex = _openedTabs.indexWhere((t) => t.id == sourceUuid);
     if (isChapter) {
+      if (isNote) return false;
       if (paragraphIndex < 0) {
         if (existingIndex != -1) {
           _currentTabIndex = existingIndex;
@@ -1493,13 +1497,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         notifyListeners();
         return true;
       }
-      final item = _settingItems.where((i) => i.uuid == sourceUuid).firstOrNull;
+      final item = _itemsFor(isNote).where((i) => i.uuid == sourceUuid).firstOrNull;
       if (item == null) return false;
       await _openSearchResultTab(
         EditorTab(
           id: item.uuid,
           title: item.title,
           type: EditorTabType.settings,
+          isNote: isNote,
           isPreview: true,
         ),
       );
@@ -1516,13 +1521,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         nodePath: nodePath,
         anchorText: anchorText,
       ),
+      isNote: isNote,
     );
   }
 
   /// 跳转到关联的设定文件节点
-  Future<bool> _navigateToLinkedSetting(OutlineLinkTarget target) async {
+  Future<bool> _navigateToLinkedSetting(OutlineLinkTarget target, {bool isNote = false}) async {
     final int existingIndex = _openedTabs.indexWhere(
-      (t) => t.id == target.targetUuid,
+      (t) => t.id == target.targetUuid && t.isNote == isNote,
     );
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
@@ -1541,7 +1547,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
 
     // 目标设定项已被删除时不跳转
-    final item = _settingItems
+    final item = _itemsFor(isNote)
         .where((i) => i.uuid == target.targetUuid)
         .firstOrNull;
     if (item == null) return false;
@@ -1550,6 +1556,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       id: item.uuid,
       title: item.title,
       type: EditorTabType.settings,
+      isNote: isNote,
       isPreview: true,
     );
     await _openSearchResultTab(tab);
@@ -1574,16 +1581,16 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   }
 
   /// 跳转到关联的设定图谱节点
-  Future<bool> _navigateToLinkedGraphNode(OutlineLinkTarget target) async {
+  Future<bool> _navigateToLinkedGraphNode(OutlineLinkTarget target, {bool isNote = false}) async {
     final int existingIndex = _openedTabs.indexWhere(
-      (t) => t.id == target.targetUuid,
+      (t) => t.id == target.targetUuid && t.isNote == isNote,
     );
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
       notifyListeners();
     } else {
       // 目标设定项已被删除时不跳转
-      final item = _settingItems
+      final item = _itemsFor(isNote)
           .where((i) => i.uuid == target.targetUuid)
           .firstOrNull;
       if (item == null) return false;
@@ -1594,6 +1601,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           id: item.uuid,
           title: item.title,
           type: item.isGraph ? EditorTabType.settingGraph : EditorTabType.settings,
+          isNote: isNote,
           isPreview: true,
         ),
         isPreview: true,
@@ -2344,6 +2352,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     final tab = _openedTabs.where((t) => t.id == tabId).firstOrNull;
     if (tab == null) return;
+    // 笔记不参与作品的历史版本备份
+    if (tab.isNote) return;
 
     // 章节类型：通过文本控制器获取内容
     if (tab.type == EditorTabType.chapter) {
@@ -2434,6 +2444,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     final entries = <TabSessionEntry>[];
     for (final tab in _openedTabs) {
       if (tab.type == EditorTabType.backupPreview) continue;
+      // 笔记为全作品通用内容，不随作品会话保存与恢复
+      if (tab.isNote) continue;
       entries.add(
         TabSessionEntry(
           id: tab.id,
@@ -2597,16 +2609,16 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       if (editorState is! SettingGraphEditorState) return false;
       final success = await editorState.saveNow();
       if (success) {
-        await markSettingGraphSaved(tab.id);
+        await markSettingGraphSaved(tab.id, isNote: tab.isNote);
         tab.isModified = false;
         notifyListeners();
       }
       return success;
     }
 
-    // 设定项类型保存到文件
+    // 设定项/笔记类型保存到文件
     if (tab.type == EditorTabType.settings) {
-      final item = _settingItems.firstWhere(
+      final item = _itemsFor(tab.isNote).firstWhere(
         (i) => i.uuid == tab.id,
         orElse: () => throw Exception('找不到设定项: ${tab.id}'),
       );
@@ -2626,6 +2638,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       final titleUpdated = await renameSettingItem(
         itemUuid: item.uuid,
         newTitle: tab.title,
+        isNote: tab.isNote,
       );
       if (!titleUpdated) return false;
 
@@ -2683,7 +2696,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         if (editorState is SettingGraphEditorState) {
           final success = await editorState.saveNow();
           if (success) {
-            await markSettingGraphSaved(tab.id);
+            await markSettingGraphSaved(tab.id, isNote: tab.isNote);
             tab.isModified = false;
             savedCount++;
           }
@@ -2693,7 +2706,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 大纲类型保存
       if (tab.type == EditorTabType.settings) {
         try {
-          final item = _settingItems.firstWhere((i) => i.uuid == tab.id);
+          final item = _itemsFor(tab.isNote).firstWhere((i) => i.uuid == tab.id);
 
           // 从大纲编辑器状态获取序列化后的纯文本内容
           final outlineState = tab.editorKey.currentState;
@@ -2710,6 +2723,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           final titleUpdated = await renameSettingItem(
             itemUuid: item.uuid,
             newTitle: tab.title,
+            isNote: tab.isNote,
           );
           if (!titleUpdated) continue;
 
@@ -2792,7 +2806,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         if (editorState is SettingGraphEditorState) {
           final success = await editorState.saveNow();
           if (success) {
-            await markSettingGraphSaved(tab.id);
+            await markSettingGraphSaved(tab.id, isNote: tab.isNote);
             tab.isModified = false;
           }
         }
@@ -2801,7 +2815,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 大纲类型自动保存
       if (tab.type == EditorTabType.settings) {
         try {
-          final item = _settingItems.firstWhere((i) => i.uuid == tab.id);
+          final item = _itemsFor(tab.isNote).firstWhere((i) => i.uuid == tab.id);
 
           // 从大纲编辑器状态获取序列化后的纯文本内容
           final outlineState = tab.editorKey.currentState;
@@ -2815,7 +2829,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           final content = outlineState.serializeToText();
 
           // 更新设定项标题
-          await renameSettingItem(itemUuid: item.uuid, newTitle: tab.title);
+          await renameSettingItem(itemUuid: item.uuid, newTitle: tab.title, isNote: tab.isNote);
 
           final success = await saveSettingItemContent(item, content);
           if (success) {
@@ -2853,6 +2867,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         tab.sessionBaselineWordCount = tab.wordCount;
         tab.recordedSessionWords = 0;
       } else if (tab.type == EditorTabType.settings &&
+          !tab.isNote &&
           tab.sessionBaselineInitialized) {
         // 设定项字数由大纲编辑器持续上报，直接以当前字数重置基线
         tab.sessionBaselineWordCount = tab.wordCount;
@@ -2877,9 +2892,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (_currentBook == null) return;
 
     _sessionTracker = WritingSessionTracker();
-    // 设定图谱的编辑不计入码字统计与码字时长
+    // 设定图谱与笔记的编辑不计入码字统计与码字时长
     _sessionTracker!.isStatsSuppressed =
-        () => currentTab?.type == EditorTabType.settingGraph;
+        () => currentTab?.type == EditorTabType.settingGraph || (currentTab?.isNote ?? false);
     await _sessionTracker!.init(_currentBook!.uuid);
     // 注册跨天与持久化回调
     _sessionTracker!.onDayChanged = _onSessionDayChanged;
@@ -2979,9 +2994,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       return;
     }
 
-    // 未找到章节标签页时，查找匹配标题的大纲标签页
+    // 未找到章节标签页时，查找匹配标题的大纲标签页（排除全局笔记）
     final outlineIndex = _openedTabs.indexWhere(
-      (t) => t.type == EditorTabType.settings && t.title == chapterTitle,
+      (t) => t.type == EditorTabType.settings && !t.isNote && t.title == chapterTitle,
     );
 
     if (outlineIndex == -1) return;
