@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 
 /// 悬停 / 按下缩放组件
 ///
 /// 颜色色块、图标按钮等无背景元素的统一交互反馈：
 /// 鼠标悬停时放大、按下时缩小，松开或取消触摸后恢复原大小。
+/// 移动端会根据可视尺寸自动扩展触控感应区，桌面端保持原有尺寸。
 /// [onTap] 为 null 时组件不可交互，也不产生缩放与指针变化。
 /// [child] 与 [builder] 二选一，需要根据按压状态改变内容时使用 [builder]。
 class PressScale extends StatefulWidget {
@@ -75,22 +78,24 @@ class _PressScaleState extends State<PressScale> {
         _pressed ? widget.pressedScale : (_hovered ? widget.hoverScale : 1);
     final Widget content = widget.builder?.call(context, _pressed) ?? widget.child!;
 
-    return MouseRegion(
-      cursor: _enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: _enabled ? (_) => setState(() => _hovered = true) : null,
-      onExit: _enabled ? (_) => setState(() => _hovered = false) : null,
-      child: Listener(
-        onPointerDown: _enabled ? (_) => _setPressed(true) : null,
-        onPointerUp: _enabled ? (_) => _setPressed(false) : null,
-        onPointerCancel: _enabled ? (_) => _setPressed(false) : null,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _enabled ? widget.onTap : null,
-          child: AnimatedScale(
-            scale: scale,
-            duration: widget.duration,
-            curve: Curves.easeOut,
-            child: content,
+    return _TouchHitArea(
+      child: MouseRegion(
+        cursor: _enabled ? SystemMouseCursors.click : MouseCursor.defer,
+        onEnter: _enabled ? (_) => setState(() => _hovered = true) : null,
+        onExit: _enabled ? (_) => setState(() => _hovered = false) : null,
+        child: Listener(
+          onPointerDown: _enabled ? (_) => _setPressed(true) : null,
+          onPointerUp: _enabled ? (_) => _setPressed(false) : null,
+          onPointerCancel: _enabled ? (_) => _setPressed(false) : null,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _enabled ? widget.onTap : null,
+            child: AnimatedScale(
+              scale: scale,
+              duration: widget.duration,
+              curve: Curves.easeOut,
+              child: content,
+            ),
           ),
         ),
       ),
@@ -108,8 +113,8 @@ class PressScaleIconButton extends StatelessWidget {
   /// 自定义图标构建器，接收当前图标颜色（含选中/按下状态），优先于 [icon]
   final Widget Function(Color color)? iconBuilder;
 
-  /// 提示文本，鼠标悬停或移动端长按时显示
-  final String tooltip;
+  /// 提示文本，鼠标悬停或移动端长按时显示，为空时不显示
+  final String? tooltip;
 
   /// 点击回调，为 null 时按钮不可交互且无按下反馈
   final VoidCallback? onPressed;
@@ -129,7 +134,7 @@ class PressScaleIconButton extends StatelessWidget {
   /// 或提亮（深色主题），保证两种状态下按下都有明显的颜色变化。
   final Color? pressedColor;
 
-  /// 按钮边长，默认 44
+  /// 按钮可视边长，默认 44；移动端触控感应区不足最小边长时自动向外补足
   final double size;
 
   /// 图标大小，默认 20
@@ -144,7 +149,7 @@ class PressScaleIconButton extends StatelessWidget {
   const PressScaleIconButton({
     super.key,
     required this.icon,
-    required this.tooltip,
+    this.tooltip,
     this.iconBuilder,
     this.onPressed,
     this.isSelected = false,
@@ -170,31 +175,75 @@ class PressScaleIconButton extends StatelessWidget {
             ? Color.alphaBlend(colorScheme.onSurface.withValues(alpha: 0.2), baseColor)
             : colorScheme.primary);
 
-    return CursorTooltipTarget(
-      tooltipContent: Text(tooltip),
-      child: PressScale(
-        onTap: onPressed,
-        pressedScale: pressedScale,
-        // 图标按钮保持原有的纯按下反馈，悬停不放大
-        hoverScale: 1,
-        duration: duration,
-        // 按压状态由 PressScale 统一持有，此处只负责按状态渲染图标
-        builder: (context, pressed) => SizedBox(
-          width: size,
-          height: size,
-          child: Center(
-            child: TweenAnimationBuilder<Color?>(
-              tween: ColorTween(end: pressed ? pressedColor : baseColor),
-              duration: duration,
-              builder: (context, color, _) {
-                final Color currentColor = color ?? baseColor;
-                return iconBuilder?.call(currentColor) ??
-                    Icon(icon, size: iconSize, color: currentColor);
-              },
-            ),
+    final Widget button = PressScale(
+      onTap: onPressed,
+      pressedScale: pressedScale,
+      // 图标按钮保持原有的纯按下反馈，悬停不放大
+      hoverScale: 1,
+      duration: duration,
+      // 按压状态由 PressScale 统一持有，此处只负责按状态渲染图标
+      builder: (context, pressed) => SizedBox(
+        width: size,
+        height: size,
+        child: Center(
+          child: TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: pressed ? pressedColor : baseColor),
+            duration: duration,
+            builder: (context, color, _) {
+              final Color currentColor = color ?? baseColor;
+              return iconBuilder?.call(currentColor) ??
+                  Icon(icon, size: iconSize, color: currentColor);
+            },
           ),
         ),
       ),
     );
+
+    final String? tooltip = this.tooltip;
+    if (tooltip == null) return button;
+    return CursorTooltipTarget(
+      tooltipContent: Text(tooltip),
+      child: button,
+    );
+  }
+}
+
+/// 移动端最小触控感应边长
+const double _minTouchTargetSize = 44.0;
+
+/// 触控感应区扩展盒
+///
+/// 布局尺寸与子组件一致，移动端在可视区域外补足到最小触控边长，
+/// 桌面端保持原有的点击与悬停范围。
+class _TouchHitArea extends SingleChildRenderObjectWidget {
+  const _TouchHitArea({required super.child});
+
+  @override
+  _RenderTouchHitArea createRenderObject(BuildContext context) => _RenderTouchHitArea();
+}
+
+class _RenderTouchHitArea extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!PlatformCapabilities.isMobile) {
+      return super.hitTest(result, position: position);
+    }
+
+    final double expandX = (_minTouchTargetSize - size.width).clamp(0.0, double.infinity) / 2;
+    final double expandY = (_minTouchTargetSize - size.height).clamp(0.0, double.infinity) / 2;
+    final Rect hitRect = Rect.fromLTRB(
+      -expandX,
+      -expandY,
+      size.width + expandX,
+      size.height + expandY,
+    );
+    if (!hitRect.contains(position)) return false;
+
+    // 感应区内的命中点收敛到可视范围，使子树手势照常响应
+    final Offset inside = Offset(
+      position.dx.clamp(0.0, size.width > 0 ? size.width - 0.001 : 0.0),
+      position.dy.clamp(0.0, size.height > 0 ? size.height - 0.001 : 0.0),
+    );
+    return super.hitTest(result, position: inside);
   }
 }

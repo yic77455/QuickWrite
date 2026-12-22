@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 import 'package:quick_write/shared/widgets/segmented_control.dart';
 
@@ -79,14 +80,13 @@ class NameResultPanel extends StatelessWidget {
             ],
             const Spacer(),
             if (onClear != null && names.isNotEmpty)
-              CursorTooltipTarget(
-                tooltipContent: Text('清空${tab.label}'),
-                child: IconButton(
-                  onPressed: onClear,
-                  icon: const Icon(Icons.delete_sweep_outlined),
-                  iconSize: 18,
-                  visualDensity: VisualDensity.compact,
-                ),
+              PressScaleIconButton(
+                icon: Icons.delete_sweep_outlined,
+                tooltip: '清空${tab.label}',
+                onPressed: onClear,
+                size: 20,
+                iconSize: 18,
+                pressedColor: colorScheme.error,
               ),
           ],
         ),

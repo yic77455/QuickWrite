@@ -292,13 +292,13 @@ class _ThemeMenuButtonState extends State<_ThemeMenuButton> {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
+    return PressScaleIconButton(
       key: _buttonKey,
-      icon: const Icon(Icons.more_horiz, size: 18),
+      icon: Icons.more_horiz,
       tooltip: '更多操作',
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
       onPressed: _showMenu,
+      size: 32,
+      iconSize: 18,
     );
   }
 

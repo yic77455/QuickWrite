@@ -458,12 +458,14 @@ class _ImportBookDialogContentState extends State<_ImportBookDialogContent> {
                 ),
                 if (hasSelection && !_isImporting) ...[
                   const SizedBox(width: 8),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 18),
+                  PressScaleIconButton(
+                    icon: Icons.close,
+                    tooltip: '清除选择',
                     onPressed: _clearCurrentSelection,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    color: colorScheme.onSurface.withValues(alpha: 0.5),
+                    size: 22,
+                    iconSize: 18,
+                    unselectedColor: colorScheme.onSurface.withValues(alpha: 0.5),
+                    pressedColor: colorScheme.error,
                   ),
                 ],
               ],

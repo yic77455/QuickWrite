@@ -193,19 +193,23 @@ class AboutPage extends StatelessWidget {
   Widget _buildBackButton(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return IconButton(
-      icon: const Icon(Icons.arrow_back, size: 20),
-      tooltip: '返回',
-      // 半透明圆形底：在面板光晕背景及明暗主题下都保持清晰的点击暗示
-      style: IconButton.styleFrom(
-        backgroundColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.2),
-        foregroundColor: colorScheme.onSurfaceVariant,
-        shape: const CircleBorder(),
-        minimumSize: const Size(36, 36),
-        maximumSize: const Size(36, 36),
-        padding: EdgeInsets.zero,
+    return CursorTooltipTarget(
+      tooltipContent: const Text('返回'),
+      child: PressScale(
+        onTap: () => context.read<HomeStateProvider>().backToRootPage(),
+        pressedScale: 0.85,
+        hoverScale: 1,
+        // 半透明圆形底：在面板光晕背景及明暗主题下都保持清晰的点击暗示
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHigh.withValues(alpha: 0.2),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Icons.arrow_back, size: 20, color: colorScheme.onSurfaceVariant),
+        ),
       ),
-      onPressed: () => context.read<HomeStateProvider>().backToRootPage(),
     );
   }
 

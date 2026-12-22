@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/recycle_bin.dart';
 import 'package:quick_write/core/services/app_paths.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
@@ -243,7 +244,28 @@ class _HoverIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    
+    final Widget content = Padding(
+      padding: const EdgeInsets.all(8),
+      child: Icon(
+        icon,
+        size: 20,
+        color: color,
+      ),
+    );
+
+    // 移动端无悬停状态，改用按下缩放反馈，避免出现水波纹
+    if (PlatformCapabilities.isMobile) {
+      return CursorTooltipTarget(
+        tooltipContent: Text(tooltip),
+        child: PressScale(
+          onTap: onPressed,
+          pressedScale: 0.85,
+          hoverScale: 1,
+          child: content,
+        ),
+      );
+    }
+
     return CursorTooltipTarget(
       tooltipContent: Text(tooltip),
       child: InkWell(
@@ -252,14 +274,7 @@ class _HoverIconButton extends StatelessWidget {
         hoverColor: hoverBackgroundColor,
         splashColor: hoverBackgroundColor.withValues(alpha: 0.3),
         highlightColor: hoverBackgroundColor.withValues(alpha: 0.2),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Icon(
-            icon,
-            size: 20,
-            color: color,
-          ),
-        ),
+        child: content,
       ),
     );
   }

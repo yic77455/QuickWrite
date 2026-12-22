@@ -8,6 +8,7 @@ import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/color_swatch_option.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_snackbar.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
@@ -37,16 +38,13 @@ Future<void> showCustomHighlightDialog({
 
 /// 标题栏帮助按钮：点击弹出正则用法说明
 Widget _buildRegexHelpButton(BuildContext context) {
-  return CursorTooltipTarget(
-    tooltipContent: const Text('正则表达式用法'),
-    child: IconButton(
-        onPressed: () => _showRegexHelp(context),
-        icon: const Icon(Icons.help_outline_rounded, size: 16),
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-        visualDensity: VisualDensity.compact,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+  return PressScaleIconButton(
+    icon: Icons.help_outline_rounded,
+    tooltip: '正则表达式用法',
+    onPressed: () => _showRegexHelp(context),
+    size: 26,
+    iconSize: 16,
+    unselectedColor: Theme.of(context).colorScheme.onSurfaceVariant,
   );
 }
 

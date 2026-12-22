@@ -291,12 +291,15 @@ class _KeyColorRow extends StatelessWidget {
                 ),
               ),
               // 重置按钮：仅在已覆盖时可点击
-              IconButton(
-                icon: const Icon(Icons.restart_alt, size: 18),
-                tooltip: '恢复基底颜色',
-                onPressed: isOverridden ? () => onChanged(null) : null,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              Opacity(
+                opacity: isOverridden ? 1 : 0.38,
+                child: PressScaleIconButton(
+                  icon: Icons.restart_alt,
+                  tooltip: '恢复基底颜色',
+                  onPressed: isOverridden ? () => onChanged(null) : null,
+                  size: 32,
+                  iconSize: 18,
+                ),
               ),
             ],
           ),

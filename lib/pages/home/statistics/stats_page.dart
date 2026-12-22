@@ -244,30 +244,29 @@ class _StatsPageState extends State<StatsPage> {
     final colorScheme = Theme.of(context).colorScheme;
     return Transform.translate(
       offset: offset,
-      child: CursorTooltipTarget(
-        showTooltip: true,
-        tooltipContent: Text('统计设置', style: context.bodySmall),
-        child: IconButton(
-          icon: const Icon(Icons.settings_rounded),
-          iconSize: iconSize,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-          color: colorScheme.onSurfaceVariant,
-          onPressed: () => showWritingStatsSettingsDialog(
-            context: context,
-            provider: statsProvider,
-          ),
+      child: PressScaleIconButton(
+        icon: Icons.settings_rounded,
+        tooltip: '统计设置',
+        onPressed: () => showWritingStatsSettingsDialog(
+          context: context,
+          provider: statsProvider,
         ),
+        size: 32,
+        iconSize: iconSize,
+        unselectedColor: colorScheme.onSurfaceVariant,
       ),
     );
   }
 
   /// 构建刷新按钮
   Widget _buildRefreshButton(BuildContext context, WritingStatsProvider statsProvider) {
-    return CursorTooltipTarget(
-      showTooltip: true,
-      tooltipContent: Text('刷新', style: context.bodySmall),
-      child: IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => statsProvider.refresh()),
+    return PressScaleIconButton(
+      icon: Icons.refresh_rounded,
+      tooltip: '刷新',
+      onPressed: () => statsProvider.refresh(),
+      size: 24,
+      iconSize: 20,
+      unselectedColor: Theme.of(context).colorScheme.onSurfaceVariant,
     );
   }
 

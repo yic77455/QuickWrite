@@ -5,6 +5,7 @@ import 'package:quick_write/core/models/setting_item.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/outline_markdown_codec.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
@@ -335,13 +336,13 @@ class _FilePositionPickerDialogState extends State<FilePositionPickerDialog> {
       children: [
         Row(
           children: [
-            IconButton(
-              onPressed: _backToFileList,
-              icon: const Icon(Icons.arrow_back, size: 18),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              color: colorScheme.onSurfaceVariant,
+            PressScaleIconButton(
+              icon: Icons.arrow_back,
               tooltip: '返回文件列表',
+              onPressed: _backToFileList,
+              size: 28,
+              iconSize: 18,
+              unselectedColor: colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: 6),
             Expanded(

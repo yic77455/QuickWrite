@@ -3,6 +3,7 @@ import 'package:quick_write/core/services/writing_stats_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
+import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 码字日历
 ///
@@ -75,12 +76,12 @@ class WritingCalendar extends StatelessWidget {
             // 月份导航
             Row(
               children: [
-                IconButton(
-                  icon: const Icon(Icons.chevron_left_rounded, size: 20),
+                PressScaleIconButton(
+                  icon: Icons.chevron_left_rounded,
+                  tooltip: '上一月',
                   onPressed: onPreviousMonth,
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  padding: EdgeInsets.zero,
+                  size: 28,
+                  iconSize: 20,
                 ),
                 Expanded(
                   child: Center(
@@ -90,12 +91,15 @@ class WritingCalendar extends StatelessWidget {
                     ),
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                  onPressed: canGoNext ? onNextMonth : null,
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  padding: EdgeInsets.zero,
+                Opacity(
+                  opacity: canGoNext ? 1 : 0.38,
+                  child: PressScaleIconButton(
+                    icon: Icons.chevron_right_rounded,
+                    tooltip: '下一月',
+                    onPressed: canGoNext ? onNextMonth : null,
+                    size: 28,
+                    iconSize: 20,
+                  ),
                 ),
               ],
             ),

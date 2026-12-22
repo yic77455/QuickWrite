@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 带悬浮效果的图标按钮
@@ -40,6 +41,28 @@ class HoverIconButton extends StatelessWidget {
         ? color.withValues(alpha: 0.3)
         : color;
 
+    final Widget content = Padding(
+      padding: const EdgeInsets.all(8),
+      child: Icon(
+        icon,
+        size: 20,
+        color: effectiveColor,
+      ),
+    );
+
+    // 移动端无悬停状态，改用按下缩放反馈，避免出现水波纹
+    if (PlatformCapabilities.isMobile) {
+      return CursorTooltipTarget(
+        tooltipContent: Text(tooltip),
+        child: PressScale(
+          onTap: isDisabled ? null : onPressed,
+          pressedScale: 0.85,
+          hoverScale: 1,
+          child: content,
+        ),
+      );
+    }
+
     return CursorTooltipTarget(
       tooltipContent: Text(tooltip),
       child: InkWell(
@@ -48,14 +71,7 @@ class HoverIconButton extends StatelessWidget {
         hoverColor: isDisabled ? Colors.transparent : hoverBackgroundColor,
         splashColor: isDisabled ? Colors.transparent : hoverBackgroundColor.withValues(alpha: 0.3),
         highlightColor: isDisabled ? Colors.transparent : hoverBackgroundColor.withValues(alpha: 0.2),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Icon(
-            icon,
-            size: 20,
-            color: effectiveColor,
-          ),
-        ),
+        child: content,
       ),
     );
   }

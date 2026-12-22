@@ -311,6 +311,7 @@ class _SettingPanelState extends State<SettingPanel>
         context.read<WorkspaceProvider>().toggleLeftSidebar();
       },
       onBatchAction: _enterBatchMode,
+      showNotesVisibility: !context.read<WorkspaceProvider>().isNotesWorkspace,
       menuItems: [
         ContextMenuItem(
           labelText: _isNote ? '导入笔记' : '导入设定',

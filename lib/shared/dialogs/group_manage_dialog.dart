@@ -200,6 +200,7 @@ class _GroupItem extends StatelessWidget {
                       size: 18,
                       color: colorScheme.onSurface.withValues(alpha: 0.6),
                     ),
+                    color: colorScheme.onSurfaceVariant,
                     onPressed: onRename,
                     style: IconButton.styleFrom(
                       minimumSize: const Size(36, 36),
@@ -214,6 +215,7 @@ class _GroupItem extends StatelessWidget {
                       size: 18,
                       color: colorScheme.error.withValues(alpha: 0.8),
                     ),
+                    color: colorScheme.onSurfaceVariant,
                     onPressed: onDelete,
                     style: IconButton.styleFrom(
                       minimumSize: const Size(36, 36),

@@ -1,9 +1,9 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/sensitive_word/widgets/sensitive_word_editor_dialog.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_switch.dart';
 
@@ -149,7 +149,7 @@ class _SensitiveWordCheckDialogState extends State<_SensitiveWordCheckDialog> {
     final enabled = widget.provider.sensitiveWordService.highlightEnabled;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
       child: Row(
         children: [
           Tooltip(
@@ -179,10 +179,15 @@ class _SensitiveWordCheckDialogState extends State<_SensitiveWordCheckDialog> {
             label: const Text('编辑词库'),
           ),
           const SizedBox(width: 4),
-          IconButton(
-            tooltip: '重新扫描',
-            onPressed: _scanning ? null : _scan,
-            icon: const Icon(Icons.refresh_rounded, size: 20),
+          Opacity(
+            opacity: _scanning ? 0.38 : 1,
+            child: PressScaleIconButton(
+              icon: Icons.refresh_rounded,
+              tooltip: '重新扫描',
+              onPressed: _scanning ? null : _scan,
+              size: 24,
+              iconSize: 20,
+            ),
           ),
         ],
       ),

@@ -3,6 +3,7 @@ import 'package:quick_write/core/models/quick_phrase.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
@@ -272,19 +273,22 @@ class _QuickPhraseManagerContentState extends State<_QuickPhraseManagerContent> 
                 ],
               ),
             ),
-            IconButton(
-              onPressed: () => _handleEdit(index),
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              color: colorScheme.onSurfaceVariant,
+            PressScaleIconButton(
+              icon: Icons.edit_outlined,
               tooltip: '修改',
-              visualDensity: VisualDensity.compact,
+              onPressed: () => _handleEdit(index),
+              size: 32,
+              iconSize: 18,
+              unselectedColor: colorScheme.onSurfaceVariant,
             ),
-            IconButton(
-              onPressed: () => _handleDelete(index),
-              icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              color: colorScheme.error,
+            PressScaleIconButton(
+              icon: Icons.delete_outline_rounded,
               tooltip: '删除',
-              visualDensity: VisualDensity.compact,
+              onPressed: () => _handleDelete(index),
+              size: 32,
+              iconSize: 18,
+              unselectedColor: colorScheme.error,
+              pressedColor: colorScheme.error,
             ),
           ],
         ),

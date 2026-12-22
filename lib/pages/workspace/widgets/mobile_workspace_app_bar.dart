@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_format_card.dart';
 import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_tools_card.dart';
 
@@ -11,7 +12,7 @@ import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_tools_card.da
 ///
 /// 不承载标题，仅作为操作入口条：左侧为返回书架，右侧依次为格式设置、撤销、
 /// 恢复、目录、工具。所有入口平时都是无边框、无底色的裸图标按钮，左右留白对称，
-/// 并关闭水波纹与按压高亮，保持与主页面一致的简洁观感；
+/// 点击时以轻微缩放反馈，保持与主页面一致的简洁观感；
 /// 入口对应的卡片或抽屉处于打开状态时，该入口以主色高亮显示。
 /// 格式设置与工具入口会分别在顶部操作栏下方弹出对应卡片。
 class MobileWorkspaceAppBar extends StatefulWidget {
@@ -267,7 +268,7 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
 /// 顶栏图标按钮
 ///
 /// 统一点击热区与图标尺寸，仅展示图标本身：无边框、无底色、无分隔线，
-/// 并关闭 Material 原生的水波纹、按压高亮与悬停色。
+/// 并关闭 Material 原生的水波纹、按压高亮与悬停色，点击时以轻微缩放反馈。
 /// [onPressed] 为 null 时自动进入禁用态，图标降低不透明度以示不可用；
 /// [isSelected] 为 true 时图标以主色显示表示选中
 class _BarIconButton extends StatelessWidget {
@@ -287,29 +288,18 @@ class _BarIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return IconButton(
-      icon: Icon(icon, size: MobileWorkspaceAppBar._iconSize),
-      tooltip: tooltip,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(
-        width: MobileWorkspaceAppBar._buttonSize,
-        height: MobileWorkspaceAppBar._buttonSize,
+    return Opacity(
+      // 不可用状态降低不透明度，与可用状态形成区分
+      opacity: onPressed == null ? MobileWorkspaceAppBar._disabledOpacity : 1,
+      child: PressScaleIconButton(
+        icon: icon,
+        tooltip: tooltip,
+        onPressed: onPressed,
+        isSelected: isSelected,
+        size: MobileWorkspaceAppBar._buttonSize,
+        iconSize: MobileWorkspaceAppBar._iconSize,
+        unselectedColor: colorScheme.onSurfaceVariant,
       ),
-      style: ButtonStyle(
-        foregroundColor: WidgetStateProperty.resolveWith((states) {
-          // 选中态使用主色
-          if (isSelected) return colorScheme.primary;
-          // 不可用状态降低不透明度，与可用状态形成区分
-          if (states.contains(WidgetState.disabled)) {
-            return colorScheme.onSurfaceVariant.withValues(alpha: MobileWorkspaceAppBar._disabledOpacity);
-          }
-          return colorScheme.onSurfaceVariant;
-        }),
-        // 关闭水波纹、按压高亮与悬停色，点击时不出现任何 Material 原生动效
-        splashFactory: NoSplash.splashFactory,
-        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-      ),
-      onPressed: onPressed,
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/name_gen/name_dictionary.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 
 /// 词典管理弹窗的操作类型
 enum NameDictionarySheetActionType {
@@ -220,6 +221,7 @@ class _NameDictionarySheet extends StatelessWidget {
                   context,
                   icon: Icons.delete_outline_rounded,
                   tooltip: '删除',
+                  pressedColor: colorScheme.error,
                   onTap: () => Navigator.of(context).pop(
                     NameDictionarySheetAction(NameDictionarySheetActionType.delete, dictionary),
                   ),
@@ -244,14 +246,17 @@ class _NameDictionarySheet extends StatelessWidget {
     required IconData icon,
     required String tooltip,
     required VoidCallback onTap,
+    Color? pressedColor,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
-    return IconButton(
-      icon: Icon(icon, size: 18),
+    return PressScaleIconButton(
+      icon: icon,
       tooltip: tooltip,
-      color: colorScheme.onSurfaceVariant,
       onPressed: onTap,
-      visualDensity: VisualDensity.compact,
+      size: 32,
+      iconSize: 18,
+      unselectedColor: colorScheme.onSurfaceVariant,
+      pressedColor: pressedColor,
     );
   }
 }

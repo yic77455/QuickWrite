@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
 /// 移动端弹窗距离屏幕左右两侧的最小间距
@@ -131,21 +132,20 @@ class DialogCloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final double iconSize = large ? _largeCloseIconSize : _closeIconSize;
+    final EdgeInsets padding = large ? _largeClosePadding : _closePadding;
 
-    return IconButton(
-      icon: Icon(
-        Icons.close,
-        size: large ? _largeCloseIconSize : _closeIconSize,
-        // 禁用时降低图标不透明度，与可点击状态形成区分
-        color: onPressed == null
-            ? colorScheme.onSurfaceVariant.withValues(alpha: 0.3)
-            : colorScheme.onSurfaceVariant,
+    return Opacity(
+      // 禁用时降低图标不透明度，与可点击状态形成区分
+      opacity: onPressed == null ? 0.3 : 1,
+      child: PressScaleIconButton(
+        icon: Icons.close,
+        onPressed: onPressed,
+        size: iconSize + padding.horizontal,
+        iconSize: iconSize,
+        unselectedColor: colorScheme.onSurfaceVariant,
+        pressedColor: colorScheme.error,
       ),
-      onPressed: onPressed,
-      padding: large ? _largeClosePadding : _closePadding,
-      constraints: const BoxConstraints(),
-      hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
-      highlightColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.12),
     );
   }
 }

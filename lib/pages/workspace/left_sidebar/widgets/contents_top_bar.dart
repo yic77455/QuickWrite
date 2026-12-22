@@ -43,6 +43,9 @@ class ContentsTopBar extends StatefulWidget {
   /// 更多菜单的附加菜单项
   final List<ContextMenuItem>? menuItems;
 
+  /// 更多菜单是否显示“显示笔记”选项
+  final bool showNotesVisibility;
+
   const ContentsTopBar({
     required this.isBatchMode,
     required this.isAllSelected,
@@ -55,6 +58,7 @@ class ContentsTopBar extends StatefulWidget {
     required this.onToggleSidebar,
     required this.onBatchAction,
     this.menuItems,
+    this.showNotesVisibility = true,
     super.key,
   });
 
@@ -182,22 +186,24 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
     final items = <ContextMenuItem>[
       ContextMenuItem(labelText: '批量操作', onTap: widget.onBatchAction),
       ...?widget.menuItems,
-      const ContextMenuItem.divider(),
-      ContextMenuItem(
-        labelText: '显示笔记',
-        children: [
-          ContextMenuItem(
-            labelText: '显示',
-            iconBuilder: (color) => _visibilityIcon(color, true),
-            onTap: () => MiscCacheService.instance.saveNotesVisible(true),
-          ),
-          ContextMenuItem(
-            labelText: '隐藏',
-            iconBuilder: (color) => _visibilityIcon(color, false),
-            onTap: () => MiscCacheService.instance.saveNotesVisible(false),
-          ),
-        ],
-      ),
+      if (widget.showNotesVisibility) ...[
+        const ContextMenuItem.divider(),
+        ContextMenuItem(
+          labelText: '显示笔记',
+          children: [
+            ContextMenuItem(
+              labelText: '显示',
+              iconBuilder: (color) => _visibilityIcon(color, true),
+              onTap: () => MiscCacheService.instance.saveNotesVisible(true),
+            ),
+            ContextMenuItem(
+              labelText: '隐藏',
+              iconBuilder: (color) => _visibilityIcon(color, false),
+              onTap: () => MiscCacheService.instance.saveNotesVisible(false),
+            ),
+          ],
+        ),
+      ],
     ];
 
     ContextMenu.showMenuAt(

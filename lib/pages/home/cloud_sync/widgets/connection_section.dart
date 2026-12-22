@@ -213,14 +213,14 @@ class _ConnectionSectionState extends State<ConnectionSection> {
       controller: _passwordController,
       hintText: '请输入密码',
       obscureText: _obscurePassword,
-      suffixIcon: IconButton(
-        icon: Icon(
-          _obscurePassword
-              ? Icons.visibility_outlined
-              : Icons.visibility_off_outlined,
-          size: 18,
-        ),
+      suffixIcon: PressScaleIconButton(
+        icon: _obscurePassword
+            ? Icons.visibility_outlined
+            : Icons.visibility_off_outlined,
+        tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
         onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+        size: 22,
+        iconSize: 18,
       ),
     );
   }
@@ -278,14 +278,14 @@ class _ConnectionSectionState extends State<ConnectionSection> {
       controller: _s3SecretKeyController,
       hintText: '请输入 Secret Key',
       obscureText: _obscureS3Secret,
-      suffixIcon: IconButton(
-        icon: Icon(
-          _obscureS3Secret
-              ? Icons.visibility_outlined
-              : Icons.visibility_off_outlined,
-          size: 18,
-        ),
+      suffixIcon: PressScaleIconButton(
+        icon: _obscureS3Secret
+            ? Icons.visibility_outlined
+            : Icons.visibility_off_outlined,
+        tooltip: _obscureS3Secret ? '显示密钥' : '隐藏密钥',
         onPressed: () => setState(() => _obscureS3Secret = !_obscureS3Secret),
+        size: 22,
+        iconSize: 18,
       ),
     );
   }

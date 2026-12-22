@@ -113,17 +113,13 @@ class CloudSyncPage extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     return Transform.translate(
       offset: offset,
-      child: CursorTooltipTarget(
-        showTooltip: true,
-        tooltipContent: Text('配置教程', style: context.bodySmall),
-        child: IconButton(
-          icon: const Icon(Icons.help_outline),
-          iconSize: iconSize,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-          color: colorScheme.onSurfaceVariant,
-          onPressed: () => _openHelp(context),
-        ),
+      child: PressScaleIconButton(
+        icon: Icons.help_outline,
+        tooltip: '配置教程',
+        onPressed: () => _openHelp(context),
+        size: 32,
+        iconSize: iconSize,
+        unselectedColor: colorScheme.onSurfaceVariant,
       ),
     );
   }

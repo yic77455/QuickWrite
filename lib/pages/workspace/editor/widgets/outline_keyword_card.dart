@@ -60,17 +60,13 @@ class OutlineKeywordCard extends StatefulWidget {
 
   /// 构建标题栏的帮助按钮，点击弹出功能说明
   static Widget _buildHelpButton(BuildContext context) {
-    return CursorTooltipTarget(
-      tooltipContent: const Text('功能说明'),
-      // 按钮整体上移，使图标与标题文字视觉居中对齐
-      child: IconButton(
-          onPressed: () => _showHelp(context),
-          icon: const Icon(Icons.help_outline_rounded, size: 16),
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-          visualDensity: VisualDensity.compact,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+    return PressScaleIconButton(
+      icon: Icons.help_outline_rounded,
+      tooltip: '功能说明',
+      onPressed: () => _showHelp(context),
+      size: 26,
+      iconSize: 16,
+      unselectedColor: Theme.of(context).colorScheme.onSurfaceVariant,
     );
   }
 

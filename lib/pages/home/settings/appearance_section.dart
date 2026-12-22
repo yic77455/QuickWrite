@@ -284,6 +284,7 @@ class _FontPickerContent extends StatelessWidget {
                     onTap: () => _apply(context, font.fontFamily),
                     action: _TileIconButton(
                       icon: Icons.delete_outline_rounded,
+                      pressedColor: Theme.of(context).colorScheme.error,
                       onTap: () => _deleteFont(font.fontFamily),
                     ),
                   ),
@@ -326,6 +327,7 @@ class _FontPickerContent extends StatelessWidget {
       onTap: () => _apply(context, installed.fontFamily),
       action: _TileIconButton(
         icon: Icons.delete_outline_rounded,
+        pressedColor: Theme.of(context).colorScheme.error,
         onTap: () => _deleteFont(installed.fontFamily),
       ),
     );
@@ -491,20 +493,27 @@ class _TileIconButton extends StatelessWidget {
   /// 图标
   final IconData icon;
 
+  /// 按下时的图标颜色
+  final Color? pressedColor;
+
   /// 点击回调
   final VoidCallback onTap;
 
-  const _TileIconButton({required this.icon, required this.onTap});
+  const _TileIconButton({
+    required this.icon,
+    required this.onTap,
+    this.pressedColor,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
-      ),
+    return PressScaleIconButton(
+      icon: icon,
+      onPressed: onTap,
+      size: 28,
+      iconSize: 20,
+      unselectedColor: Theme.of(context).colorScheme.onSurfaceVariant,
+      pressedColor: pressedColor,
     );
   }
 }

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/shared/widgets/press_scale.dart';
+import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 
 /// 移动端子页面标题栏
 ///
@@ -59,16 +61,22 @@ class MobilePageHeader extends StatelessWidget {
 
   /// 构建返回按钮
   Widget _buildBackButton(BuildContext context) {
-    return SizedBox(
-      width: _backButtonWidth,
-      height: 40,
-      child: IconButton(
-        icon: const Icon(Icons.arrow_back),
-        tooltip: '返回',
-        // 图标左对齐，使其与页面左侧留白对齐
-        alignment: Alignment.centerLeft,
-        padding: EdgeInsets.zero,
-        onPressed: onBack,
+    final colorScheme = Theme.of(context).colorScheme;
+    return CursorTooltipTarget(
+      tooltipContent: const Text('返回'),
+      child: PressScale(
+        onTap: onBack,
+        pressedScale: 0.82,
+        hoverScale: 1,
+        child: SizedBox(
+          width: _backButtonWidth,
+          height: 40,
+          // 图标左对齐，使其与页面左侧留白对齐
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Icon(Icons.arrow_back, size: 24, color: colorScheme.onSurfaceVariant),
+          ),
+        ),
       ),
     );
   }

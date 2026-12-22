@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/shared/widgets/widgets.dart';
 
 /// 普通模式工具栏组件
 /// 
@@ -42,14 +43,13 @@ class NormalToolbar extends StatelessWidget {
           const Spacer(),
           if (PlatformCapabilities.isMobile) ...[
             if (onOpenNotes != null)
-              IconButton(
-                onPressed: onOpenNotes,
+              PressScaleIconButton(
+                icon: HomePageEnum.notes.icon,
                 tooltip: HomePageEnum.notes.title,
-                icon: Icon(HomePageEnum.notes.icon, size: 26),
-                color: colorScheme.onSurfaceVariant,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-                visualDensity: VisualDensity.compact,
+                onPressed: onOpenNotes,
+                size: 40,
+                iconSize: 20,
+                unselectedColor: colorScheme.onSurfaceVariant,
               ),
           ] else ...[
             FilledButton.tonalIcon(
