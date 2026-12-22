@@ -1792,7 +1792,7 @@ class _MenuItemState extends State<_MenuItem> {
 
 /// 子菜单 Overlay 内容
 ///
-/// 包含位置定位和鼠标悬停检测
+/// 包含位置定位、鼠标悬停检测与逐级嵌套的子菜单
 class _SubMenuOverlay extends StatefulWidget {
   final Offset position;
   final double parentItemWidth;
@@ -1814,7 +1814,9 @@ class _SubMenuOverlay extends StatefulWidget {
   final EdgeInsets? menuPadding;
 
   /// 键盘导航：子菜单中选中的索引（使用 ValueNotifier 避免重建 Overlay）
-  final ValueNotifier<int> selectedIndexNotifier;
+  ///
+  /// 为空时由子菜单自身维护选中状态，用于嵌套子菜单
+  final ValueNotifier<int>? selectedIndexNotifier;
 
   /// 鼠标悬停到子菜单项时的回调
   final void Function(int index)? onItemHover;
@@ -1829,7 +1831,7 @@ class _SubMenuOverlay extends StatefulWidget {
     required this.onDismiss,
     required this.onMouseEnter,
     required this.onMouseExit,
-    required this.selectedIndexNotifier,
+    this.selectedIndexNotifier,
     this.showIcons = true,
     this.fontSize,
     this.itemPadding,
@@ -1849,10 +1851,123 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
   /// 是否已经调整过位置
   bool _positionAdjusted = false;
 
+  /// 自身维护的选中状态（未传入外部 notifier 时使用）
+  ValueNotifier<int>? _ownedNotifier;
+
+  /// 下一级子菜单
+  OverlayEntry? _childEntry;
+  int? _childIndex;
+  Timer? _closeChildTimer;
+  bool _isMouseInChild = false;
+
+  ValueNotifier<int> get _selectedNotifier =>
+      widget.selectedIndexNotifier ?? _ownedNotifier!;
+
   @override
   void initState() {
     super.initState();
     _menuPosition = widget.position;
+    if (widget.selectedIndexNotifier == null) {
+      _ownedNotifier = ValueNotifier<int>(-1);
+    }
+  }
+
+  @override
+  void dispose() {
+    _closeChildTimer?.cancel();
+    _removeChildEntry();
+    _ownedNotifier?.dispose();
+    super.dispose();
+  }
+
+  void _removeChildEntry() {
+    _childEntry?.remove();
+    _childEntry = null;
+    _childIndex = null;
+    _isMouseInChild = false;
+  }
+
+  void _closeChildSubmenu() {
+    _closeChildTimer?.cancel();
+    _closeChildTimer = null;
+    _removeChildEntry();
+  }
+
+  void _scheduleCloseChildSubmenu() {
+    if (_isMouseInChild) return;
+    _closeChildTimer?.cancel();
+    _closeChildTimer = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      if (!_isMouseInChild) _closeChildSubmenu();
+    });
+  }
+
+  /// 鼠标进入更深层子菜单时，通知祖先菜单保持展开
+  void _handleChildMouseEnter() {
+    _isMouseInChild = true;
+    _closeChildTimer?.cancel();
+    _closeChildTimer = null;
+    widget.onMouseEnter();
+  }
+
+  /// 鼠标离开更深层子菜单时，通知祖先菜单并安排关闭计时
+  void _handleChildMouseExit() {
+    _isMouseInChild = false;
+    widget.onMouseExit();
+    _scheduleCloseChildSubmenu();
+  }
+
+  void _openChildSubmenu(int index, Rect itemRect) {
+    final item = widget.menuItems[index];
+    if (!item.hasChildren) return;
+    if (_childEntry != null && _childIndex == index) return;
+
+    _removeChildEntry();
+    _childIndex = index;
+    final entry = OverlayEntry(
+      builder: (context) => _SubMenuOverlay(
+        position: Offset(itemRect.right - 1, itemRect.top),
+        parentItemWidth: itemRect.width,
+        menuItems: item.children!,
+        onDismiss: widget.onDismiss,
+        onMouseEnter: _handleChildMouseEnter,
+        onMouseExit: _handleChildMouseExit,
+        showIcons: widget.showIcons,
+        fontSize: widget.fontSize,
+        itemPadding: widget.itemPadding,
+        menuPadding: widget.menuPadding,
+        onPointerHover: widget.onPointerHover,
+      ),
+    );
+    _childEntry = entry;
+    Overlay.of(context).insert(entry);
+  }
+
+  void _onItemHover(int index, Rect itemRect) {
+    if (widget.onItemHover != null) {
+      widget.onItemHover!(index);
+    } else if (_selectedNotifier.value != index) {
+      _selectedNotifier.value = index;
+    }
+    _closeChildTimer?.cancel();
+    _closeChildTimer = null;
+
+    final item = widget.menuItems[index];
+    if (item.hasChildren && item.enabled) {
+      _openChildSubmenu(index, itemRect);
+    } else {
+      _closeChildSubmenu();
+    }
+  }
+
+  void _onItemActivate(int index, Rect itemRect) {
+    final item = widget.menuItems[index];
+    if (!item.hasChildren) return;
+    if (_childEntry != null && _childIndex == index) {
+      _closeChildSubmenu();
+    } else {
+      _openChildSubmenu(index, itemRect);
+    }
   }
 
   /// 调整子菜单位置，确保不超出屏幕边界
@@ -1896,8 +2011,15 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
           behavior: HitTestBehavior.translucent,
           onPointerHover: widget.onPointerHover,
           child: MouseRegion(
-            onEnter: (_) => widget.onMouseEnter(),
-            onExit: (_) => widget.onMouseExit(),
+            onEnter: (_) {
+              _closeChildTimer?.cancel();
+              _closeChildTimer = null;
+              widget.onMouseEnter();
+            },
+            onExit: (_) {
+              widget.onMouseExit();
+              _scheduleCloseChildSubmenu();
+            },
             child: _SubMenuBody(
               menuItems: widget.menuItems,
               onDismiss: widget.onDismiss,
@@ -1907,9 +2029,10 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
               itemPadding: widget.itemPadding,
               menuPadding: widget.menuPadding,
               // 使用 ValueNotifier 来更新选中状态
-              selectedIndexNotifier: widget.selectedIndexNotifier,
-              // 鼠标悬停回调
-              onItemHover: widget.onItemHover,
+              selectedIndexNotifier: _selectedNotifier,
+              // 鼠标悬停与点按回调
+              onItemHover: _onItemHover,
+              onItemActivate: _onItemActivate,
             ),
           ),
         ),
@@ -1942,7 +2065,10 @@ class _SubMenuBody extends StatelessWidget {
   final ValueNotifier<int> selectedIndexNotifier;
 
   /// 鼠标悬停回调
-  final void Function(int index)? onItemHover;
+  final void Function(int index, Rect itemRect)? onItemHover;
+
+  /// 点按带子菜单的项时的回调
+  final void Function(int index, Rect itemRect)? onItemActivate;
 
   const _SubMenuBody({
     required this.menuItems,
@@ -1954,6 +2080,7 @@ class _SubMenuBody extends StatelessWidget {
     this.itemPadding,
     this.menuPadding,
     this.onItemHover,
+    this.onItemActivate,
   });
 
   @override
@@ -1998,10 +2125,9 @@ class _SubMenuBody extends StatelessWidget {
                   itemPadding: itemPadding,
                   // 使用 ValueNotifier 来监听选中状态
                   selectedIndexNotifier: selectedIndexNotifier,
-                  // 鼠标悬停回调
-                  onHover: (idx, rect) {
-                    onItemHover?.call(idx);
-                  },
+                  // 鼠标悬停与点按回调
+                  onHover: onItemHover,
+                  onActivate: onItemActivate,
                 );
               }),
             ),
@@ -2013,12 +2139,15 @@ class _SubMenuBody extends StatelessWidget {
 }
 
 /// 子菜单项组件（使用 ValueNotifier 监听选中状态）
-class _SubMenuItem extends StatelessWidget {
+class _SubMenuItem extends StatefulWidget {
   final ContextMenuItem item;
   final int index;
   final VoidCallback onDismiss;
   final ValueNotifier<int> selectedIndexNotifier;
   final void Function(int index, Rect itemRect)? onHover;
+
+  /// 点按带子菜单的项时的回调
+  final void Function(int index, Rect itemRect)? onActivate;
 
   /// 是否显示菜单项图标
   final bool showIcons;
@@ -2038,43 +2167,71 @@ class _SubMenuItem extends StatelessWidget {
     this.fontSize,
     this.itemPadding,
     this.onHover,
+    this.onActivate,
   });
+
+  @override
+  State<_SubMenuItem> createState() => _SubMenuItemState();
+}
+
+class _SubMenuItemState extends State<_SubMenuItem> {
+  /// 菜单项位置计算使用的 Key
+  final GlobalKey _itemKey = GlobalKey();
+
+  /// 获取菜单项的全局矩形
+  Rect? _itemRect() {
+    final RenderBox? itemBox =
+        _itemKey.currentContext?.findRenderObject() as RenderBox?;
+    if (itemBox == null) return null;
+    return itemBox.localToGlobal(Offset.zero) & itemBox.size;
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final item = widget.item;
     final hasChildren = item.hasChildren;
     final isEnabled = item.enabled;
 
     return ValueListenableBuilder<int>(
-      valueListenable: selectedIndexNotifier,
+      valueListenable: widget.selectedIndexNotifier,
       builder: (context, selectedIndex, child) {
         // 禁用项也可以获取焦点（显示悬停效果），但不响应点击
-        final isSelected = selectedIndex == index;
+        final isSelected = selectedIndex == widget.index;
 
         return MouseRegion(
+          key: _itemKey,
           onHover: (_) {
-            onHover?.call(index, Rect.zero);
+            final rect = _itemRect();
+            if (rect != null) widget.onHover?.call(widget.index, rect);
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: (hasChildren || !isEnabled)
+            onTap: !isEnabled
                 ? null
-                : () {
-                    onDismiss();
-                    item.onTap?.call();
-                  },
+                : (hasChildren
+                    // 带子菜单的项：有悬停能力的平台由鼠标悬停唤起，无悬停能力的平台（移动端）改为点按唤起
+                    ? (PlatformCapabilities.supportsHover
+                        ? null
+                        : () {
+                            final rect = _itemRect();
+                            if (rect != null) widget.onActivate?.call(widget.index, rect);
+                          })
+                    : () {
+                        widget.onDismiss();
+                        item.onTap?.call();
+                      }),
             child: Stack(
               children: [
                 _MenuItemHighlight(active: isSelected && item.highlightOnHover),
                 Padding(
                   padding: item.labelPadding ??
-                      itemPadding ??
+                      widget.itemPadding ??
                       ContextMenuMetrics.itemPadding,
                   child: Row(
                     children: [
                       // 图标
-                      if (showIcons && (item.icon != null || item.iconBuilder != null)) ...[
+                      if (widget.showIcons && (item.icon != null || item.iconBuilder != null)) ...[
                         item.iconBuilder != null
                             ? item.iconBuilder!(
                                 !isEnabled
@@ -2092,19 +2249,21 @@ class _SubMenuItem extends StatelessWidget {
                       ],
                       // 标签
                       Expanded(
-                        child: item.displayLabel(isHovered: false, theme: theme, fontSize: fontSize),
+                        child: item.displayLabel(
+                          isHovered: false,
+                          theme: theme,
+                          fontSize: widget.fontSize,
+                        ),
                       ),
-                      // 子菜单箭头
-                      if (hasChildren) ...[
-                        const SizedBox(width: 8),
+                      // 子菜单箭头（与主菜单项保持一致）
+                      if (hasChildren)
                         Icon(
-                          Icons.arrow_right,
+                          Icons.chevron_right,
                           size: ContextMenuMetrics.iconSize,
                           color: !isEnabled
                               ? theme.colorScheme.onSurface.withValues(alpha: 0.38)
                               : theme.colorScheme.onSurface.withValues(alpha: 0.5),
                         ),
-                      ],
                     ],
                   ),
                 ),

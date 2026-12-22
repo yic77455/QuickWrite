@@ -1111,45 +1111,42 @@ class _SettingPanelState extends State<SettingPanel>
       items.add(const ContextMenuItem.divider());
     }
 
-    // 移动到其他分组的子菜单
+    // 移动到其他分组的子菜单：按分组层级逐级展开
     final moveToChildren = <ContextMenuItem>[];
     final currentParentUuid = tree.parentUuidOf(groupUuid);
     final disabledColor = theme.colorScheme.onSurface.withValues(alpha: 0.38);
-    final moveTargets = <({String uuid, String label})>[
-      (uuid: '', label: '顶层'),
-      for (final group in tree.flattenPreorder())
-        if (tree.canMoveTo(groupUuid, group.uuid)) (uuid: group.uuid, label: tree.fullNameOf(group.uuid)),
-    ];
-    for (final target in moveTargets) {
-      if (target.uuid == currentParentUuid) {
-        moveToChildren.add(ContextMenuItem(
-          label: Row(
-            children: [
-              Icon(Icons.check, size: 16, color: disabledColor),
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 240),
-                child: Text(target.label, style: TextStyle(color: disabledColor), overflow: TextOverflow.ellipsis),
-              ),
-            ],
-          ),
-          enabled: false,
-        ));
-      } else {
-        moveToChildren.add(ContextMenuItem(
-          label: Row(
-            children: [
-              const SizedBox(width: 24),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 240),
-                child: Text(target.label, overflow: TextOverflow.ellipsis),
-              ),
-              const SizedBox(width: 24),
-            ],
-          ),
-          onTap: () => _moveGroupTo(groupUuid, target.uuid),
-        ));
-      }
+    if (currentParentUuid.isEmpty) {
+      moveToChildren.add(ContextMenuItem(
+        label: Row(
+          children: [
+            Icon(Icons.check, size: 16, color: disabledColor),
+            const SizedBox(width: 8),
+            Text('顶层', style: TextStyle(color: disabledColor)),
+          ],
+        ),
+        enabled: false,
+      ));
+    } else {
+      moveToChildren.add(ContextMenuItem(
+        label: Row(
+          children: [
+            const SizedBox(width: 24),
+            const Text('顶层'),
+            const SizedBox(width: 24),
+          ],
+        ),
+        onTap: () => _moveGroupTo(groupUuid, ''),
+      ));
+    }
+    final targetItems = _buildHierarchicalMoveTargets(
+      tree: tree,
+      currentGroupUuid: currentParentUuid,
+      canSelect: (group) => tree.canMoveTo(groupUuid, group.uuid),
+      onMove: (targetUuid) => _moveGroupTo(groupUuid, targetUuid),
+    );
+    if (targetItems.isNotEmpty) {
+      moveToChildren.add(const ContextMenuItem.divider());
+      moveToChildren.addAll(targetItems);
     }
 
     items.addAll([
@@ -1188,6 +1185,88 @@ class _SettingPanelState extends State<SettingPanel>
     ]);
 
     return items;
+  }
+
+  /// 构建按分组层级逐级展开的移动目标菜单项
+  ///
+  /// 具有子分组的分组作为子菜单入口，子菜单顶部斜杠表示移入该分组本身；
+  /// 叶子分组点击即可移入；当前所在分组显示为已选中且不可点击。
+  List<ContextMenuItem> _buildHierarchicalMoveTargets({
+    required SettingGroupTree tree,
+    required String currentGroupUuid,
+    required bool Function(SettingGroupModel group) canSelect,
+    required void Function(String targetUuid) onMove,
+  }) {
+    final disabledColor = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.38);
+
+    ContextMenuItem buildCheckedItem(String label) {
+      return ContextMenuItem(
+        label: Row(
+          children: [
+            Icon(Icons.check, size: 16, color: disabledColor),
+            const SizedBox(width: 8),
+            Text(label, style: TextStyle(color: disabledColor)),
+          ],
+        ),
+        enabled: false,
+      );
+    }
+
+    ContextMenuItem buildActionItem(String label, VoidCallback onTap) {
+      return ContextMenuItem(
+        label: Row(
+          children: [
+            const SizedBox(width: 24),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: Text(label, overflow: TextOverflow.ellipsis),
+            ),
+            const SizedBox(width: 24),
+          ],
+        ),
+        onTap: onTap,
+      );
+    }
+
+    List<ContextMenuItem> buildLevel(String parentUuid) {
+      final result = <ContextMenuItem>[];
+      for (final group in tree.childrenOf(parentUuid)) {
+        if (!canSelect(group)) continue;
+
+        final childItems = buildLevel(group.uuid);
+        if (childItems.isEmpty) {
+          result.add(
+            group.uuid == currentGroupUuid
+                ? buildCheckedItem(group.name)
+                : buildActionItem(group.name, () => onMove(group.uuid)),
+          );
+          continue;
+        }
+
+        result.add(ContextMenuItem(
+          label: Row(
+            children: [
+              const SizedBox(width: 24),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: Text(group.name, overflow: TextOverflow.ellipsis),
+              ),
+              const SizedBox(width: 24),
+            ],
+          ),
+          children: [
+            group.uuid == currentGroupUuid
+                ? buildCheckedItem('/')
+                : buildActionItem('/', () => onMove(group.uuid)),
+            const ContextMenuItem.divider(),
+            ...childItems,
+          ],
+        ));
+      }
+      return result;
+    }
+
+    return buildLevel('');
   }
 
   /// 在指定分组下新建子分组
@@ -1343,51 +1422,20 @@ class _SettingPanelState extends State<SettingPanel>
     final hasGroups = provider.settingGroups.isNotEmpty;
     final theme = Theme.of(context);
 
-    // 构建移动至子菜单项
+    // 构建移动至子菜单项：按分组层级逐级展开
     List<ContextMenuItem> moveToChildren = [];
     if (hasGroups) {
       final tree = provider.settingGroupTree;
       final currentGroupUuid = item.groupUuid;
-      final disabledColor = theme.colorScheme.onSurface.withValues(alpha: 0.38);
-
-      for (final group in tree.flattenPreorder()) {
-        final label = tree.fullNameOf(group.uuid);
-        if (group.uuid == currentGroupUuid) {
-          // 当前分组：打钩 + 灰色不可选
-          moveToChildren.add(
-            ContextMenuItem(
-              label: Row(
-                children: [
-                  Icon(Icons.check, size: 16, color: disabledColor),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 240),
-                    child: Text(label, style: TextStyle(color: disabledColor), overflow: TextOverflow.ellipsis),
-                  ),
-                ],
-              ),
-              enabled: false,
-            ),
-          );
-        } else {
-          // 其他分组：占位 + 可选
-          moveToChildren.add(
-            ContextMenuItem(
-              label: Row(
-                children: [
-                  const SizedBox(width: 24),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 240),
-                    child: Text(label, overflow: TextOverflow.ellipsis),
-                  ),
-                  const SizedBox(width: 24),
-                ],
-              ),
-              onTap: () => provider.moveSettingItemToGroup(itemUuid: item.uuid, targetGroupUuid: group.uuid),
-            ),
-          );
-        }
-      }
+      moveToChildren.addAll(_buildHierarchicalMoveTargets(
+        tree: tree,
+        currentGroupUuid: currentGroupUuid,
+        canSelect: (_) => true,
+        onMove: (targetUuid) => provider.moveSettingItemToGroup(
+          itemUuid: item.uuid,
+          targetGroupUuid: targetUuid,
+        ),
+      ));
 
       // 如果设定项当前在分组中，添加"未分组"选项
       if (currentGroupUuid.isNotEmpty) {
