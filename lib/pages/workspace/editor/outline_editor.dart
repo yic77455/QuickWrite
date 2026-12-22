@@ -3567,6 +3567,12 @@ class OutlineEditorState extends State<OutlineEditor>
 
   // ================= 节点结构操作 =================
 
+  /// 移动端输入法直接提交换行符时新建同级节点
+  void _onImeNewline(String nodeId) {
+    if (widget.readOnly) return;
+    _createSibling(nodeId);
+  }
+
   /// 创建同级新节点
   ///
   /// 按就近原则在光标位置插入新节点：
@@ -10191,6 +10197,7 @@ class OutlineEditorState extends State<OutlineEditor>
       foldTargetDotDepth: displayRow.foldDotDepth,
       dotFoldProgress: displayRow.dotFoldProgress,
       onChanged: (newText) => _onNodeTextChanged(flatNode.node.id, newText),
+      onImeNewline: () => _onImeNewline(flatNode.node.id),
       shouldPersistSelectionOnFocusLoss: (nodeId) => _isContextMenuOpening && nodeId == _contextMenuNodeId,
     );
   }

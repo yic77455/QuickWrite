@@ -1441,6 +1441,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
           readOnly: widget.delegate.readOnly,
           ignorePointer: false,
           onChanged: (text) => widget.delegate.onTextChanged(item.id, text),
+          onImeNewline: widget.delegate.readOnly ? null : widget.delegate.onExitEdit,
           fieldKey: _fieldKeyFor(item.id),
           onLinkTap: widget.delegate.onLinkTap,
           // 右键菜单显示期间保留文字选区，供剪切、复制与关联使用

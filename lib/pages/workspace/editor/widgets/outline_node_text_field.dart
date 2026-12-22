@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:quick_write/core/models/outline_models.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
@@ -22,6 +23,9 @@ class OutlineNodeTextField extends StatefulWidget {
   final bool readOnly;
   final bool ignorePointer;
   final ValueChanged<String>? onChanged;
+
+  /// 移动端输入法直接提交换行符时触发，用于新建同级节点
+  final VoidCallback? onImeNewline;
   final ValueChanged<String>? onLinkTap;
   final GlobalKey fieldKey;
 
@@ -50,6 +54,7 @@ class OutlineNodeTextField extends StatefulWidget {
     required this.ignorePointer,
     required this.onChanged,
     required this.fieldKey,
+    this.onImeNewline,
     this.onLinkTap,
     this.persistSelectionOnFocusLoss,
     this.textStyle,
@@ -87,6 +92,15 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
     if (widget.focusNode.hasFocus || (widget.persistSelectionOnFocusLoss?.call() ?? false)) return;
     final offset = widget.controller.selection.baseOffset.clamp(0, widget.controller.text.length);
     widget.controller.selection = TextSelection.collapsed(offset: offset);
+  }
+
+  /// 帧末再回调，避免在输入法更新编辑值的过程中改动节点结构
+  void _handleImeNewline() {
+    final VoidCallback? onImeNewline = widget.onImeNewline;
+    if (onImeNewline == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) onImeNewline();
+    });
   }
 
   void _handleLinkPointerDown(PointerDownEvent event) {
@@ -197,6 +211,9 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
                       ? _buildMobileSelectionToolbar
                       : (context, editableTextState) => const SizedBox.shrink(),
                   onChanged: widget.onChanged,
+                  inputFormatters: widget.onImeNewline == null
+                      ? null
+                      : <TextInputFormatter>[_ImeNewlineFormatter(_handleImeNewline)],
                 ),
               ),
             ),
@@ -234,6 +251,52 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
         ),
       ],
     );
+  }
+}
+
+/// 移动端部分输入法（如微信输入法）按换行时直接提交 \n，不发送回车按键事件。
+/// 这里拦截单独的换行提交，避免换行留在节点文本内，并回调新建节点。
+class _ImeNewlineFormatter extends TextInputFormatter {
+  _ImeNewlineFormatter(this._onNewline);
+
+  final VoidCallback _onNewline;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (!PlatformCapabilities.isMobile) return newValue;
+    // 只拦截本次新增内容恰为单个换行的情况，粘贴多行文本维持原样
+    final int prefix = _commonPrefix(oldValue.text, newValue.text);
+    final int suffix = _commonSuffix(oldValue.text, newValue.text, prefix);
+    final String inserted = newValue.text.substring(prefix, newValue.text.length - suffix);
+    if (inserted != '\n' && inserted != '\r\n') return newValue;
+
+    final String text = newValue.text.substring(0, prefix) + newValue.text.substring(prefix + inserted.length);
+    _onNewline();
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: prefix),
+      composing: TextRange.empty,
+    );
+  }
+
+  static int _commonPrefix(String a, String b) {
+    final int limit = a.length < b.length ? a.length : b.length;
+    int i = 0;
+    while (i < limit && a[i] == b[i]) {
+      i++;
+    }
+    return i;
+  }
+
+  static int _commonSuffix(String a, String b, int prefix) {
+    final int limitA = a.length - prefix;
+    final int limitB = b.length - prefix;
+    final int limit = limitA < limitB ? limitA : limitB;
+    int i = 0;
+    while (i < limit && a[a.length - 1 - i] == b[b.length - 1 - i]) {
+      i++;
+    }
+    return i;
   }
 }
 

@@ -84,6 +84,9 @@ class OutlineNodeTile extends StatefulWidget {
   /// 文本变化回调
   final ValueChanged<String> onChanged;
 
+  /// 移动端输入法直接提交换行符时的回调（用于新建同级节点）
+  final VoidCallback? onImeNewline;
+
   /// 行尾竖条长按回调（传入长按位置的全局坐标）
   ///
   /// 仅移动端触发，用于选中长按所在的节点及其子节点并进入批量选择模式
@@ -218,6 +221,7 @@ class OutlineNodeTile extends StatefulWidget {
     this.onDotTap,
     required this.onBatchTap,
     required this.onChanged,
+    this.onImeNewline,
     required this.onTrailingBarLongPress,
     required this.onTrailingBarLongPressMove,
     required this.onTrailingBarDragStart,
@@ -719,6 +723,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
         readOnly: widget.readOnly,
         ignorePointer: widget.isBatchMode,
         onChanged: widget.onChanged,
+        onImeNewline: widget.onImeNewline,
         fieldKey: _textFieldKey,
         onLinkTap: widget.onLinkTap,
         persistSelectionOnFocusLoss: () => widget.shouldPersistSelectionOnFocusLoss(widget.node.id),
