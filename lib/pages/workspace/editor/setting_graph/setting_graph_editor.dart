@@ -50,6 +50,7 @@ class SettingGraphEditor extends StatefulWidget {
     required this.filePath,
     required this.title,
     this.isNote = false,
+    this.onFileLoaded,
     this.onContentChanged,
     this.onContentLoaded,
     this.onNodeCountChanged,
@@ -64,6 +65,9 @@ class SettingGraphEditor extends StatefulWidget {
 
   /// 是否为全局笔记图谱（引入内容与来源跳转仅作用于笔记作用域）
   final bool isNote;
+
+  /// 图谱文件加载完成回调（文件原始文本），供笔记工作台记录文件基线
+  final void Function(String content)? onFileLoaded;
 
   /// 图谱内容变化回调
   final VoidCallback? onContentChanged;
@@ -448,6 +452,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     return success;
   }
 
+  /// 重新从磁盘载入图谱（放弃本地修改，用于多窗口冲突处理）
+  Future<void> reloadFromDisk() async {
+    if (_nodeEditActive) _endNodeEdit();
+    _textUndo.clearAll();
+    _textRestore.clear();
+    _historyVersion++;
+    _controller.selection.clear();
+    await _loadGraph();
+    if (mounted) setState(() {});
+  }
+
   // ================= 载入与保存 =================
 
   Future<void> _loadGraph() async {
@@ -461,6 +476,11 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       final GraphDocument document = await SettingGraphStore.instance.read(
         widget.filePath,
       );
+      String rawContent = '';
+      try {
+        final File file = File(widget.filePath);
+        if (await file.exists()) rawContent = await file.readAsString();
+      } catch (_) {}
       if (!mounted) return;
       final GraphDocument prepared = await _withImageAspectRatios(
         _withCommentWidths(document),
@@ -470,6 +490,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       _suppressDirty = true;
       _controller.project.open(prepared);
       _suppressDirty = false;
+      _lastContentRevision = _controller.revision;
       _notifyNodeCount();
       unawaited(_refreshSourcePreviews());
 
@@ -478,6 +499,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         _needInitialFit = prepared.viewport == null;
       });
       _scheduleInitialFit();
+      widget.onFileLoaded?.call(rawContent);
       widget.onContentLoaded?.call();
     } catch (e) {
       debugPrint('载入设定图谱失败: $e');

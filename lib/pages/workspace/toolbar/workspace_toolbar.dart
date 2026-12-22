@@ -62,7 +62,9 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
     final colorScheme = Theme.of(context).colorScheme;
 
     // 监听标签页切换，根据当前标签页类型切换格式区的设置源
-    final currentTab = context.watch<WorkspaceProvider>().currentTab;
+    final workspaceProvider = context.watch<WorkspaceProvider>();
+    final currentTab = workspaceProvider.currentTab;
+    final bool isNotesWorkspace = workspaceProvider.isNotesWorkspace;
     // 判断当前标签页是否是大纲编辑器（设定项或设定项的备份预览）
     final bool isOutlineTab = currentTab != null &&
         (currentTab.type == EditorTabType.settings ||
@@ -97,25 +99,28 @@ class _WorkspaceToolbarState extends State<WorkspaceToolbar> {
           // 功能区
           _buildFunctionSection(context, isOutlineTab: isOutlineTab),
 
-          const SizedBox(width: 16),
+          // 笔记工作台不提供作品专属的布局/排版/工具入口
+          if (!isNotesWorkspace) ...[
+            const SizedBox(width: 16),
 
-          // 分隔线
-          _buildVerticalDivider(context),
+            // 分隔线
+            _buildVerticalDivider(context),
 
-          const SizedBox(width: 16),
+            const SizedBox(width: 16),
 
-          // 设置图标区
-          _buildSettingsSection(context),
+            // 设置图标区
+            _buildSettingsSection(context),
 
-          const SizedBox(width: 16),
+            const SizedBox(width: 16),
 
-          // 分隔线
-          _buildVerticalDivider(context),
+            // 分隔线
+            _buildVerticalDivider(context),
 
-          const SizedBox(width: 16),
+            const SizedBox(width: 16),
 
-          // 工具区
-          _buildToolsSection(context),
+            // 工具区
+            _buildToolsSection(context),
+          ],
         ],
       ),
     );

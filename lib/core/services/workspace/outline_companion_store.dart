@@ -205,6 +205,11 @@ class OutlineCompanionStore {
     return _enqueue(() => _loadData(settingItemFilePath));
   }
 
+  /// 读取伴生数据的规范化文本（用于判断文件是否被其他窗口修改）
+  Future<String> readCanonical(String? settingItemFilePath) async {
+    return encode(await read(settingItemFilePath));
+  }
+
   /// 读取关键词
   Future<Map<String, OutlineKeywordFileNode>> readKeywords(String? settingItemFilePath) async {
     return (await read(settingItemFilePath)).keywords;

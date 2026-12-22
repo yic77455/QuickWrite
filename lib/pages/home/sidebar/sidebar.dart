@@ -9,6 +9,7 @@ import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/providers/home_sidebar_provider.dart';
 import 'package:quick_write/core/providers/update_provider.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
+import '../bookshelf/widgets/workspace_opener.dart';
 
 /// 侧边栏组件
 ///
@@ -50,6 +51,7 @@ class SidebarWidget extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 8),
             children: [
               _buildNavItem(context, homeStateProvider, HomePageEnum.bookshelf, isExpanded: isExpanded),
+              _buildNavItem(context, homeStateProvider, HomePageEnum.notes, isExpanded: isExpanded),
               _buildNavItem(context, homeStateProvider, HomePageEnum.stats, isExpanded: isExpanded),
               _buildNavItem(context, homeStateProvider, HomePageEnum.recycle, isExpanded: isExpanded),
               _buildNavItem(
@@ -212,7 +214,7 @@ class SidebarWidget extends StatelessWidget {
     required bool isExpanded,
     bool showBadge = false,
   }) {
-    final isSelected = homeStateProvider.currentPage == page;
+    final isSelected = page != HomePageEnum.notes && homeStateProvider.currentPage == page;
     final colorScheme = Theme.of(context).colorScheme;
 
     // 使用 TooltipTarget 包裹，在导航栏收起状态时显示带箭头的提示框
@@ -237,6 +239,15 @@ class SidebarWidget extends StatelessWidget {
           child: InkWell(
             hoverColor: colorScheme.primary.withValues(alpha: 0.1),
             onTap: () {
+              // 笔记入口直接以全局笔记伪书籍打开工作台
+              if (page == HomePageEnum.notes) {
+                openWorkspace(
+                  context: context,
+                  bookId: GlobalConstants.notesBookUuid,
+                  bookTitle: '笔记',
+                );
+                return;
+              }
               // 使用 Provider 的方法设置页面，而不是调用父组件的回调函数
               homeStateProvider.setPage(page);
             },

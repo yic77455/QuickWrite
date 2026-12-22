@@ -60,6 +60,9 @@ class _EditorContainerState extends State<EditorContainer> {
   /// 加载指示的延时定时器
   Timer? _loadingIndicatorTimer;
 
+  /// 已弹出过冲突处理弹窗的笔记标签页集合
+  final Set<String> _promptedNoteConflictTabIds = {};
+
   @override
   void dispose() {
     _loadingIndicatorTimer?.cancel();
@@ -413,6 +416,25 @@ class _EditorContainerState extends State<EditorContainer> {
     // 从上下文获取工作区提供者，这个提供者负责管理所有标签页的状态和操作
     final workspaceProvider = context.watch<WorkspaceProvider>();
 
+    // 检查笔记标签页的多窗口修改冲突，弹出冲突处理弹窗
+    _promptedNoteConflictTabIds.removeWhere(
+      (id) => !workspaceProvider.hasNoteConflict(id),
+    );
+    final conflictTab = workspaceProvider.openedTabs
+        .where(
+          (t) =>
+              t.isNote &&
+              workspaceProvider.hasNoteConflict(t.id) &&
+              !_promptedNoteConflictTabIds.contains(t.id),
+        )
+        .firstOrNull;
+    if (conflictTab != null) {
+      _promptedNoteConflictTabIds.add(conflictTab.id);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _showNoteConflictDialog(conflictTab.id);
+      });
+    }
+
     // 确保当前标签页加载
     _ensureCurrentTabLoaded(workspaceProvider);
 
@@ -568,6 +590,16 @@ class _EditorContainerState extends State<EditorContainer> {
             filePath: graphFilePath,
             title: tab.title,
             isNote: tab.isNote,
+            onFileLoaded: (content) {
+              if (tab.isNote) {
+                provider.setNoteFileBaseline(
+                  tab.id,
+                  main: content,
+                  companion: '',
+                  title: tab.title,
+                );
+              }
+            },
             onContentChanged: () {
               // 编辑后退出预览态
               if (tab.isPreview) {
@@ -601,6 +633,16 @@ class _EditorContainerState extends State<EditorContainer> {
             colorScheme: colorScheme,
             filePath: provider.getTabFilePath(tab),
             isNote: tab.isNote,
+            onFileLoaded: (content, companion) {
+              if (tab.isNote) {
+                provider.setNoteFileBaseline(
+                  tab.id,
+                  main: content,
+                  companion: companion,
+                  title: tab.title,
+                );
+              }
+            },
             // 书籍与设定项标识用于读写上次编辑节点缓存（笔记使用保留标识）
             bookUuid: tab.isNote ? GlobalConstants.notesBookUuid : provider.currentBook?.uuid,
             settingItemUuid: tab.id,
@@ -812,6 +854,44 @@ class _EditorContainerState extends State<EditorContainer> {
       }).toList(),
       ),
     );
+  }
+
+  /// 显示笔记多窗口修改冲突处理弹窗
+  Future<void> _showNoteConflictDialog(String tabId) async {
+    if (!mounted) return;
+    final provider = context.read<WorkspaceProvider>();
+    final tab = provider.openedTabs.where((t) => t.id == tabId).firstOrNull;
+    if (tab == null || !provider.hasNoteConflict(tabId)) return;
+    final message = provider.noteConflictMessageOf(tabId) ?? '该笔记已在其他窗口被修改';
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('笔记修改冲突'),
+          content: Text(
+            '$message。\n\n请选择保留本窗口的修改并覆盖保存，或放弃本地修改并加载其他窗口的版本。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('reload'),
+              child: const Text('加载其他窗口版本'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop('overwrite'),
+              child: const Text('保留本窗口版本'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'overwrite') {
+      await provider.resolveNoteConflictOverwrite(tabId);
+    } else {
+      await provider.resolveNoteConflictReload(tabId);
+    }
   }
 
   /// 构建内容读取失败的错误占位

@@ -74,7 +74,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 加载当前书籍的章节列表
   Future<void> _loadChapters() async {
-    if (_currentBook == null) return;
+    if (_currentBook == null || _isNotesWorkspace) return;
 
     _chapters = await _isar.chapterModels
         .where()
@@ -85,7 +85,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 加载当前书籍的分卷列表
   Future<void> _loadVolumes() async {
-    if (_currentBook == null) return;
+    if (_currentBook == null || _isNotesWorkspace) return;
 
     _volumes = await _isar.volumeModels
         .where()
@@ -96,7 +96,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 加载当前书籍的设定分组列表
   Future<void> _loadSettingGroups() async {
-    if (_currentBook == null) return;
+    if (_currentBook == null || _isNotesWorkspace) return;
 
     _settingGroups = await _isar.settingGroupModels
         .where()
@@ -107,7 +107,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 加载当前书籍的设定项列表
   Future<void> _loadSettingItems() async {
-    if (_currentBook == null) return;
+    if (_currentBook == null || _isNotesWorkspace) return;
 
     _settingItems = await _isar.settingItemModels
         .where()
@@ -152,6 +152,40 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
   }
 
+  /// 通知其他窗口笔记目录发生变化
+  void _notifyNotesChanged() {
+    if (_isDisposed) return;
+    MultiWindowService.instance.notifyNotesChanged(_mainWindowId);
+  }
+
+  /// 笔记变更前从数据库刷新最新目录，避免与其他窗口的改动产生冲突
+  Future<void> _refreshNotesBeforeMutation(bool isNote) async {
+    if (!isNote) return;
+    await _loadNoteGroups();
+    await _loadNoteItems();
+  }
+
+  /// 重新加载笔记目录（其他窗口修改笔记后调用）
+  Future<void> reloadNotesData() async {
+    if (_isDisposed) return;
+    await _loadNoteGroups();
+    await _loadNoteItems();
+    final List<String> removeTabIds = [];
+    for (final tab in _openedTabs) {
+      if (!tab.isNote) continue;
+      final item = _noteItems.where((i) => i.uuid == tab.id).firstOrNull;
+      if (item == null) {
+        if (!tab.isModified) removeTabIds.add(tab.id);
+        continue;
+      }
+      if (!tab.isModified) tab.title = item.title;
+    }
+    for (final id in removeTabIds) {
+      closeTab(id);
+    }
+    notifyListeners();
+  }
+
   /// 全局笔记根目录路径（内部含 settings 子目录，与书籍文件夹结构一致）
   String get notesFolderPath => AppPaths.instance.notesPath;
 
@@ -164,6 +198,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// 获取书籍文件夹路径
   String get bookFolderPath {
     if (_currentBook == null) return '';
+    if (_isNotesWorkspace) return notesFolderPath;
     return _bookFolderService.bookFolderPath(_currentBook!);
   }
 
@@ -1583,6 +1618,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   }) async {
     if (!isNote && _currentBook == null) return null;
     if (name.trim().isEmpty) return null;
+    await _refreshNotesBeforeMutation(isNote);
 
     final groups = _groupsFor(isNote);
     final tree = SettingGroupTree(groups);
@@ -1624,6 +1660,7 @@ mixin BookDataMixin on WorkspaceStateBase {
       await expandSettingGroupAncestors(parentUuid, isNote: isNote);
     }
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 新建分组已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -1643,6 +1680,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return null;
+    await _refreshNotesBeforeMutation(isNote);
 
     final items = _itemsFor(isNote);
 
@@ -1699,6 +1737,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     await _reloadSettingItems(isNote);
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 新建设定项已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -1737,6 +1776,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return SettingImportResult.failure('尚未打开书籍');
+    await _refreshNotesBeforeMutation(isNote);
 
     final items = _itemsFor(isNote);
     final kind = settingImportKindOf(sourceFilePath);
@@ -1788,6 +1828,7 @@ mixin BookDataMixin on WorkspaceStateBase {
       }
       await _reloadSettingItems(isNote);
       notifyListeners();
+      if (isNote) _notifyNotesChanged();
       return result;
     }
 
@@ -1801,6 +1842,7 @@ mixin BookDataMixin on WorkspaceStateBase {
       final content = await File(targetFilePath).readAsString();
       await saveSettingItemContent(item, content);
     }
+    if (isNote) _notifyNotesChanged();
     return result.withItem(item);
   }
 
@@ -1815,6 +1857,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   }) async {
     if (!isNote && _currentBook == null) return false;
     if (newName.trim().isEmpty) return false;
+    await _refreshNotesBeforeMutation(isNote);
 
     final groups = _groupsFor(isNote);
     final group = groups.where((g) => g.uuid == groupUuid).firstOrNull;
@@ -1884,6 +1927,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _reloadSettingItems(isNote);
 
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 分组改名已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -1900,6 +1944,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return false;
+    await _refreshNotesBeforeMutation(isNote);
 
     final items = _itemsFor(isNote);
     final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
@@ -1968,6 +2013,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
 
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 设定项改名已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -1979,6 +2025,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// 返回是否删除成功
   Future<bool> deleteSettingGroup({required String groupUuid, bool isNote = false}) async {
     if (!isNote && _currentBook == null) return false;
+    await _refreshNotesBeforeMutation(isNote);
 
     final groups = _groupsFor(isNote);
     final group = groups.where((g) => g.uuid == groupUuid).firstOrNull;
@@ -2066,6 +2113,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 通知 UI 刷新并同步书架最近编辑/字数（笔记不触发）
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
     if (!isNote) _notifyBookshelfRefresh();
     return true;
   }
@@ -2075,6 +2123,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   /// 返回是否删除成功
   Future<bool> deleteSettingItem({required String itemUuid, bool isNote = false}) async {
     if (!isNote && _currentBook == null) return false;
+    await _refreshNotesBeforeMutation(isNote);
 
     final items = _itemsFor(isNote);
     final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
@@ -2123,6 +2172,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     await _reloadSettingItems(isNote);
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
     // 同步书架最近编辑与字数显示（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
     return true;
@@ -2262,6 +2312,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return;
+    await _refreshNotesBeforeMutation(isNote);
 
     // 获取该分组下的所有设定项，并按现有的 groupOrderIndex 排序
     final groupItems = _itemsFor(isNote)
@@ -2292,6 +2343,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _rebuildGlobalSettingOrderIndex(isNote: isNote);
 
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 设定项排序已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -2373,6 +2425,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return;
+    await _refreshNotesBeforeMutation(isNote);
 
     final groups = _groupsFor(isNote);
     final tree = SettingGroupTree(groups);
@@ -2409,6 +2462,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     await _rebuildGlobalSettingOrderIndex(isNote: isNote);
 
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 分组排序已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -2425,6 +2479,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return false;
+    await _refreshNotesBeforeMutation(isNote);
     final groups = _groupsFor(isNote);
     final items = _itemsFor(isNote);
     final tree = SettingGroupTree(groups);
@@ -2533,6 +2588,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     }
     await _rebuildGlobalSettingOrderIndex(isNote: isNote);
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     if (!isNote) _notifyBookshelfRefresh();
     return true;
@@ -2548,6 +2604,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return false;
+    await _refreshNotesBeforeMutation(isNote);
 
     final items = _itemsFor(isNote);
     final item = items.where((i) => i.uuid == itemUuid).firstOrNull;
@@ -2610,6 +2667,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 重建全局 orderIndex 并刷新设定项列表
     await _rebuildGlobalSettingOrderIndex(isNote: isNote);
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 设定项移动已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
@@ -2624,6 +2682,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if ((!isNote && _currentBook == null) || itemUuids.isEmpty) return 0;
+    await _refreshNotesBeforeMutation(isNote);
 
     // 取出待删除的设定项对象
     final itemsToDelete = _itemsFor(isNote)
@@ -2683,6 +2742,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 通知 UI 刷新并同步书架最近编辑/字数（笔记不触发）
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
     if (!isNote) _notifyBookshelfRefresh();
 
     return itemsToDelete.length;
@@ -2698,6 +2758,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     bool isNote = false,
   }) async {
     if (!isNote && _currentBook == null) return 0;
+    await _refreshNotesBeforeMutation(isNote);
 
     final groups = _groupsFor(isNote);
     final items = _itemsFor(isNote);
@@ -2771,6 +2832,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 重建全局 orderIndex 并刷新设定项列表
     await _rebuildGlobalSettingOrderIndex(isNote: isNote);
     notifyListeners();
+    if (isNote) _notifyNotesChanged();
 
     // 设定项移动已落盘，交由云同步服务安排一次同步（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();

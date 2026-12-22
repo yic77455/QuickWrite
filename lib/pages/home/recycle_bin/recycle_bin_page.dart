@@ -681,8 +681,8 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
   Widget build(BuildContext context) {
     // 监听页面切换，当切换到回收站时刷新数据
     final selectedIndex = context.watch<HomeStateProvider>().selectedIndex;
-    // 回收站页面的索引是 2
-    if (selectedIndex == 2 && _lastSelectedIndex != 2) {
+    // 回收站页面对应的主页索引
+    if (selectedIndex == HomePageEnum.recycle.pageIndex && _lastSelectedIndex != HomePageEnum.recycle.pageIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _refreshData();
       });

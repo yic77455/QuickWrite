@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 
 /// 普通模式工具栏组件
@@ -13,6 +14,8 @@ class NormalToolbar extends StatelessWidget {
   final VoidCallback onImportBook;
   /// 新建作品回调
   final VoidCallback onAddBook;
+  /// 移动端打开笔记工作台回调
+  final VoidCallback? onOpenNotes;
 
   const NormalToolbar({
     super.key,
@@ -20,23 +23,35 @@ class NormalToolbar extends StatelessWidget {
     required this.onEnterBatchMode,
     required this.onImportBook,
     required this.onAddBook,
+    this.onOpenNotes,
   });
 
   @override
   Widget build(BuildContext context) {
-    // 移动端屏幕较窄，操作按钮由悬浮按钮组承载，工具栏只保留分组选择器
-    final bool showActions = !PlatformCapabilities.isMobile;
+    // 移动端屏幕较窄，操作按钮由悬浮按钮组承载，工具栏只保留分组选择器与笔记入口
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Padding(
       padding: PlatformCapabilities.isMobile
-          ? const EdgeInsets.only(right: 32)
+          ? const EdgeInsets.only(right: 0)
           : const EdgeInsets.only(left: 12, right: 32),
       child: Row(
         children: [
           // 分组选择器
           groupSelector,
-          if (showActions) ...[
-            const Spacer(),
+          const Spacer(),
+          if (PlatformCapabilities.isMobile) ...[
+            if (onOpenNotes != null)
+              IconButton(
+                onPressed: onOpenNotes,
+                tooltip: HomePageEnum.notes.title,
+                icon: Icon(HomePageEnum.notes.icon, size: 26),
+                color: colorScheme.onSurfaceVariant,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                visualDensity: VisualDensity.compact,
+              ),
+          ] else ...[
             FilledButton.tonalIcon(
               onPressed: onEnterBatchMode,
               icon: const Icon(Icons.checklist),

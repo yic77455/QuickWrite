@@ -133,7 +133,11 @@ class _SearchPanelState extends State<SearchPanel> {
               onChanged: _onSearchChanged,
               style: context.bodyMedium,
               decoration: InputDecoration(
-                hintText: provider.globalSearchIncludeOutlines ? '搜索全部章节与设定...' : '搜索全部章节...',
+                hintText: provider.isNotesWorkspace
+                    ? '搜索全部笔记...'
+                    : provider.globalSearchIncludeOutlines
+                    ? '搜索全部章节与设定...'
+                    : '搜索全部章节...',
                 hintStyle: context.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
                   height: 1.8,
@@ -229,19 +233,25 @@ class _SearchPanelState extends State<SearchPanel> {
 
   /// 构建搜索范围复选框（是否包含设定文件）
   ///
-  /// 勾选后全文搜索会同时搜索设定文件（设定项），取消勾选则只搜索正文文件。
+  /// 勾选后全文搜索会同时搜索设定文件（设定项），取消勾选则只搜索正文文件；
+  /// 笔记工作台下始终搜索全部笔记，复选框仅作展示且不可操作。
   Widget _buildIncludeOutlinesCheckbox(
     BuildContext context,
     WorkspaceProvider provider,
   ) {
     final colorScheme = Theme.of(context).colorScheme;
-    final checked = provider.globalSearchIncludeOutlines;
+    final bool enabled = !provider.isNotesWorkspace;
+    final checked = enabled && provider.globalSearchIncludeOutlines;
+    final Color iconColor = checked
+        ? colorScheme.primary
+        : colorScheme.onSurfaceVariant.withValues(alpha: enabled ? 0.5 : 0.28);
+    final Color labelColor = colorScheme.onSurfaceVariant.withValues(alpha: enabled ? 1 : 0.45);
 
     return CursorTooltipTarget(
-      tooltipContent: const Text('同时搜索设定文件'),
+      tooltipContent: Text(enabled ? '同时搜索设定文件' : '笔记工作台始终搜索全部笔记'),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => provider.setGlobalSearchIncludeOutlines(!checked),
+        onTap: enabled ? () => provider.setGlobalSearchIncludeOutlines(!checked) : null,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -255,7 +265,7 @@ class _SearchPanelState extends State<SearchPanel> {
                   color: Colors.transparent,
                   borderRadius: BorderRadius.circular(24),
                   child: InkWell(
-                    onTap: () => provider.setGlobalSearchIncludeOutlines(!checked),
+                    onTap: enabled ? () => provider.setGlobalSearchIncludeOutlines(!checked) : null,
                     hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
                     highlightColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.12),
                     splashColor: Colors.transparent,
@@ -264,9 +274,7 @@ class _SearchPanelState extends State<SearchPanel> {
                       child: Icon(
                         checked ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
                         size: 16,
-                        color: checked
-                            ? colorScheme.primary
-                            : colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+                        color: iconColor,
                       ),
                     ),
                   ),
@@ -275,7 +283,7 @@ class _SearchPanelState extends State<SearchPanel> {
             ),
             Text(
               '设定',
-              style: context.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
+              style: context.labelSmall?.copyWith(color: labelColor),
             ),
           ],
         ),

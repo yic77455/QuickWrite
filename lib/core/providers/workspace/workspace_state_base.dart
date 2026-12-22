@@ -20,6 +20,10 @@ abstract class WorkspaceStateBase extends ChangeNotifier {
   /// 是否已初始化
   bool get isInitialized => _isInitialized;
 
+  /// 是否为全局笔记专属工作台（以笔记伪书籍打开，仅显示笔记目录）
+  bool _isNotesWorkspace = false;
+  bool get isNotesWorkspace => _isNotesWorkspace;
+
   // ================= 窗口通信与书架刷新 =================
 
   /// 主窗口ID（用于向主窗口发送消息）

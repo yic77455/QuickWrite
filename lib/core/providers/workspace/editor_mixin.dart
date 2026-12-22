@@ -103,6 +103,160 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 仅通知顶部工具栏在「段落整理」与「平衡布局」之间切换，避免全局重建。
   final ValueNotifier<int> outlineViewModeNotifier = ValueNotifier<int>(0);
 
+  // ================= 笔记多窗口冲突状态 =================
+
+  /// 笔记标签页最近一次加载/保存时的正文基线
+  final Map<String, String> _noteMainBaselines = {};
+
+  /// 笔记标签页最近一次加载/保存时的伴生数据规范化基线
+  final Map<String, String> _noteCompanionBaselines = {};
+
+  /// 笔记标签页最近一次加载/保存时的标题基线
+  final Map<String, String> _noteTitleBaselines = {};
+
+  /// 存在未解决冲突的笔记标签页 ID 集合
+  final Set<String> _noteConflictTabIds = {};
+
+  /// 笔记冲突说明（标签页 ID -> 提示文案）
+  final Map<String, String> _noteConflictMessages = {};
+
+  /// 指定笔记标签页是否存在未解决的修改冲突
+  bool hasNoteConflict(String tabId) => _noteConflictTabIds.contains(tabId);
+
+  /// 获取笔记冲突说明
+  String? noteConflictMessageOf(String tabId) => _noteConflictMessages[tabId];
+
+  /// 记录笔记标签页加载完成时的文件基线
+  void setNoteFileBaseline(
+    String tabId, {
+    required String main,
+    required String companion,
+    String? title,
+  }) {
+    _noteMainBaselines[tabId] = main;
+    _noteCompanionBaselines[tabId] = companion;
+    if (title != null) _noteTitleBaselines[tabId] = title;
+    _noteConflictTabIds.remove(tabId);
+    _noteConflictMessages.remove(tabId);
+  }
+
+  /// 清理标签页对应的笔记基线/冲突状态
+  void _clearNoteTabState(String tabId) {
+    _noteMainBaselines.remove(tabId);
+    _noteCompanionBaselines.remove(tabId);
+    _noteTitleBaselines.remove(tabId);
+    _noteConflictTabIds.remove(tabId);
+    _noteConflictMessages.remove(tabId);
+  }
+
+  /// 检测笔记文件是否已被其他窗口修改
+  Future<String?> _detectNoteConflict(EditorTab tab) async {
+    if (!tab.isNote) return null;
+    final String? path = getTabFilePath(tab);
+    if (path == null) return '该笔记已被其他窗口删除或移动';
+    final String? baselineMain = _noteMainBaselines[tab.id];
+    if (baselineMain == null) return null;
+
+    final File file = File(path);
+    String diskMain;
+    try {
+      if (!await file.exists()) return '该笔记文件已被其他窗口移动或删除';
+      diskMain = await file.readAsString();
+    } catch (e) {
+      return '无法读取笔记文件：$e';
+    }
+    if (diskMain != baselineMain) return '该笔记内容已在其他窗口被修改';
+
+    final item = _noteItems.where((i) => i.uuid == tab.id).firstOrNull;
+    if (item != null && !item.isGraph) {
+      final String baselineCompanion = _noteCompanionBaselines[tab.id] ?? '';
+      final String diskCompanion = await OutlineCompanionStore.instance.readCanonical(path);
+      if (diskCompanion != baselineCompanion) {
+        return '该笔记的备注、关联或导图设置已在其他窗口被修改';
+      }
+    }
+    return null;
+  }
+
+  /// 标记笔记标签页存在未解决的修改冲突
+  void _markNoteConflict(EditorTab tab, String message) {
+    final bool changed =
+        !_noteConflictTabIds.contains(tab.id) || _noteConflictMessages[tab.id] != message;
+    _noteConflictTabIds.add(tab.id);
+    _noteConflictMessages[tab.id] = message;
+    if (changed) notifyListeners();
+  }
+
+  /// 冲突处理：保留本窗口版本并覆盖保存
+  Future<void> resolveNoteConflictOverwrite(String tabId) async {
+    final tab = _openedTabs.where((t) => t.id == tabId).firstOrNull;
+    if (tab == null) {
+      _clearNoteTabState(tabId);
+      return;
+    }
+    // 其他窗口可能移动/改名了笔记，先刷新目录获取最新路径
+    await reloadNotesData();
+    if (!_noteItems.any((i) => i.uuid == tabId)) {
+      // 笔记已被删除，无法覆盖保存，关闭标签页放弃本地修改
+      closeTab(tabId);
+      return;
+    }
+    tab.isModified = true;
+    final bool success = tab.type == EditorTabType.settingGraph
+        ? await _saveGraphTab(tab, ignoreConflict: true)
+        : await _saveOutlineTab(tab, ignoreConflict: true);
+    if (success) {
+      _noteConflictTabIds.remove(tabId);
+      _noteConflictMessages.remove(tabId);
+    }
+    notifyListeners();
+  }
+
+  /// 冲突处理：放弃本地修改并加载其他窗口的版本
+  Future<void> resolveNoteConflictReload(String tabId) async {
+    final tab = _openedTabs.where((t) => t.id == tabId).firstOrNull;
+    if (tab == null) {
+      _clearNoteTabState(tabId);
+      return;
+    }
+    await reloadNotesData();
+    final item = _noteItems.where((i) => i.uuid == tabId).firstOrNull;
+    if (item == null) {
+      closeTab(tabId);
+      return;
+    }
+    final String path = getSettingItemFilePath(item);
+    String content = '';
+    try {
+      final File file = File(path);
+      if (await file.exists()) content = await file.readAsString();
+    } catch (e) {
+      debugPrint('读取笔记文件失败: $e');
+    }
+    if (tab.type == EditorTabType.settingGraph) {
+      final state = tab.editorKey.currentState;
+      if (state is SettingGraphEditorState) {
+        await state.reloadFromDisk();
+      }
+      _noteMainBaselines[tabId] = content;
+      _noteCompanionBaselines[tabId] = '';
+    } else if (tab.type == EditorTabType.settings) {
+      final state = tab.editorKey.currentState;
+      if (state is OutlineEditorState) {
+        state.parseFromText(content);
+        await state.reloadCompanionData();
+      }
+      _noteMainBaselines[tabId] = content;
+      _noteCompanionBaselines[tabId] = await OutlineCompanionStore.instance.readCanonical(path);
+    }
+    tab.title = item.title;
+    _noteTitleBaselines[tabId] = item.title;
+    tab.isModified = false;
+    _noteConflictTabIds.remove(tabId);
+    _noteConflictMessages.remove(tabId);
+    notifyListeners();
+  }
+
   // ================= Getters =================
 
   bool get isFindReplaceVisible => _isFindReplaceVisible;
@@ -706,8 +860,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
   }
 
-  /// 设置全文搜索是否同时搜索大纲文件
+  /// 设置全文搜索是否同时搜索大纲文件（笔记工作台下始终搜索笔记，忽略该开关）
   Future<void> setGlobalSearchIncludeOutlines(bool value) async {
+    if (_isNotesWorkspace) {
+      notifyListeners();
+      return;
+    }
     _globalSearchIncludeOutlines = value;
     if (_globalSearchQuery.isNotEmpty) {
       await _performGlobalSearch();
@@ -741,68 +899,93 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     final results = <GlobalSearchResult>[];
 
-    // 搜索大纲文件（设定项），结果显示在正文之前
-    if (_globalSearchIncludeOutlines) {
-      for (final item in _settingItems) {
-        try {
-          // 设定图谱只搜索标题、文本卡片与注释内容，引入内容不计入
-          if (item.isGraph) {
-            final result = await _matchSettingGraphItem(item, keywords);
-            if (result != null) results.add(result);
-            continue;
-          }
+    if (_isNotesWorkspace) {
+      // 笔记工作台：始终搜索全部笔记（大纲与图谱）
+      await _searchOutlineItems(
+        items: _noteItems,
+        isNote: true,
+        keywords: keywords,
+        results: results,
+      );
+    } else {
+      // 搜索大纲文件（设定项），结果显示在正文之前
+      if (_globalSearchIncludeOutlines) {
+        await _searchOutlineItems(
+          items: _settingItems,
+          isNote: false,
+          keywords: keywords,
+          results: results,
+        );
+      }
 
-          final content = await readSettingItemContent(item);
-          // 大纲文件为 Markdown 序列化文本，转为节点纯文本行后再匹配，
-          // 使行内容与偏移量与大纲编辑器中的文本保持一致，便于跳转定位
-          final lines = OutlineMarkdownCodec.parseContentLines(content);
-          final lineMeta = List<_SearchLineMeta>.filled(
-            lines.length,
-            const _SearchLineMeta(),
-            growable: true,
-          );
-          try {
-            await _appendOutlineAttachmentLines(item, lines, lineMeta);
-          } catch (e) {
-            debugPrint('全文搜索读取设定附加内容失败: ${item.title}, $e');
-          }
+      // 搜索正文文件（章节）
+      for (final chapter in _chapters) {
+        try {
+          final content = await readChapterContent(chapter);
           final result = _matchGlobalSearchContent(
-            content: lines.join('\n'),
+            content: content,
             keywords: keywords,
-            targetUuid: item.uuid,
-            title: item.title,
-            groupName: getSettingGroupFullName(item.groupUuid),
-            isOutline: true,
-            lineMeta: lineMeta,
+            targetUuid: chapter.uuid,
+            title: chapter.title,
+            groupName: getVolumeName(chapter.volumeUuid),
+            isOutline: false,
           );
           if (result != null) results.add(result);
         } catch (e) {
-          debugPrint('全文搜索读取大纲文件失败: ${item.title}, $e');
+          debugPrint('全文搜索读取章节失败: ${chapter.title}, $e');
         }
-      }
-    }
-
-    // 搜索正文文件（章节）
-    for (final chapter in _chapters) {
-      try {
-        final content = await readChapterContent(chapter);
-        final result = _matchGlobalSearchContent(
-          content: content,
-          keywords: keywords,
-          targetUuid: chapter.uuid,
-          title: chapter.title,
-          groupName: getVolumeName(chapter.volumeUuid),
-          isOutline: false,
-        );
-        if (result != null) results.add(result);
-      } catch (e) {
-        debugPrint('全文搜索读取章节失败: ${chapter.title}, $e');
       }
     }
 
     _globalSearchResults = results;
     _isGlobalSearching = false;
     notifyListeners();
+  }
+
+  /// 搜索大纲/笔记文件（含大纲正文、备注表格与设定图谱）
+  Future<void> _searchOutlineItems({
+    required List<SettingItemModel> items,
+    required bool isNote,
+    required List<String> keywords,
+    required List<GlobalSearchResult> results,
+  }) async {
+    for (final item in items) {
+      try {
+        // 设定图谱/笔记图谱只搜索标题、文本卡片与注释内容，引入内容不计入
+        if (item.isGraph) {
+          final result = await _matchSettingGraphItem(item, keywords, isNote: isNote);
+          if (result != null) results.add(result);
+          continue;
+        }
+
+        final content = await readSettingItemContent(item);
+        // 大纲文件为 Markdown 序列化文本，转为节点纯文本行后再匹配，
+        // 使行内容与偏移量与大纲编辑器中的文本保持一致，便于跳转定位
+        final lines = OutlineMarkdownCodec.parseContentLines(content);
+        final lineMeta = List<_SearchLineMeta>.filled(
+          lines.length,
+          const _SearchLineMeta(),
+          growable: true,
+        );
+        try {
+          await _appendOutlineAttachmentLines(item, lines, lineMeta);
+        } catch (e) {
+          debugPrint('全文搜索读取设定附加内容失败: ${item.title}, $e');
+        }
+        final result = _matchGlobalSearchContent(
+          content: lines.join('\n'),
+          keywords: keywords,
+          targetUuid: item.uuid,
+          title: item.title,
+          groupName: getSettingGroupFullName(item.groupUuid, isNote: isNote),
+          isOutline: true,
+          lineMeta: lineMeta,
+        );
+        if (result != null) results.add(result);
+      } catch (e) {
+        debugPrint('全文搜索读取大纲文件失败: ${item.title}, $e');
+      }
+    }
   }
 
   /// 把伴生文件中的备注与表格文本追加到搜索行，并记录所属节点键
@@ -844,8 +1027,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 命中行携带节点 ID，跳转时据此定位卡片。
   Future<GlobalSearchResult?> _matchSettingGraphItem(
     SettingItemModel item,
-    List<String> keywords,
-  ) async {
+    List<String> keywords, {
+    bool isNote = false,
+  }) async {
     final String filePath = getSettingItemFilePath(item);
     if (filePath.isEmpty) return null;
 
@@ -901,7 +1085,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       keywords: keywords,
       targetUuid: item.uuid,
       title: item.title,
-      groupName: getSettingGroupFullName(item.groupUuid),
+      groupName: getSettingGroupFullName(item.groupUuid, isNote: isNote),
       isOutline: true,
       lineMeta: lineMeta,
       isGraph: true,
@@ -993,10 +1177,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 目标文件已打开，直接切换标签页
       _currentTabIndex = existingIndex;
     } else {
-      // 查找搜索结果对应的章节或设定项；目标已不存在时不跳转
+      // 查找搜索结果对应的章节或设定项/笔记；目标已不存在时不跳转
       final EditorTab? tab;
       if (result.isOutline) {
-        final item = _settingItems
+        final bool isNote = _isNotesWorkspace;
+        final item = (isNote ? _noteItems : _settingItems)
             .where((i) => i.uuid == result.targetUuid)
             .firstOrNull;
         tab = item == null
@@ -1007,9 +1192,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
                 type: item.isGraph
                     ? EditorTabType.settingGraph
                     : EditorTabType.settings,
+                isNote: isNote,
                 isPreview: true,
               );
       } else {
+        if (_isNotesWorkspace) return;
         final chapter = _chapters
             .where((c) => c.uuid == result.targetUuid)
             .firstOrNull;
@@ -2083,6 +2270,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   void _disposeTabResources(EditorTab tab) {
     // 停止备份计时器
     BackupService.instance.stopTabBackupTimer(tab.id);
+    _clearNoteTabState(tab.id);
 
     // 如果是章节标签页，保存光标位置到缓存
     if (tab.type == EditorTabType.chapter &&
@@ -2213,6 +2401,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     for (final tab in _openedTabs) {
       tab.textController?.dispose();
+      _clearNoteTabState(tab.id);
     }
     _openedTabs.clear();
     _currentTabIndex = -1;
@@ -2239,6 +2428,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     for (final tab in tabsToRemove) {
       tab.textController?.dispose();
+      _clearNoteTabState(tab.id);
     }
     _openedTabs.removeWhere((t) => t.id != tabId);
     _currentTabIndex = _openedTabs.isEmpty ? -1 : 0;
@@ -2265,6 +2455,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     for (final tab in tabsToRemove) {
       tab.textController?.dispose();
+      _clearNoteTabState(tab.id);
     }
     _openedTabs.removeWhere((t) => !t.isModified);
     if (_currentTabIndex >= _openedTabs.length) {
@@ -2296,6 +2487,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     for (final tab in tabsToRemove) {
       tab.textController?.dispose();
+      _clearNoteTabState(tab.id);
     }
     _openedTabs.removeRange(index + 1, _openedTabs.length);
     // 如果当前选中的标签页被关闭了，调整索引
@@ -2438,7 +2630,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 同时记录当前选中的标签页与每个标签页的光标位置，
   /// 供下次打开作品时回到上次的工作位置
   Future<void> saveTabSession() async {
-    if (_currentBook == null) return;
+    if (_currentBook == null || _isNotesWorkspace) return;
 
     final entries = <TabSessionEntry>[];
     for (final tab in _openedTabs) {
@@ -2602,59 +2794,129 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       return success;
     }
 
-    // 保存设定图谱
+    // 设定图谱/笔记图谱保存
     if (tab.type == EditorTabType.settingGraph) {
-      final editorState = tab.editorKey.currentState;
-      if (editorState is! SettingGraphEditorState) return false;
-      final success = await editorState.saveNow();
-      if (success) {
-        await markSettingGraphSaved(tab.id, isNote: tab.isNote);
-        tab.isModified = false;
-        notifyListeners();
-      }
+      final success = await _saveGraphTab(tab);
+      if (success) notifyListeners();
       return success;
     }
 
     // 设定项/笔记类型保存到文件
     if (tab.type == EditorTabType.settings) {
-      final item = _itemsFor(tab.isNote).firstWhere(
-        (i) => i.uuid == tab.id,
-        orElse: () => throw Exception('找不到设定项: ${tab.id}'),
-      );
-
-      // 从大纲编辑器状态获取序列化后的纯文本内容
-      final outlineState = tab.editorKey.currentState;
-      if (outlineState == null || outlineState is! OutlineEditorState) {
-        return false;
-      }
-      // 大纲仍在载入或读取失败时禁止保存，避免空内容覆盖原文件
-      if (!outlineState.canSave) {
-        return false;
-      }
-      final content = outlineState.serializeToText();
-
-      // 更新设定项标题
-      final titleUpdated = await renameSettingItem(
-        itemUuid: item.uuid,
-        newTitle: tab.title,
-        isNote: tab.isNote,
-      );
-      if (!titleUpdated) return false;
-
-      final success = await saveSettingItemContent(item, content);
-
-      if (success) {
-        // 关键词、关联、备注与图片等伴生数据随设定文件一同落盘
-        await outlineState.saveCompanionData();
-        tab.isModified = false;
-        notifyListeners();
-      }
-
+      final success = await _saveOutlineTab(tab);
+      if (success) notifyListeners();
       return success;
     }
 
     // 其他类型的标签页不支持保存
     return false;
+  }
+
+  /// 保存大纲/笔记标签页
+  Future<bool> _saveOutlineTab(EditorTab tab, {bool ignoreConflict = false}) async {
+    // 从大纲编辑器状态获取序列化后的纯文本内容
+    final outlineState = tab.editorKey.currentState;
+    if (outlineState == null || outlineState is! OutlineEditorState) {
+      return false;
+    }
+    // 大纲仍在载入或读取失败时禁止保存，避免空内容覆盖原文件
+    if (!outlineState.canSave) {
+      return false;
+    }
+    if (tab.isNote && !ignoreConflict) {
+      final conflict = await _detectNoteConflict(tab);
+      if (conflict != null) {
+        _markNoteConflict(tab, conflict);
+        return false;
+      }
+    }
+
+    final item = _itemsFor(tab.isNote).where((i) => i.uuid == tab.id).firstOrNull;
+    if (item == null) {
+      if (tab.isNote) _markNoteConflict(tab, '该笔记已被其他窗口删除或移动');
+      return false;
+    }
+
+    if (tab.isNote) {
+      // 其他窗口修改过标题且本窗口未改标题时，采用其他窗口的标题避免改回旧名
+      final baselineTitle = _noteTitleBaselines[tab.id];
+      if (baselineTitle != null &&
+          item.title != baselineTitle &&
+          tab.title == baselineTitle) {
+        tab.title = item.title;
+      } else if (baselineTitle != null &&
+          item.title != baselineTitle &&
+          tab.title != baselineTitle &&
+          tab.title != item.title) {
+        _markNoteConflict(tab, '笔记标题已在其他窗口被修改');
+        return false;
+      }
+    }
+
+    final content = outlineState.serializeToText();
+
+    // 更新设定项标题
+    final titleUpdated = await renameSettingItem(
+      itemUuid: item.uuid,
+      newTitle: tab.title,
+      isNote: tab.isNote,
+    );
+    if (!titleUpdated) return false;
+
+    // 重命名会刷新列表，重新取最新的设定项对象
+    final latestItem = _itemsFor(tab.isNote).where((i) => i.uuid == tab.id).firstOrNull ?? item;
+    final success = await saveSettingItemContent(latestItem, content);
+
+    if (success) {
+      // 关键词、关联、备注与图片等伴生数据随设定文件一同落盘
+      await outlineState.saveCompanionData();
+      if (tab.isNote) {
+        final String? path = getTabFilePath(tab);
+        _noteMainBaselines[tab.id] = content;
+        _noteCompanionBaselines[tab.id] = path == null
+            ? ''
+            : await OutlineCompanionStore.instance.readCanonical(path);
+        _noteTitleBaselines[tab.id] = tab.title;
+        _noteConflictTabIds.remove(tab.id);
+        _noteConflictMessages.remove(tab.id);
+      }
+      tab.isModified = false;
+    }
+
+    return success;
+  }
+
+  /// 保存图谱/笔记图谱标签页
+  Future<bool> _saveGraphTab(EditorTab tab, {bool ignoreConflict = false}) async {
+    final editorState = tab.editorKey.currentState;
+    if (editorState is! SettingGraphEditorState) return false;
+    if (tab.isNote && !ignoreConflict) {
+      final conflict = await _detectNoteConflict(tab);
+      if (conflict != null) {
+        _markNoteConflict(tab, conflict);
+        return false;
+      }
+    }
+    final success = await editorState.saveNow();
+    if (!success) return false;
+    await markSettingGraphSaved(tab.id, isNote: tab.isNote);
+    if (tab.isNote) {
+      final String? path = getTabFilePath(tab);
+      if (path != null) {
+        try {
+          final File file = File(path);
+          if (await file.exists()) {
+            _noteMainBaselines[tab.id] = await file.readAsString();
+          }
+        } catch (_) {}
+      }
+      _noteCompanionBaselines[tab.id] = '';
+      _noteTitleBaselines[tab.id] = tab.title;
+      _noteConflictTabIds.remove(tab.id);
+      _noteConflictMessages.remove(tab.id);
+    }
+    tab.isModified = false;
+    return true;
   }
 
   /// 保存所有已修改的标签页
@@ -2667,6 +2929,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       if (!tab.isModified) continue;
       // 跳过内容仍在载入或读取失败的标签页，避免把空内容写回文件
       if (tab.isContentLoading || tab.loadErrorMessage != null) continue;
+      // 存在未解决的笔记冲突时跳过，等待用户选择处理方式
+      if (tab.isNote && _noteConflictTabIds.contains(tab.id)) continue;
 
       // 章节类型保存
       if (tab.type == EditorTabType.chapter && tab.textController != null) {
@@ -2689,50 +2953,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         }
       }
 
-      // 设定图谱保存
+      // 设定图谱/笔记图谱保存
       if (tab.type == EditorTabType.settingGraph) {
-        final editorState = tab.editorKey.currentState;
-        if (editorState is SettingGraphEditorState) {
-          final success = await editorState.saveNow();
-          if (success) {
-            await markSettingGraphSaved(tab.id, isNote: tab.isNote);
-            tab.isModified = false;
-            savedCount++;
-          }
+        try {
+          if (await _saveGraphTab(tab)) savedCount++;
+        } catch (e) {
+          debugPrint('保存图谱标签页失败: ${tab.title}, 错误: $e');
         }
       }
 
-      // 大纲类型保存
+      // 大纲/笔记类型保存
       if (tab.type == EditorTabType.settings) {
         try {
-          final item = _itemsFor(tab.isNote).firstWhere((i) => i.uuid == tab.id);
-
-          // 从大纲编辑器状态获取序列化后的纯文本内容
-          final outlineState = tab.editorKey.currentState;
-          if (outlineState == null || outlineState is! OutlineEditorState) {
-            continue;
-          }
-          // 大纲仍在载入或读取失败时跳过，避免空内容覆盖原文件
-          if (!outlineState.canSave) {
-            continue;
-          }
-          final content = outlineState.serializeToText();
-
-          // 更新设定项标题
-          final titleUpdated = await renameSettingItem(
-            itemUuid: item.uuid,
-            newTitle: tab.title,
-            isNote: tab.isNote,
-          );
-          if (!titleUpdated) continue;
-
-          final success = await saveSettingItemContent(item, content);
-          if (success) {
-            // 关键词、关联、备注与图片等伴生数据随设定文件一同落盘
-            await outlineState.saveCompanionData();
-            tab.isModified = false;
-            savedCount++;
-          }
+          if (await _saveOutlineTab(tab)) savedCount++;
         } catch (e) {
           debugPrint('保存大纲标签页失败: ${tab.title}, 错误: $e');
         }
@@ -2774,11 +3007,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (_isDisposed) return;
     if (!SettingsService.instance.autoSaveEnabled) return;
 
-    // 跳过内容仍在载入或读取失败的标签页，避免把空内容写回文件
+    // 跳过内容仍在载入或读取失败、以及存在未解决冲突的标签页
     final modifiedTabs = _openedTabs
         .where(
           (t) =>
-              t.isModified && !t.isContentLoading && t.loadErrorMessage == null,
+              t.isModified &&
+              !t.isContentLoading &&
+              t.loadErrorMessage == null &&
+              !(t.isNote && _noteConflictTabIds.contains(t.id)),
         )
         .toList();
     if (modifiedTabs.isEmpty) return;
@@ -2799,43 +3035,19 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         }
       }
 
-      // 设定图谱自动保存
+      // 设定图谱/笔记图谱自动保存
       if (tab.type == EditorTabType.settingGraph) {
-        final editorState = tab.editorKey.currentState;
-        if (editorState is SettingGraphEditorState) {
-          final success = await editorState.saveNow();
-          if (success) {
-            await markSettingGraphSaved(tab.id, isNote: tab.isNote);
-            tab.isModified = false;
-          }
+        try {
+          await _saveGraphTab(tab);
+        } catch (e) {
+          debugPrint('自动保存图谱失败: ${tab.title}, 错误: $e');
         }
       }
 
-      // 大纲类型自动保存
+      // 大纲/笔记类型自动保存
       if (tab.type == EditorTabType.settings) {
         try {
-          final item = _itemsFor(tab.isNote).firstWhere((i) => i.uuid == tab.id);
-
-          // 从大纲编辑器状态获取序列化后的纯文本内容
-          final outlineState = tab.editorKey.currentState;
-          if (outlineState == null || outlineState is! OutlineEditorState) {
-            continue;
-          }
-          // 大纲仍在载入或读取失败时跳过，避免空内容覆盖原文件
-          if (!outlineState.canSave) {
-            continue;
-          }
-          final content = outlineState.serializeToText();
-
-          // 更新设定项标题
-          await renameSettingItem(itemUuid: item.uuid, newTitle: tab.title, isNote: tab.isNote);
-
-          final success = await saveSettingItemContent(item, content);
-          if (success) {
-            // 关键词、关联、备注与图片等伴生数据随设定文件一同落盘
-            await outlineState.saveCompanionData();
-            tab.isModified = false;
-          }
+          await _saveOutlineTab(tab);
         } catch (e) {
           debugPrint('自动保存大纲失败: ${tab.title}, 错误: $e');
         }
@@ -2943,6 +3155,16 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         }
         state.parseFromText(content);
         await state.reloadCompanionData();
+        if (tab.isNote) {
+          final path = getTabFilePath(tab);
+          _noteMainBaselines[tab.id] = content;
+          _noteCompanionBaselines[tab.id] = path == null
+              ? ''
+              : await OutlineCompanionStore.instance.readCanonical(path);
+          _noteTitleBaselines[tab.id] = tab.title;
+          _noteConflictTabIds.remove(tab.id);
+          _noteConflictMessages.remove(tab.id);
+        }
         tab.isModified = true;
         // 恢复后内容已变化，触发自动保存
         triggerAutoSave();
@@ -3017,6 +3239,16 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       }
       state.parseFromText(content);
       await state.reloadCompanionData();
+      if (outlineTab.isNote) {
+        final path = getTabFilePath(outlineTab);
+        _noteMainBaselines[outlineTab.id] = content;
+        _noteCompanionBaselines[outlineTab.id] = path == null
+            ? ''
+            : await OutlineCompanionStore.instance.readCanonical(path);
+        _noteTitleBaselines[outlineTab.id] = outlineTab.title;
+        _noteConflictTabIds.remove(outlineTab.id);
+        _noteConflictMessages.remove(outlineTab.id);
+      }
       outlineTab.isModified = true;
     }
 

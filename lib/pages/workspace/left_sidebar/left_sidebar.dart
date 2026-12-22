@@ -56,13 +56,18 @@ class _LeftSidebarState extends State<LeftSidebar>
     final provider = context.read<WorkspaceProvider>();
     _lastTabId = provider.currentTab?.id;
     _lastProviderIndex = provider.leftSidebarSelectedIndex;
-    _currentPageIndex =
-        _panelIndexForTab(provider.currentTab) ?? _lastProviderIndex;
-    // 初始面板与记录不一致时回写 Provider，保持下次打开抽屉时的兜底值正确
-    if (_currentPageIndex != _lastProviderIndex) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) provider.setLeftSidebarSelectedIndex(_currentPageIndex);
-      });
+    if (provider.isNotesWorkspace) {
+      // 笔记专属工作台只展示笔记目录，不创建多面板 PageView
+      _currentPageIndex = 2;
+    } else {
+      _currentPageIndex =
+          _panelIndexForTab(provider.currentTab) ?? _lastProviderIndex;
+      // 初始面板与记录不一致时回写 Provider，保持下次打开抽屉时的兜底值正确
+      if (_currentPageIndex != _lastProviderIndex) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) provider.setLeftSidebarSelectedIndex(_currentPageIndex);
+        });
+      }
     }
     // 初始化 PageController，初始页面为上述面板
     _pageController = PageController(initialPage: _currentPageIndex);
@@ -87,9 +92,24 @@ class _LeftSidebarState extends State<LeftSidebar>
   void didChangeDependencies() {
     super.didChangeDependencies();
 
+    final provider = context.watch<WorkspaceProvider>();
+
+    if (provider.isNotesWorkspace) {
+      // 笔记工作台仅保留展开/收起动画，不联动面板索引
+      final isExpanded = widget.forceExpanded || provider.isLeftSidebarExpanded;
+      if (isExpanded != _lastExpanded) {
+        _lastExpanded = isExpanded;
+        if (isExpanded) {
+          _expandController.forward();
+        } else {
+          _expandController.reverse();
+        }
+      }
+      return;
+    }
+
     // 监听 Provider 中的选中索引变化，同步更新 PageView
     // 仅在索引被外部改动时同步，避免与初始面板、标签页联动互相覆盖
-    final provider = context.watch<WorkspaceProvider>();
     final providerIndex = provider.leftSidebarSelectedIndex;
     if (!_isProgrammaticPageChange &&
         providerIndex != _lastProviderIndex &&
@@ -218,12 +238,41 @@ class _LeftSidebarState extends State<LeftSidebar>
       ),
       child: Column(
         children: [
-          // 左侧边栏顶部切换按钮
-          _buildSidebarHeader(context, workspaceProvider),
+          // 笔记工作台仅显示占位标题栏与笔记目录，无法切换到章节/设定
+          if (workspaceProvider.isNotesWorkspace) ...[
+            _buildNotesPlaceholderHeader(context),
+            const Expanded(child: SettingPanel(isNotes: true)),
+          ] else ...[
+            // 左侧边栏顶部切换按钮
+            _buildSidebarHeader(context, workspaceProvider),
 
-          // 面板内容区域
-          Expanded(
-            child: _buildSwipeablePanelContent(context, workspaceProvider),
+            // 面板内容区域
+            Expanded(
+              child: _buildSwipeablePanelContent(context, workspaceProvider),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 构建笔记工作台的占位标题栏（替代章节/设定/笔记分段选择器）
+  Widget _buildNotesPlaceholderHeader(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          Icon(Icons.sticky_note_2_outlined, size: 18, color: colorScheme.primary),
+          const SizedBox(width: 8),
+          Text(
+            '笔记',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: colorScheme.onSurface,
+            ),
           ),
         ],
       ),

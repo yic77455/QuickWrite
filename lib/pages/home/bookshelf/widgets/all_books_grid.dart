@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_reorderable_grid_view/widgets/widgets.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/book.dart';
 import 'package:quick_write/core/providers/bookshelf_provider.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
@@ -388,6 +389,11 @@ class _AllBooksGridState extends State<AllBooksGrid> {
       onEnterBatchMode: _enterBatchMode,
       onImportBook: _handleImportBook,
       onAddBook: _handleAddBook,
+      onOpenNotes: () => openWorkspace(
+        context: context,
+        bookId: GlobalConstants.notesBookUuid,
+        bookTitle: '笔记',
+      ),
     );
   }
 

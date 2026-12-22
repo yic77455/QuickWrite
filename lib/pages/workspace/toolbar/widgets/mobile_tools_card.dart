@@ -127,6 +127,9 @@ class MobileToolsCard extends StatelessWidget {
   /// 当前大纲编辑器是否处于思维导图视图
   final bool isMindMapMode;
 
+  /// 是否为笔记专属工作台（隐藏章节导出、码字统计等作品专属入口）
+  final bool isNotesWorkspace;
+
   /// 卡片的最大高度
   ///
   /// 由弹出方按操作栏下方的屏幕剩余空间给出，内容超出该高度时转为内部纵向滚动，
@@ -140,6 +143,7 @@ class MobileToolsCard extends StatelessWidget {
     required this.isOutlineTab,
     required this.isSettingGraphTab,
     required this.isMindMapMode,
+    this.isNotesWorkspace = false,
     required this.maxHeight,
   });
 
@@ -151,7 +155,17 @@ class MobileToolsCard extends StatelessWidget {
         ..._editEntries,
         isMindMapMode ? _balanceEntry : _paragraphEntry,
       ]),
-      ..._otherSections,
+      if (isNotesWorkspace)
+        _ToolSection('工具', [
+          for (final entry in _otherSections.first.entries)
+            if (entry.action != MobileToolAction.exportChapter &&
+                entry.action != MobileToolAction.writingStats &&
+                entry.action != MobileToolAction.copyChapter)
+              entry,
+        ])
+      else
+        ..._otherSections,
+      if (isNotesWorkspace) _otherSections[1],
     ];
     return SettingsCard(
       maxHeight: maxHeight,

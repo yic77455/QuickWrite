@@ -65,6 +65,12 @@ class MultiWindowService {
   /// 同步状态索取方法名称（子窗口向主窗口请求当前云同步状态）
   static const String _methodRequestSyncStatus = 'request_sync_status';
 
+  /// 笔记数据变化方法名称（工作台修改笔记后通知主窗口并广播给其他窗口）
+  static const String _methodNotesChanged = 'notes_changed';
+
+  /// 笔记数据变化版本号（收到主窗口广播时递增，工作台据此重新加载笔记列表）
+  final ValueNotifier<int> notesRevision = ValueNotifier<int>(0);
+
   // ================= 已打开窗口跟踪 =================
   
   /// 已打开的工作台窗口 bookId 集合（仅在主窗口中维护）
@@ -141,6 +147,9 @@ class MultiWindowService {
       } else if (call.method == _methodRequestSyncStatus) {
         // 子窗口索取云同步状态，返回当前快照以完成它的首次状态同步
         return onSyncStatusRequested?.call();
+      } else if (call.method == _methodNotesChanged) {
+        // 某个工作台修改了笔记，广播给所有工作台窗口刷新笔记列表
+        await _broadcastNotesChanged();
       }
       return null;
     });
@@ -193,10 +202,42 @@ class MultiWindowService {
         // 收到主窗口推送的云同步状态，交由界面刷新同步图标
         final status = _parseSyncStatus(call.arguments);
         if (status != null) onSyncStatusChanged?.call(status);
+      } else if (call.method == _methodNotesChanged) {
+        // 其他窗口修改了笔记，通知本窗口重新加载笔记目录
+        notesRevision.value++;
       }
       return null;
     });
     debugPrint('子窗口通信通道已初始化');
+  }
+
+  /// 通知笔记数据发生变化
+  ///
+  /// 子窗口传入主窗口 ID 经主窗口转发广播；主窗口传入 null 直接广播给所有工作台窗口
+  Future<void> notifyNotesChanged(String? mainWindowId) async {
+    if (mainWindowId != null) {
+      try {
+        final mainWindowController = WindowController.fromWindowId(mainWindowId);
+        await mainWindowController.invokeMethod(_methodNotesChanged, null);
+      } catch (e) {
+        debugPrint('发送笔记变化事件失败（主窗口可能已关闭）: $e');
+      }
+      return;
+    }
+    await _broadcastNotesChanged();
+  }
+
+  /// 向所有已打开的工作台窗口广播笔记数据变化
+  Future<void> _broadcastNotesChanged() async {
+    for (final controller in List<WindowController>.from(
+      _workspaceWindowControllers.values,
+    )) {
+      try {
+        await controller.invokeMethod(_methodNotesChanged, null);
+      } catch (e) {
+        debugPrint('广播笔记变化事件失败: $e');
+      }
+    }
   }
 
   /// 打开工作台窗口

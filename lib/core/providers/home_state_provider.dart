@@ -4,12 +4,13 @@ import 'package:quick_write/core/constants/material_icons.dart';
 // 应用页面枚举，定义所有可用的页面及其导航标题、图标
 enum HomePageEnum {
   bookshelf(0, '书架', Icons.auto_stories_rounded),
-  stats(1, '码字统计', Icons.bar_chart_rounded, navLabel: '统计'),
-  recycle(2, '回收站', MaterialIcons.delete),
-  cloudSync(3, '云同步', Icons.cloud_outlined),
-  settings(4, '设置', Icons.settings_rounded),
-  about(5, '关于', Icons.info_outline_rounded),
-  tools(6, '工具', Icons.grid_view_rounded);
+  notes(1, '笔记', MaterialIcons.note_stack),
+  stats(2, '码字统计', Icons.bar_chart_rounded, navLabel: '统计'),
+  recycle(3, '回收站', MaterialIcons.delete),
+  cloudSync(4, '云同步', Icons.cloud_outlined),
+  settings(5, '设置', Icons.settings_rounded),
+  about(6, '关于', Icons.info_outline_rounded),
+  tools(7, '工具', Icons.grid_view_rounded);
 
   final int pageIndex; // 页面索引
   final String title; // 页面标题

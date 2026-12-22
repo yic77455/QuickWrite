@@ -190,60 +190,82 @@ class WorkspaceProvider extends WorkspaceStateBase
     // 初始化章节回收站服务（工作台窗口需要将删除的章节/设定项移入回收站）
     RecycleItemService.instance.initialize(_isar);
 
-    // 根据 UUID 查询书籍
-    _currentBook = await _isar.bookModels
-        .where()
-        .uuidEqualTo(bookId)
-        .findFirst();
+    // 根据 UUID 查询书籍；笔记入口使用保留的伪书籍标识，不写入书籍表
+    _isNotesWorkspace = bookId == GlobalConstants.notesBookUuid;
+    if (_isNotesWorkspace) {
+      _currentBook = BookModel()
+        ..uuid = GlobalConstants.notesBookUuid
+        ..title = '笔记';
+      _isRightSidebarExpanded = false;
+      _rightSidebarType = RightSidebarType.search;
+    } else {
+      _currentBook = await _isar.bookModels
+          .where()
+          .uuidEqualTo(bookId)
+          .findFirst();
+    }
 
     // 设置窗口标题（任务栏显示，仅支持原生窗口控制的平台）
     if (_currentBook != null && PlatformCapabilities.supportsNativeWindowControl) {
-      final windowTitle = '《${_currentBook!.title}》 - ${GlobalConstants.appTitle}';
+      final windowTitle = _isNotesWorkspace
+          ? '笔记 - ${GlobalConstants.appTitle}'
+          : '《${_currentBook!.title}》 - ${GlobalConstants.appTitle}';
       await windowManager.setTitle(windowTitle);
     }
 
-    // 加载书籍数据（章节、分卷、设定分组、设定项）
-    await _loadChapters();
-    await _loadVolumes();
-    await _loadSettingGroups();
-    await _loadSettingItems();
+    if (!_isNotesWorkspace) {
+      // 加载书籍数据（章节、分卷、设定分组、设定项）
+      await _loadChapters();
+      await _loadVolumes();
+      await _loadSettingGroups();
+      await _loadSettingItems();
+    }
 
     // 加载全局笔记数据（不属于任何作品，跨作品共用）
     await _loadNoteGroups();
     await _loadNoteItems();
     await Directory('$notesFolderPath${Platform.pathSeparator}settings').create(recursive: true);
 
-    // 首次迁移：将文件系统中的分卷目录迁移为数据库记录
-    // 若执行了迁移，需重新加载分卷与章节数据
-    if (await _volumeMigrationService.runIfNeeded(
-      book: _currentBook!,
-      volumes: _volumes,
-      chapters: _chapters,
-    )) {
-      await _loadVolumes();
-      await _loadChapters();
+    if (!_isNotesWorkspace) {
+      // 首次迁移：将文件系统中的分卷目录迁移为数据库记录
+      // 若执行了迁移，需重新加载分卷与章节数据
+      if (await _volumeMigrationService.runIfNeeded(
+        book: _currentBook!,
+        volumes: _volumes,
+        chapters: _chapters,
+      )) {
+        await _loadVolumes();
+        await _loadChapters();
+      }
+
+      // 确保书籍文件夹结构完整（包括设定文件夹）
+      await _bookFolderService.ensureBookFolderStructure(_currentBook!);
+
+      // 加载自定义高亮配置（持久化在书籍根目录下）
+      await _customHighlightService.load(bookFolderPath);
+
+      // 聚合全部设定项的大纲关键词绑定，供正文编辑器高亮与跳转
+      await _outlineKeywordService.load(
+        bookFolderPath: bookFolderPath,
+        settingItems: _settingItems,
+      );
+
+      // 按设置恢复上次退出时打开的标签页
+      _restoreTabSessionIfEnabled();
     }
 
-    // 确保书籍文件夹结构完整（包括设定文件夹）
-    await _bookFolderService.ensureBookFolderStructure(_currentBook!);
-
-    // 加载自定义高亮配置（持久化在书籍根目录下）
-    await _customHighlightService.load(bookFolderPath);
-
-    // 聚合全部设定项的大纲关键词绑定，供正文编辑器高亮与跳转
-    await _outlineKeywordService.load(
-      bookFolderPath: bookFolderPath,
-      settingItems: _settingItems,
-    );
-
-    // 按设置恢复上次退出时打开的标签页
-    _restoreTabSessionIfEnabled();
+    // 多窗口模式：监听其他窗口的笔记变化通知并刷新笔记目录
+    if (_mainWindowId != null) {
+      MultiWindowService.instance.notesRevision.addListener(_handleExternalNotesChanged);
+    }
 
     _isInitialized = true;
     notifyListeners();
 
-    // 初始化码字会话追踪器（加载今日码字数据，启动会话计时与时长追踪）
-    await _initSessionTracker();
+    // 初始化码字会话追踪器（笔记工作台不参与码字统计）
+    if (!_isNotesWorkspace) {
+      await _initSessionTracker();
+    }
 
     // 通知主窗口工作台已就绪（多窗口模式下关闭主窗口的加载弹窗）
     if (_mainWindowId != null) {
@@ -456,6 +478,12 @@ class WorkspaceProvider extends WorkspaceStateBase
     notifyListeners();
   }
 
+  /// 响应其他窗口的笔记变化广播，重新加载笔记目录
+  void _handleExternalNotesChanged() {
+    if (_isDisposed || !_isInitialized) return;
+    reloadNotesData();
+  }
+
   // ================= 资源释放 =================
 
   /// 释放资源
@@ -466,6 +494,9 @@ class WorkspaceProvider extends WorkspaceStateBase
   void dispose() {
     // 标记为已释放，防止后续操作
     _isDisposed = true;
+
+    // 取消监听其他窗口的笔记变化通知
+    MultiWindowService.instance.notesRevision.removeListener(_handleExternalNotesChanged);
 
     // 释放编辑器域资源（含自动保存定时器、会话追踪器、备份计时器、标签页资源）
     disposeEditorResources();

@@ -584,8 +584,10 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
               // 工具栏按钮打开的面板保留指定类型
               _mobileRightDrawerOpenedByProvider = false;
             } else {
-              // 屏幕右边缘滑入固定打开码字统计
-              provider.openRightSidebar(RightSidebarType.stats);
+              // 屏幕右边缘滑入固定打开码字统计；笔记工作台改为打开全文搜索
+              provider.openRightSidebar(
+                provider.isNotesWorkspace ? RightSidebarType.search : RightSidebarType.stats,
+              );
             }
           } else {
             provider.closeRightSidebar();
@@ -1233,7 +1235,7 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
     return AppTitleBar(
       // centerTitle: true,
       title: Text(
-        '《$bookTitle》 - 正在创作',
+        workspaceProvider.isNotesWorkspace ? '笔记 - 正在创作' : '《$bookTitle》 - 正在创作',
         style: Theme.of(context).textTheme.bodyMedium,
       ),
       // 新窗口打开时显示静态 LOGO；否则显示可返回书架的 LOGO 按钮

@@ -148,6 +148,9 @@ class OutlineEditor extends StatefulWidget {
   /// 是否为全局笔记（关联仅在笔记作用域内生效，不提供关键词绑定）
   final bool isNote;
 
+  /// 文件内容加载完成回调（正文与伴生数据规范化文本），供笔记工作台记录文件基线
+  final void Function(String content, String companion)? onFileLoaded;
+
   /// 视图模式变化回调（节点树 ↔ 思维导图）
   ///
   /// 顶部工具栏据此在「段落整理」与「平衡布局」之间切换功能按钮。
@@ -174,6 +177,7 @@ class OutlineEditor extends StatefulWidget {
     this.isActive = true,
     this.keywordService,
     this.isNote = false,
+    this.onFileLoaded,
     this.onViewModeChanged,
   });
 
@@ -1232,6 +1236,9 @@ class OutlineEditorState extends State<OutlineEditor>
       await _loadViewState();
       // 新建设定时应用创建时选择的视图模式
       _applyInitialViewMode();
+      final String companionCanonical =
+          await OutlineCompanionStore.instance.readCanonical(widget.filePath);
+      widget.onFileLoaded?.call(text, companionCanonical);
     } catch (e) {
       debugPrint('加载大纲文件失败: $e');
       _loadErrorMessage = '设定内容读取失败';

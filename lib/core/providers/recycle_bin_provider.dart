@@ -17,6 +17,7 @@ import 'package:quick_write/core/services/cache_services/outline_last_edit_cache
 import 'package:quick_write/core/services/cloud_sync/cloud_sync_service.dart';
 import 'package:quick_write/core/services/cloud_sync/sync_models.dart';
 import 'package:quick_write/core/services/cloud_sync/sync_state_store.dart';
+import 'package:quick_write/core/services/multi_window_service.dart';
 import 'package:quick_write/core/services/recycle_item_service.dart';
 import 'package:isar/isar.dart';
 import 'package:uuid/uuid.dart';
@@ -539,6 +540,7 @@ class RecycleBinProvider extends ChangeNotifier {
       notifyListeners();
       // 设定项已重新落盘，交由云同步服务安排一次同步
       CloudSyncService.instance.notifyLocalChange();
+      if (item.isNote) MultiWindowService.instance.notifyNotesChanged(null);
     }
 
     return restoredItem;
@@ -602,6 +604,7 @@ class RecycleBinProvider extends ChangeNotifier {
       await _loadRecycledItems();
       notifyListeners();
       CloudSyncService.instance.notifyLocalChange();
+      if (item.isNote) MultiWindowService.instance.notifyNotesChanged(null);
     }
 
     return restoredGroup;
@@ -671,6 +674,9 @@ class RecycleBinProvider extends ChangeNotifier {
       notifyListeners();
       // 恢复的设定项已重新落盘，交由云同步服务安排一次同步
       CloudSyncService.instance.notifyLocalChange();
+      if (items.any((i) => i.isNote)) {
+        MultiWindowService.instance.notifyNotesChanged(null);
+      }
     }
 
     return result;
@@ -685,6 +691,9 @@ class RecycleBinProvider extends ChangeNotifier {
     await RecycleItemService.instance.deleteItemPermanently(item);
     await _loadRecycledItems();
     notifyListeners();
+    if (targets.any((i) => i.isNote)) {
+      MultiWindowService.instance.notifyNotesChanged(null);
+    }
   }
 
   /// 批量彻底删除回收项
@@ -696,6 +705,9 @@ class RecycleBinProvider extends ChangeNotifier {
     await RecycleItemService.instance.deleteItemsPermanentlyBatch(items);
     await _loadRecycledItems();
     notifyListeners();
+    if (targets.any((i) => i.isNote)) {
+      MultiWindowService.instance.notifyNotesChanged(null);
+    }
   }
 
   /// 收集回收项自身及其全部后代回收项
@@ -717,10 +729,12 @@ class RecycleBinProvider extends ChangeNotifier {
   /// 清空章节回收站
   Future<void> emptyItemsRecycleBin() async {
     if (_allRecycledItems.isEmpty) return;
+    final bool hadNotes = _allRecycledItems.any((i) => i.isNote);
     await _enqueueRemoteDeletes(_allRecycledItems);
     await RecycleItemService.instance.emptyItems();
     _allRecycledItems.clear();
     notifyListeners();
+    if (hadNotes) MultiWindowService.instance.notifyNotesChanged(null);
   }
 
   /// 登记彻底删除的回收项对应的远端文件

@@ -76,23 +76,26 @@ List<Widget> _buildHomePages() {
     // 注册书架 Provider，管理书籍列表
     const BookshelfPage(),
 
-    // Index 1: 码字统计（Provider 已在 app 级别注册，便于书架页面更新时自动刷新）
+    // Index 1: 笔记入口直接打开笔记工作台，此处仅作占位
+    const SizedBox.shrink(),
+
+    // Index 2: 码字统计（Provider 已在 app 级别注册，便于书架页面更新时自动刷新）
     const StatsPage(),
 
-    // Index 2: 回收站
+    // Index 3: 回收站
     // 注册回收站 Provider，管理回收站数据
     ChangeNotifierProvider(create: (context) => RecycleBinProvider(), child: const RecycleBinPage()),
 
-    // Index 3: 云同步（Provider 已在主页面层级注册，侧边栏的待确认角标需要共用）
+    // Index 4: 云同步（Provider 已在主页面层级注册，侧边栏的待确认角标需要共用）
     const CloudSyncPage(),
 
-    // Index 4: 全局设置
+    // Index 5: 全局设置
     const SettingsPage(),
 
-    // Index 5: 关于
+    // Index 6: 关于
     const AboutPage(),
 
-    // Index 6: 工具（仅移动端底部导航使用）
+    // Index 7: 工具（仅移动端底部导航使用）
     const ToolsPage(),
   ];
 }

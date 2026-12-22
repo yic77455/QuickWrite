@@ -229,6 +229,7 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
     final bool isChapterTab = tab?.type == EditorTabType.chapter;
     final bool isOutlineTab = tab?.usesOutlineEditor ?? false;
     final bool isSettingGraphTab = tab?.type == EditorTabType.settingGraph;
+    final bool isNotesWorkspace = context.read<WorkspaceProvider>().isNotesWorkspace;
     final editorState = tab?.editorKey.currentState;
     final bool isMindMapMode = editorState is OutlineEditorState && editorState.isMindMapMode;
     setState(() => _isToolsCardOpen = true);
@@ -248,6 +249,7 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
               isOutlineTab: isOutlineTab,
               isSettingGraphTab: isSettingGraphTab,
               isMindMapMode: isMindMapMode,
+              isNotesWorkspace: isNotesWorkspace,
               maxHeight: layout.maxHeight,
             ),
           ),

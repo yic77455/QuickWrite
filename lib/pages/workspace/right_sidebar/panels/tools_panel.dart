@@ -79,13 +79,17 @@ class _ToolsPanelState extends State<ToolsPanel> {
 
   /// 根据区块 ID 构建对应的区块组件
   ///
-  /// 功能区 ID 返回 null，避免误渲染到信息区块列表
+  /// 功能区 ID 返回 null，避免误渲染到信息区块列表；
+  /// 笔记工作台不展示作品信息与码字统计。
   Widget? _buildSectionById(String id) {
+    final bool isNotesWorkspace = context.watch<WorkspaceProvider>().isNotesWorkspace;
     switch (ToolsSection.fromId(id)) {
       case ToolsSection.bookInfo:
-        return const BookInfoSection();
+        return isNotesWorkspace ? null : const BookInfoSection();
       case ToolsSection.stats:
-        return WritingStatsSection(tracker: context.watch<WorkspaceProvider>().sessionTracker);
+        return isNotesWorkspace
+            ? null
+            : WritingStatsSection(tracker: context.watch<WorkspaceProvider>().sessionTracker);
       case ToolsSection.nameGen:
       case ToolsSection.sensitiveWord:
         return null;
