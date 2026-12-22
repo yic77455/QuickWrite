@@ -199,7 +199,10 @@ class GroupSelector extends StatelessWidget {
     final textColor = color ?? colorScheme.onSurface;
 
     return MenuItemButton(
-      style: MenuItemButton.styleFrom(minimumSize: const Size(200, 60)),
+      style: MenuItemButton.styleFrom(
+        minimumSize: const Size(200, 60),
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 12, 0),
+      ),
       leadingIcon: Icon(icon, size: 20, color: textColor),
       trailingIcon: isSelected
           ? Icon(Icons.check, size: 18, color: colorScheme.primary)
