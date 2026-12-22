@@ -27,14 +27,14 @@ import 'normal_toolbar.dart';
 class AllBooksGrid extends StatefulWidget {
   final List<BookModel> books;
   final bool isReady;
-  // 移动端首本封面的引导定位键
-  final GlobalKey? mobileCoverGuideKey;
+  // 移动端首本封面定位键创建回调
+  final ValueChanged<GlobalKey>? onMobileCoverKeyCreated;
 
   const AllBooksGrid({
     super.key,
     required this.books,
     required this.isReady,
-    this.mobileCoverGuideKey,
+    this.onMobileCoverKeyCreated,
   });
 
   @override
@@ -454,7 +454,8 @@ class _AllBooksGridState extends State<AllBooksGrid> {
           final book = entry.value;
           return HoverBookItem(
             key: ValueKey(book.uuid),
-            coverKey: index == 0 ? widget.mobileCoverGuideKey : null,
+            onCoverKeyCreated:
+                index == 0 ? widget.onMobileCoverKeyCreated : null,
             book: book,
             // 卡片尺寸由网格尺寸解析结果决定
             width: metrics.itemWidth,

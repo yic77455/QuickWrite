@@ -41,8 +41,8 @@ class HoverBookItem extends StatefulWidget {
   final VoidCallback? onBatchExport;
   // 移动到分组回调（批量模式下使用）
   final void Function(String groupUuid)? onMoveToGroup;
-  // 封面区域定位键，供新手引导锚定
-  final GlobalKey? coverKey;
+  // 封面定位键创建回调，供新手引导锚定
+  final ValueChanged<GlobalKey>? onCoverKeyCreated;
 
   const HoverBookItem({
     super.key,
@@ -57,7 +57,7 @@ class HoverBookItem extends StatefulWidget {
     this.onBatchDelete,
     this.onBatchExport,
     this.onMoveToGroup,
-    this.coverKey,
+    this.onCoverKeyCreated,
   });
 
   @override
@@ -66,6 +66,18 @@ class HoverBookItem extends StatefulWidget {
 
 class _HoverBookItemState extends State<HoverBookItem> {
   bool _isHovered = false;
+
+  // 封面定位键按卡片实例独立创建，供新手引导锚定
+  GlobalKey? _coverKey;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onCoverKeyCreated != null) {
+      _coverKey = GlobalKey();
+      widget.onCoverKeyCreated!(_coverKey!);
+    }
+  }
 
   /// 构建默认封面（无封面或加载失败时显示）
   Widget _buildDefaultCover() {
@@ -192,7 +204,7 @@ class _HoverBookItemState extends State<HoverBookItem> {
         child: GestureDetector(
           onTap: widget.onTap,
           child: AnimatedContainer(
-            key: widget.coverKey,
+            key: _coverKey,
             duration: const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
             // 批量模式下不显示悬停动画；普通模式下显示悬停效果

@@ -28,7 +28,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
   // 最近一次已经反映到界面的同步轮次，用于识别同步是否带来了新数据
   int _syncedRevision = CloudSyncService.instance.syncRevision;
   // 移动端封面长按引导
-  final GlobalKey _mobileCoverGuideKey = GlobalKey();
+  GlobalKey? _mobileCoverGuideKey;
   GuideHandle? _mobileCoverGuide;
   bool _mobileCoverGuideRequested = false;
 
@@ -69,6 +69,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
     _mobileCoverGuide?.dismiss();
     CloudSyncService.instance.removeListener(_onCloudSyncChanged);
     super.dispose();
+  }
+
+  /// 记录首本封面的定位键，供新手引导锚定
+  void _handleMobileCoverKeyCreated(GlobalKey key) {
+    _mobileCoverGuideKey ??= key;
   }
 
   /// 响应云同步状态变化
@@ -134,11 +139,13 @@ class _BookshelfPageState extends State<BookshelfPage> {
         if (!mounted || _mobileCoverGuideRequested) return;
         if (context.read<HomeStateProvider>().currentPage != HomePageEnum.bookshelf) return;
         if (Navigator.of(context).canPop()) return;
+        final guideKey = _mobileCoverGuideKey;
+        if (guideKey == null) return;
         _mobileCoverGuideRequested = true;
         _mobileCoverGuide = AppGuide.showOnce(
           context: context,
           id: 'mobile_bookshelf_cover_long_press',
-          targetKey: _mobileCoverGuideKey,
+          targetKey: guideKey,
           message: '长按封面可拖动排序，原地松手可打开操作菜单。',
         );
       });
@@ -149,7 +156,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
     final Widget booksGrid = AllBooksGrid(
       books: books,
       isReady: _isReady,
-      mobileCoverGuideKey: _mobileCoverGuideKey,
+      onMobileCoverKeyCreated: _handleMobileCoverKeyCreated,
     );
 
     return Scaffold(
