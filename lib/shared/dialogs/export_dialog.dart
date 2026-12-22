@@ -40,6 +40,7 @@ enum ExportMode {
 /// [chapters] 章节列表（章节/分卷导出时使用）
 /// [bookTitle] 书籍标题（分卷/章节/设定导出时使用，用于定位数据文件夹）
 /// [groupName] 分组名称（设定分组导出时使用）
+/// [groupUuid] 分组 UUID（设定分组导出时使用）
 /// [settingItems] 设定项列表（设定分组/设定项导出时使用）
 Future<void> showExportDialog({
   required BuildContext context,
@@ -50,6 +51,7 @@ Future<void> showExportDialog({
   List<ChapterModel>? chapters,
   String? bookTitle,
   String? groupName,
+  String? groupUuid,
   List<SettingItemModel>? settingItems,
 }) {
   // 创建对话框交互状态控制器（导出时禁用拖拽和关闭）
@@ -80,6 +82,7 @@ Future<void> showExportDialog({
       chapters: chapters,
       bookTitle: bookTitle,
       groupName: groupName,
+      groupUuid: groupUuid,
       settingItems: settingItems,
       interactiveNotifier: interactiveNotifier,
     ),
@@ -109,6 +112,9 @@ class _ExportDialogContent extends StatefulWidget {
   /// 分组名称（设定分组导出模式）
   final String? groupName;
 
+  /// 分组 UUID（设定分组导出模式）
+  final String? groupUuid;
+
   /// 设定项列表（设定分组/设定项导出模式）
   final List<SettingItemModel>? settingItems;
 
@@ -123,6 +129,7 @@ class _ExportDialogContent extends StatefulWidget {
     this.chapters,
     this.bookTitle,
     this.groupName,
+    this.groupUuid,
     this.settingItems,
     required this.interactiveNotifier,
   });
@@ -405,6 +412,7 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
       settingItems: settingItems,
       bookTitle: bookTitle,
       groupName: widget.groupName,
+      groupUuid: widget.groupUuid,
       exportDir: _exportDir!,
       format: _exportFormat,
       settingFormat: _onlyGraphItems ? SettingExportFormat.original : _settingFormat,
@@ -722,8 +730,8 @@ class _ExportDialogContentState extends State<_ExportDialogContent> {
     final String mergeDesc;
     if (widget.mode == ExportMode.settingGroup) {
       structureDesc = _settingFormat == SettingExportFormat.original
-          ? '按分组名建文件夹，每个设定项一个文件（含伴生文件与图片）'
-          : '按分组名建文件夹，每个设定项一个文件';
+          ? '按分组层级建文件夹，每个设定项一个文件（含伴生文件与图片）'
+          : '按分组层级建文件夹，每个设定项一个文件';
       if (_hasGraphItems) structureDesc += '；图谱按原格式导出';
       mergeDesc = '设定导出按项逐个进行，不合并';
     } else if (widget.mode == ExportMode.setting) {

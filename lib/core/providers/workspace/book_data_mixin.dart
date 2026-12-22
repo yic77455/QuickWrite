@@ -1352,6 +1352,43 @@ mixin BookDataMixin on WorkspaceStateBase {
     return group?.name ?? '';
   }
 
+  /// 当前设定分组树
+  SettingGroupTree get settingGroupTree => SettingGroupTree(_settingGroups);
+
+  /// 获取分组从顶层到当前分组的名称路径
+  List<String> getSettingGroupPathNames(String groupUuid) {
+    if (groupUuid.isEmpty) return const [];
+    return SettingGroupTree(_settingGroups).pathNamesOf(groupUuid);
+  }
+
+  /// 获取分组完整路径显示名（如「角色 / 主角」）
+  String getSettingGroupFullName(String groupUuid) {
+    if (groupUuid.isEmpty) return '';
+    return SettingGroupTree(_settingGroups).fullNameOf(groupUuid);
+  }
+
+  /// 展开指定分组及其全部祖先分组
+  Future<void> expandSettingGroupAncestors(String groupUuid) async {
+    final tree = SettingGroupTree(_settingGroups);
+    final path = tree.pathUuidsOf(groupUuid);
+    if (path.isEmpty) return;
+
+    final changed = <SettingGroupModel>[];
+    for (final uuid in path) {
+      final group = tree.byUuid(uuid);
+      if (group != null && !group.isExpanded) {
+        group.isExpanded = true;
+        changed.add(group);
+      }
+    }
+    if (changed.isEmpty) return;
+
+    await _isar.writeTxn(() async {
+      await _isar.settingGroupModels.putAll(changed);
+    });
+    notifyListeners();
+  }
+
   /// 读取设定项文件内容
   Future<String> readSettingItemContent(SettingItemModel item) async {
     try {
@@ -1447,19 +1484,33 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 新建设定分组
   /// [name] 分组名称
+  /// [parentUuid] 父分组 UUID，空字符串表示顶层分组
   /// 返回新建的设定分组模型，失败返回 null
-  Future<SettingGroupModel?> addSettingGroup({required String name}) async {
+  Future<SettingGroupModel?> addSettingGroup({
+    required String name,
+    String parentUuid = '',
+  }) async {
     if (_currentBook == null) return null;
+    if (name.trim().isEmpty) return null;
 
-    // 检查是否已存在同名分组
-    if (_settingGroups.any((g) => g.name == name)) return null;
+    final tree = SettingGroupTree(_settingGroups);
+    if (parentUuid.isNotEmpty && tree.byUuid(parentUuid) == null) {
+      parentUuid = '';
+    }
 
-    // 计算排序序号
-    final maxOrder = _settingGroups.fold<int>(0, (max, g) => g.orderIndex > max ? g.orderIndex : max);
+    // 同级分组不允许重名
+    if (_settingGroups.any((g) => tree.parentUuidOf(g.uuid) == parentUuid && g.name == name)) {
+      return null;
+    }
+
+    // 计算同级排序序号
+    final siblings = _settingGroups.where((g) => tree.parentUuidOf(g.uuid) == parentUuid);
+    final maxOrder = siblings.fold<int>(0, (max, g) => g.orderIndex > max ? g.orderIndex : max);
 
     final group = SettingGroupModel()
       ..uuid = const Uuid().v4()
       ..bookUuid = _currentBook!.uuid
+      ..parentUuid = parentUuid
       ..name = name
       ..orderIndex = maxOrder + 1
       ..isExpanded = true
@@ -1477,6 +1528,9 @@ mixin BookDataMixin on WorkspaceStateBase {
     });
 
     await _loadSettingGroups();
+    if (parentUuid.isNotEmpty) {
+      await expandSettingGroupAncestors(parentUuid);
+    }
     notifyListeners();
 
     // 新建分组已落盘，交由云同步服务安排一次同步
@@ -1509,19 +1563,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     final groupMaxOrder = groupItems.fold<int>(0, (max, i) => i.groupOrderIndex > max ? i.groupOrderIndex : max);
 
     // 生成文件路径
-    final String extension = isGraph
-        ? GlobalConstants.settingGraphFileExtension
-        : GlobalConstants.settingFileExtension;
-    String filePath;
-    final groupName = getSettingGroupName(groupUuid);
-    if (groupName.isNotEmpty) {
-      filePath = joinRelativePath([
-        _sanitizeFileName(groupName),
-        '${_sanitizeFileName(title)}$extension',
-      ]);
-    } else {
-      filePath = '${_sanitizeFileName(title)}$extension';
-    }
+    final String filePath = _settingRelativePath(title, groupUuid, isGraph);
 
     final item = SettingItemModel()
       ..uuid = const Uuid().v4()
@@ -1569,13 +1611,23 @@ mixin BookDataMixin on WorkspaceStateBase {
     return item;
   }
 
-  /// 按类型与分组生成设定项相对路径
-  String _settingRelativePath(String title, String groupUuid, bool isGraph) {
+  /// 按类型与分组生成设定项相对路径（包含分组层级目录）
+  String _settingRelativePath(String title, String groupUuid, bool isGraph) =>
+      _settingRelativePathWithTree(SettingGroupTree(_settingGroups), title, groupUuid, isGraph);
+
+  /// 使用指定分组树生成设定项相对路径
+  String _settingRelativePathWithTree(
+    SettingGroupTree tree,
+    String title,
+    String groupUuid,
+    bool isGraph,
+  ) {
     final extension = isGraph ? GlobalConstants.settingGraphFileExtension : GlobalConstants.settingFileExtension;
-    final groupName = getSettingGroupName(groupUuid);
-    return groupName.isNotEmpty
-        ? joinRelativePath([_sanitizeFileName(groupName), '${_sanitizeFileName(title)}$extension'])
-        : '${_sanitizeFileName(title)}$extension';
+    final groupNames = tree.pathNamesOf(groupUuid);
+    return joinRelativePath([
+      ...groupNames.map(_sanitizeFileName),
+      '${_sanitizeFileName(title)}$extension',
+    ]);
   }
 
   /// 导入原格式导出的设定文件或图谱文件
@@ -1670,15 +1722,29 @@ mixin BookDataMixin on WorkspaceStateBase {
     if (group == null) return false;
     if (group.name == newName) return true;
 
-    // 检查是否已存在同名分组
-    if (_settingGroups.any((g) => g.name == newName && g.uuid != groupUuid)) return false;
+    final tree = SettingGroupTree(_settingGroups);
+    final parentUuid = tree.parentUuidOf(groupUuid);
+
+    // 同级分组不允许重名
+    if (_settingGroups.any(
+      (g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == parentUuid && g.name == newName,
+    )) {
+      return false;
+    }
 
     final oldName = group.name;
+    final ancestorNames = tree.pathNamesOf(groupUuid)..removeLast();
 
     // 重命名分组目录
     final settingsDir = '$bookFolderPath${Platform.pathSeparator}settings';
-    final oldDir = Directory('$settingsDir${Platform.pathSeparator}${_sanitizeFileName(oldName)}');
-    final newDir = Directory('$settingsDir${Platform.pathSeparator}${_sanitizeFileName(newName)}');
+    final oldDir = Directory(
+      [settingsDir, ...ancestorNames.map(_sanitizeFileName), _sanitizeFileName(oldName)]
+          .join(Platform.pathSeparator),
+    );
+    final newDir = Directory(
+      [settingsDir, ...ancestorNames.map(_sanitizeFileName), _sanitizeFileName(newName)]
+          .join(Platform.pathSeparator),
+    );
 
     try {
       if (await oldDir.exists()) {
@@ -1692,24 +1758,20 @@ mixin BookDataMixin on WorkspaceStateBase {
       return false;
     }
 
-    // 获取该分组下的所有设定项
-    final groupItems = _settingItems.where((i) => i.groupUuid == groupUuid).toList();
-
-    // 更新所有设定项的 filePath
-    for (final item in groupItems) {
-      final String extension = item.isGraph
-          ? GlobalConstants.settingGraphFileExtension
-          : GlobalConstants.settingFileExtension;
-      item.updatedAt = DateTime.now();
-      item.filePath = joinRelativePath([
-        _sanitizeFileName(newName),
-        '${_sanitizeFileName(item.title)}$extension',
-      ]);
-    }
+    // 获取该分组及所有子分组下的设定项
+    final subtreeUuids = tree.subtreeUuidsOf(groupUuid).toSet();
+    final groupItems = _settingItems.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
 
     // 更新分组名称
     group.name = newName;
     group.updatedAt = DateTime.now();
+
+    // 按新的分组路径更新所有后代设定项的 filePath
+    final newTree = SettingGroupTree(_settingGroups);
+    for (final item in groupItems) {
+      item.updatedAt = DateTime.now();
+      item.filePath = _settingRelativePathWithTree(newTree, item.title, item.groupUuid, item.isGraph);
+    }
 
     // 批量更新数据库
     await _isar.writeTxn(() async {
@@ -1749,24 +1811,13 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 保存旧标题和文件路径，用于后续重命名文件和备份目录
     final oldTitle = item.title;
     final oldFilePath = getSettingItemFilePath(item);
-    final String extension = item.isGraph
-        ? GlobalConstants.settingGraphFileExtension
-        : GlobalConstants.settingFileExtension;
 
     // 更新标题
     item.title = newTitle;
     item.updatedAt = DateTime.now();
 
     // 生成新的文件路径
-    final groupName = getSettingGroupName(item.groupUuid);
-    if (groupName.isNotEmpty) {
-      item.filePath = joinRelativePath([
-        _sanitizeFileName(groupName),
-        '${_sanitizeFileName(newTitle)}$extension',
-      ]);
-    } else {
-      item.filePath = '${_sanitizeFileName(newTitle)}$extension';
-    }
+    item.filePath = _settingRelativePath(newTitle, item.groupUuid, item.isGraph);
 
     // 重命名文件
     final newFilePath = getSettingItemFilePath(item);
@@ -1822,7 +1873,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     return true;
   }
 
-  /// 删除设定分组
+  /// 删除设定分组（同时删除其子分组与其中的设定项）
   /// [groupUuid] 分组 UUID
   /// 返回是否删除成功
   Future<bool> deleteSettingGroup({required String groupUuid}) async {
@@ -1831,10 +1882,14 @@ mixin BookDataMixin on WorkspaceStateBase {
     final group = _settingGroups.where((g) => g.uuid == groupUuid).firstOrNull;
     if (group == null) return false;
 
+    final tree = SettingGroupTree(_settingGroups);
     final groupName = group.name;
+    final ancestorNames = tree.pathNamesOf(groupUuid)..removeLast();
+    final subtreeUuids = tree.subtreeUuidsOf(groupUuid);
+    final subtreeSet = subtreeUuids.toSet();
 
-    // 获取该分组下的所有设定项
-    final groupItems = _settingItems.where((i) => i.groupUuid == groupUuid).toList();
+    // 获取该分组及所有子分组下的设定项
+    final groupItems = _settingItems.where((i) => subtreeSet.contains(i.groupUuid)).toList();
 
     if (groupItems.isNotEmpty) {
       // 集中关闭已打开的设定项标签页
@@ -1879,9 +1934,12 @@ mixin BookDataMixin on WorkspaceStateBase {
       }
     }
 
-    // 删除分组目录
+    // 删除分组目录（包含子分组目录）
     final settingsDir = '$bookFolderPath${Platform.pathSeparator}settings';
-    final groupDir = Directory('$settingsDir${Platform.pathSeparator}${_sanitizeFileName(groupName)}');
+    final groupDir = Directory(
+      [settingsDir, ...ancestorNames.map(_sanitizeFileName), _sanitizeFileName(groupName)]
+          .join(Platform.pathSeparator),
+    );
     try {
       if (await groupDir.exists()) {
         await groupDir.delete(recursive: true);
@@ -1890,9 +1948,12 @@ mixin BookDataMixin on WorkspaceStateBase {
       debugPrint('删除设定分组目录失败: $e');
     }
 
-    // 从数据库中删除分组记录
+    // 从数据库中删除分组及子分组记录
+    final groupsToDelete = _settingGroups.where((g) => subtreeSet.contains(g.uuid)).toList();
     await _isar.writeTxn(() async {
-      await _isar.settingGroupModels.delete(group.id);
+      for (final g in groupsToDelete) {
+        await _isar.settingGroupModels.delete(g.id);
+      }
     });
 
     // 一次性刷新设定项和分组列表
@@ -2127,35 +2188,40 @@ mixin BookDataMixin on WorkspaceStateBase {
 
   /// 重建所有设定项的全局 orderIndex
   ///
-  /// 按分组顺序与组内 groupOrderIndex 重新分配全局 orderIndex，
-  /// 确保 _settingItems 按 orderIndex 排序时，各分组内设定项顺序与 groupOrderIndex 一致。
+  /// 按分组树的先序与组内 groupOrderIndex 重新分配全局 orderIndex，
   /// 同时将更新后的设定项数据批量写入数据库。
   Future<void> _rebuildGlobalSettingOrderIndex() async {
-    // 按分组分组（包含未分组）
-    final groups = <String, List<SettingItemModel>>{};
-    for (final g in _settingGroups) {
-      groups[g.uuid] = [];
-    }
-    groups[''] = [];
+    final tree = SettingGroupTree(_settingGroups);
+    final groupUuids = tree.flattenPreorder().map((g) => g.uuid).toSet();
+    final itemsByGroup = <String, List<SettingItemModel>>{};
+    final ungrouped = <SettingItemModel>[];
 
-    for (final i in _settingItems) {
-      groups.putIfAbsent(i.groupUuid, () => []).add(i);
+    for (final item in _settingItems) {
+      if (item.groupUuid.isNotEmpty && groupUuids.contains(item.groupUuid)) {
+        itemsByGroup.putIfAbsent(item.groupUuid, () => []).add(item);
+      } else {
+        ungrouped.add(item);
+      }
     }
 
     // 组内按 groupOrderIndex 排序
-    for (final list in groups.values) {
+    for (final list in itemsByGroup.values) {
       list.sort((a, b) => a.groupOrderIndex.compareTo(b.groupOrderIndex));
     }
+    ungrouped.sort((a, b) => a.groupOrderIndex.compareTo(b.groupOrderIndex));
 
-    // 按分组顺序拼接（未分组在前，各分组按 orderIndex 排序）
-    final newAllItems = <SettingItemModel>[];
-    if (groups.containsKey('')) {
-      newAllItems.addAll(groups['']!);
-    }
-    for (final g in _settingGroups) {
-      if (groups.containsKey(g.uuid)) {
-        newAllItems.addAll(groups[g.uuid]!);
+    // 未分组在前，分组按树先序排列，组内子分组在前、直属设定项在后
+    final newAllItems = <SettingItemModel>[...ungrouped];
+    void appendGroup(String groupUuid) {
+      for (final child in tree.childrenOf(groupUuid)) {
+        appendGroup(child.uuid);
       }
+      final items = itemsByGroup[groupUuid];
+      if (items != null) newAllItems.addAll(items);
+    }
+
+    for (final root in tree.rootGroups()) {
+      appendGroup(root.uuid);
     }
 
     // 重新分配全局 orderIndex，序号变化的设定项同步更新修改时间，
@@ -2179,38 +2245,43 @@ mixin BookDataMixin on WorkspaceStateBase {
     });
   }
 
-  /// 调整设定分组的显示顺序
+  /// 调整同一父分组下设定分组的显示顺序
+  /// [parentUuid] 父分组 UUID，空字符串表示顶层
   /// [oldIndex] 原索引
   /// [newIndex] 新索引（onReorder 语义：插入到该位置之前）
-  Future<void> reorderSettingGroups(int oldIndex, int newIndex) async {
+  Future<void> reorderSettingGroups(String parentUuid, int oldIndex, int newIndex) async {
     if (_currentBook == null) return;
 
-    final groups = List<SettingGroupModel>.from(_settingGroups);
-    if (oldIndex < 0 || oldIndex >= groups.length) return;
-    if (newIndex < 0 || newIndex > groups.length) return;
+    final tree = SettingGroupTree(_settingGroups);
+    final siblings = _settingGroups.where((g) => tree.parentUuidOf(g.uuid) == parentUuid).toList()
+      ..sort((a, b) {
+        final result = a.orderIndex.compareTo(b.orderIndex);
+        return result != 0 ? result : a.uuid.compareTo(b.uuid);
+      });
+    if (oldIndex < 0 || oldIndex >= siblings.length) return;
+    if (newIndex < 0 || newIndex > siblings.length) return;
 
     if (oldIndex < newIndex) {
       newIndex -= 1;
     }
     if (oldIndex == newIndex) return;
 
-    final group = groups.removeAt(oldIndex);
-    groups.insert(newIndex, group);
+    final group = siblings.removeAt(oldIndex);
+    siblings.insert(newIndex, group);
 
-    // 重排分组序号与修改时间，修改时间保证排序变化参与同步合并
+    // 重排同级分组序号与修改时间，修改时间保证排序变化参与同步合并
     final now = DateTime.now();
-    for (int i = 0; i < groups.length; i++) {
-      groups[i].orderIndex = i;
-      groups[i].updatedAt = now;
+    for (int i = 0; i < siblings.length; i++) {
+      siblings[i].orderIndex = i;
+      siblings[i].updatedAt = now;
     }
-    _settingGroups = groups;
 
     // 立即通知 UI 更新，避免等待数据库写入造成顺序生效延迟
     notifyListeners();
 
     // 写入数据库，并重建设定项的全局 orderIndex（分组顺序变化会影响设定项归组顺序）
     await _isar.writeTxn(() async {
-      await _isar.settingGroupModels.putAll(groups);
+      await _isar.settingGroupModels.putAll(siblings);
     });
     await _rebuildGlobalSettingOrderIndex();
 
@@ -2218,6 +2289,125 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 分组排序已落盘，交由云同步服务安排一次同步
     _notifyBookshelfRefresh();
+  }
+
+  /// 移动设定分组到指定父分组
+  ///
+  /// [newParentUuid] 为空字符串表示移动到顶层；[newIndex] 为目标父分组下的插入位置，
+  /// 为空时追加到末尾。返回是否移动成功。
+  Future<bool> moveSettingGroup({
+    required String groupUuid,
+    required String newParentUuid,
+    int? newIndex,
+  }) async {
+    if (_currentBook == null) return false;
+    final tree = SettingGroupTree(_settingGroups);
+    final group = tree.byUuid(groupUuid);
+    if (group == null) return false;
+    if (!tree.canMoveTo(groupUuid, newParentUuid)) return false;
+
+    final oldParentUuid = tree.parentUuidOf(groupUuid);
+    if (oldParentUuid == newParentUuid) return false;
+
+    // 目标父分组下不允许重名
+    if (_settingGroups.any(
+      (g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == newParentUuid && g.name == group.name,
+    )) {
+      return false;
+    }
+
+    // 移动分组目录
+    final settingsDir = '$bookFolderPath${Platform.pathSeparator}settings';
+    final oldAncestorNames = tree.pathNamesOf(groupUuid)..removeLast();
+    final newAncestorNames = newParentUuid.isEmpty ? const <String>[] : tree.pathNamesOf(newParentUuid);
+    final oldDirPath = [
+      settingsDir,
+      ...oldAncestorNames.map(_sanitizeFileName),
+      _sanitizeFileName(group.name),
+    ].join(Platform.pathSeparator);
+    final newDirPath = [
+      settingsDir,
+      ...newAncestorNames.map(_sanitizeFileName),
+      _sanitizeFileName(group.name),
+    ].join(Platform.pathSeparator);
+    try {
+      final oldDir = Directory(oldDirPath);
+      if (await oldDir.exists()) {
+        final newDir = Directory(newDirPath);
+        if (!await newDir.parent.exists()) {
+          await newDir.parent.create(recursive: true);
+        }
+        if (await newDir.exists()) return false;
+        await oldDir.rename(newDirPath);
+      }
+    } catch (e) {
+      debugPrint('移动设定分组目录失败: $e');
+      return false;
+    }
+
+    final now = DateTime.now();
+    int compare(SettingGroupModel a, SettingGroupModel b) {
+      final result = a.orderIndex.compareTo(b.orderIndex);
+      return result != 0 ? result : a.uuid.compareTo(b.uuid);
+    }
+
+    // 重排旧父分组下的同级序号
+    final oldSiblings = _settingGroups
+        .where((g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == oldParentUuid)
+        .toList()
+      ..sort(compare);
+    for (int i = 0; i < oldSiblings.length; i++) {
+      oldSiblings[i].orderIndex = i;
+      oldSiblings[i].updatedAt = now;
+    }
+
+    // 重排新父分组下的同级序号并插入
+    final newSiblings = _settingGroups
+        .where((g) => g.uuid != groupUuid && tree.parentUuidOf(g.uuid) == newParentUuid)
+        .toList()
+      ..sort(compare);
+    final insertIndex = (newIndex ?? newSiblings.length).clamp(0, newSiblings.length);
+    newSiblings.insert(insertIndex, group);
+    for (int i = 0; i < newSiblings.length; i++) {
+      newSiblings[i].orderIndex = i;
+      newSiblings[i].updatedAt = now;
+    }
+    group.parentUuid = newParentUuid;
+
+    // 后代设定项路径随分组层级变化
+    final newTree = SettingGroupTree(_settingGroups);
+    final subtreeUuids = newTree.subtreeUuidsOf(groupUuid).toSet();
+    final subtreeItems = _settingItems.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
+    for (final item in subtreeItems) {
+      item.filePath = _settingRelativePathWithTree(newTree, item.title, item.groupUuid, item.isGraph);
+      item.updatedAt = now;
+    }
+
+    final changedGroups = <String, SettingGroupModel>{
+      for (final g in oldSiblings) g.uuid: g,
+      for (final g in newSiblings) g.uuid: g,
+      group.uuid: group,
+    }.values.toList();
+
+    await _isar.writeTxn(() async {
+      await _isar.settingGroupModels.putAll(changedGroups);
+      if (subtreeItems.isNotEmpty) {
+        await _isar.settingItemModels.putAll(subtreeItems);
+      }
+      _currentBook!.updatedAt = now;
+      await _isar.bookModels.put(_currentBook!);
+    });
+
+    await _loadSettingGroups();
+    await _loadSettingItems();
+    if (newParentUuid.isNotEmpty) {
+      await expandSettingGroupAncestors(newParentUuid);
+    }
+    await _rebuildGlobalSettingOrderIndex();
+    notifyListeners();
+
+    _notifyBookshelfRefresh();
+    return true;
   }
 
   /// 移动设定项到指定分组
@@ -2244,24 +2434,13 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 保存旧的文件路径
     final oldFilePath = getSettingItemFilePath(item);
-    final newGroupName = getSettingGroupName(targetGroupUuid);
-    final String extension = item.isGraph
-        ? GlobalConstants.settingGraphFileExtension
-        : GlobalConstants.settingFileExtension;
 
     // 更新设定项的分组归属
     item.groupUuid = targetGroupUuid;
     item.updatedAt = DateTime.now();
 
     // 生成新的文件路径
-    if (newGroupName.isNotEmpty) {
-      item.filePath = joinRelativePath([
-        _sanitizeFileName(newGroupName),
-        '${_sanitizeFileName(item.title)}$extension',
-      ]);
-    } else {
-      item.filePath = '${_sanitizeFileName(item.title)}$extension';
-    }
+    item.filePath = _settingRelativePath(item.title, targetGroupUuid, item.isGraph);
 
     // 重命名文件
     final newFilePath = getSettingItemFilePath(item);
@@ -2387,7 +2566,7 @@ mixin BookDataMixin on WorkspaceStateBase {
   }) async {
     if (_currentBook == null) return 0;
 
-    final targetGroupName = getSettingGroupName(targetGroupUuid);
+    final tree = SettingGroupTree(_settingGroups);
 
     // 收集可移动的设定项（跳过目标分组相同和目标分组下重名的）
     final itemsToMove = <SettingItemModel>[];
@@ -2422,16 +2601,7 @@ mixin BookDataMixin on WorkspaceStateBase {
       item.groupOrderIndex = nextGroupOrderIndex++;
 
       // 生成新的文件相对路径
-      final String extension = item.isGraph
-          ? GlobalConstants.settingGraphFileExtension
-          : GlobalConstants.settingFileExtension;
-      final String newRelativePath = targetGroupName.isNotEmpty
-          ? joinRelativePath([
-              _sanitizeFileName(targetGroupName),
-              '${_sanitizeFileName(item.title)}$extension',
-            ])
-          : '${_sanitizeFileName(item.title)}$extension';
-      item.filePath = newRelativePath;
+      item.filePath = _settingRelativePathWithTree(tree, item.title, targetGroupUuid, item.isGraph);
 
       // 移动设定项文件
       final String newFilePath = getSettingItemFilePath(item);

@@ -13,6 +13,7 @@ import 'package:quick_write/shared/dialogs/new_setting_dialog.dart';
 import 'package:quick_write/shared/dialogs/export_dialog.dart';
 import 'package:quick_write/shared/dialogs/import_setting_dialog.dart';
 import 'package:quick_write/core/utils/reorder_utils.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/batch_selection_controller.dart';
 import 'package:quick_write/core/utils/file_explorer.dart';
@@ -67,16 +68,25 @@ class _SettingPanelState extends State<SettingPanel>
   bool _isStickyHeaderVisible = false;
 
   /// 分组偏移缓存（在 _buildSettingList 中更新，滚动时查表使用，避免重复计算）
-  List<({String uuid, double startOffset, bool isExpanded})> _groupOffsets = [];
+  List<({String uuid, double startOffset, bool isExpanded, int depth})> _groupOffsets = [];
+
+  /// 行所属分组缓存（用于按滚动位置确定吸顶分组）
+  List<({double startOffset, String groupUuid})> _rowGroups = [];
 
   /// 列表布局快照（在 _buildSettingList 中更新，批量模式触摸拖拽时按位置查表命中设定项）
   List<({double startOffset, String? id})> _listSlots = [];
 
+  /// 本次构建的分组树
+  SettingGroupTree _groupTree = SettingGroupTree(const []);
+
   /// 本次构建的分组索引表，供行构建与吸顶标题复用
   Map<String, SettingGroupModel> _settingGroupIndex = const {};
 
-  /// 本次构建的分组设定项映射
-  Map<String, List<SettingItemModel>> _groupItemsByUuid = const {};
+  /// 本次构建的分组子树设定项映射（含子分组下的设定项）
+  Map<String, List<SettingItemModel>> _subtreeItemsByUuid = const {};
+
+  /// 本次构建的列表总高度（含上下留白）
+  double _contentHeight = 0;
 
   /// 本次构建的设定项对象映射
   Map<String, SettingItemModel> _itemByUuid = const {};
@@ -110,6 +120,9 @@ class _SettingPanelState extends State<SettingPanel>
 
   /// 分组标题高度（Container height 40 + vertical margin 4）
   static const double _groupHeaderExtent = 44.0;
+
+  /// 每级分组的缩进宽度
+  static const double _groupIndentExtent = 14.0;
 
   @override
   bool get wantKeepAlive => true;
@@ -177,39 +190,33 @@ class _SettingPanelState extends State<SettingPanel>
     _updateStickyGroup();
   }
 
-  /// 根据当前滚动偏移计算应吸顶的分组
+  /// 根据当前滚动位置计算应吸顶的分组
   /// 仅让"当前正在浏览内容的分组"吸顶，其余分组不吸顶
   void _updateStickyGroup() {
     if (!mounted || !_scrollController.hasClients) return;
 
-    // 无分组数据时清除吸顶
-    if (_groupOffsets.isEmpty) {
-      if (_stickyGroupUuid != null || _isStickyHeaderVisible) {
-        setState(() {
-          _stickyGroupUuid = null;
-          _isStickyHeaderVisible = false;
-        });
-      }
-      return;
-    }
-
     final offset = _scrollController.offset;
     String? newStickyUuid;
+    bool isHeaderVisible = false;
 
-    // 查表找到最后一个起始偏移 <= 当前滚动偏移的展开分组
-    for (final g in _groupOffsets) {
-      if (offset >= g.startOffset && g.isExpanded) {
-        newStickyUuid = g.uuid;
-      } else if (offset < g.startOffset) {
-        break; // 后续分组偏移更大，提前退出
+    // 当前滚动位置所在行决定吸顶分组，支持多级分组
+    if (_groupOffsets.isNotEmpty && _rowGroups.isNotEmpty) {
+      String? activeGroupUuid;
+      for (final row in _rowGroups) {
+        if (offset >= row.startOffset) {
+          activeGroupUuid = row.groupUuid;
+        } else {
+          break;
+        }
+      }
+      if (activeGroupUuid != null) {
+        final groupInfo = _groupOffsets.where((g) => g.uuid == activeGroupUuid).firstOrNull;
+        if (groupInfo != null && groupInfo.isExpanded && offset > groupInfo.startOffset) {
+          newStickyUuid = activeGroupUuid;
+          isHeaderVisible = true;
+        }
       }
     }
-
-    // 分组标题滚出视口顶部后才需要叠加吸顶标题
-    final groupInfo = newStickyUuid == null
-        ? null
-        : _groupOffsets.where((g) => g.uuid == newStickyUuid).firstOrNull;
-    final isHeaderVisible = groupInfo != null && offset > groupInfo.startOffset;
 
     // 仅在吸顶分组或吸顶标题显隐变化时刷新，避免无谓重建
     if (_stickyGroupUuid != newStickyUuid || _isStickyHeaderVisible != isHeaderVisible) {
@@ -364,8 +371,8 @@ class _SettingPanelState extends State<SettingPanel>
   ) {
     final row = rows[index];
     final content = row.isHeader
-        ? _buildGroupHeader(context, row.groupUuid, provider)
-        : _buildSettingRow(context, row.itemUuid!, provider);
+        ? _buildGroupHeader(context, row.groupUuid, provider, depth: row.depth)
+        : _buildSettingRow(context, row.itemUuid!, provider, row.depth > 0 ? row.depth - 1 : 0);
 
     // 批量模式下禁用拖拽
     if (_isBatchMode) {
@@ -379,7 +386,7 @@ class _SettingPanelState extends State<SettingPanel>
   }
 
   /// 构建设定项行
-  Widget _buildSettingRow(BuildContext context, String itemUuid, WorkspaceProvider provider) {
+  Widget _buildSettingRow(BuildContext context, String itemUuid, WorkspaceProvider provider, int depth) {
     final item = _itemByUuid[itemUuid];
     if (item == null) return const SizedBox.shrink();
 
@@ -389,13 +396,19 @@ class _SettingPanelState extends State<SettingPanel>
       item.groupUuid.isEmpty ? null : item.groupUuid,
       provider.currentTab?.id,
       _itemNumberByUuid[itemUuid] ?? 0,
+      depth: depth,
     );
   }
 
   /// 构建分组标题
-  Widget _buildGroupHeader(BuildContext context, String groupUuid, WorkspaceProvider provider) {
+  Widget _buildGroupHeader(
+    BuildContext context,
+    String groupUuid,
+    WorkspaceProvider provider, {
+    int depth = 0,
+  }) {
     final isUnassigned = groupUuid.isEmpty;
-    final groupItems = _groupItemsByUuid[groupUuid] ?? const <SettingItemModel>[];
+    final groupItems = _subtreeItemsByUuid[groupUuid] ?? const <SettingItemModel>[];
     final isExpanded = _isGroupExpanded(groupUuid);
     final groupName = isUnassigned ? '未分组' : provider.getSettingGroupName(groupUuid);
 
@@ -407,6 +420,7 @@ class _SettingPanelState extends State<SettingPanel>
         isExpanded: isExpanded,
         groupItems: groupItems,
         onToggleExpand: () => _toggleGroup(groupUuid),
+        depth: depth,
       );
     }
 
@@ -416,6 +430,7 @@ class _SettingPanelState extends State<SettingPanel>
       itemCount: groupItems.length,
       isExpanded: isExpanded,
       itemCountSuffix: '项',
+      leftIndent: depth * _groupIndentExtent,
       onTap: () => _toggleGroup(groupUuid),
       onAddPressed: isUnassigned ? null : () => _showNewSettingDialog(initialGroupUuid: groupUuid),
       addTooltip: '新建设定',
@@ -484,7 +499,7 @@ class _SettingPanelState extends State<SettingPanel>
       child: Listener(
         onPointerMove: _forwardStickyScroll,
         onPointerSignal: _forwardStickyPointerSignal,
-        child: _buildGroupHeader(context, groupUuid, provider),
+        child: _buildGroupHeader(context, groupUuid, provider, depth: groupInfo.depth),
       ),
     );
   }
@@ -521,14 +536,63 @@ class _SettingPanelState extends State<SettingPanel>
     final provider = context.read<WorkspaceProvider>();
     final items = provider.settingItems;
     final groups = provider.settingGroups;
+    final tree = SettingGroupTree(groups);
 
+    _groupTree = tree;
     _settingGroupIndex = {for (final group in groups) group.uuid: group};
     _itemByUuid = {for (final item in items) item.uuid: item};
     _itemNumberByUuid = {};
 
+    // 按直属分组归集设定项，未知分组的设定项归入未分组
+    final directItems = <String, List<SettingItemModel>>{
+      for (final group in groups) group.uuid: [],
+    };
+    final ungroupedItems = <SettingItemModel>[];
+    for (final item in items) {
+      if (item.groupUuid.isNotEmpty && directItems.containsKey(item.groupUuid)) {
+        directItems[item.groupUuid]!.add(item);
+      } else {
+        ungroupedItems.add(item);
+      }
+    }
+    int compareItems(SettingItemModel a, SettingItemModel b) =>
+        a.groupOrderIndex.compareTo(b.groupOrderIndex);
+    for (final list in directItems.values) {
+      list.sort(compareItems);
+    }
+    ungroupedItems.sort(compareItems);
+
+    // 组内序号按数据顺序编号，不随倒序变化
+    for (final list in directItems.values) {
+      for (var i = 0; i < list.length; i++) {
+        _itemNumberByUuid[list[i].uuid] = i + 1;
+      }
+    }
+    for (var i = 0; i < ungroupedItems.length; i++) {
+      _itemNumberByUuid[ungroupedItems[i].uuid] = i + 1;
+    }
+
+    // 统计每个分组及其子分组下的全部设定项
+    final subtreeItems = <String, List<SettingItemModel>>{};
+    List<SettingItemModel> collectSubtreeItems(String groupUuid) {
+      final result = <SettingItemModel>[...directItems[groupUuid] ?? const []];
+      for (final child in tree.childrenOf(groupUuid)) {
+        result.addAll(collectSubtreeItems(child.uuid));
+      }
+      subtreeItems[groupUuid] = result;
+      return result;
+    }
+
+    for (final root in tree.rootGroups()) {
+      collectSubtreeItems(root.uuid);
+    }
+
+    _subtreeItemsByUuid = subtreeItems;
+
     final rows = <ContentsRow>[];
-    final groupOffsets = <({String uuid, double startOffset, bool isExpanded})>[];
+    final groupOffsets = <({String uuid, double startOffset, bool isExpanded, int depth})>[];
     final listSlots = <({double startOffset, String? id})>[];
+    final rowGroups = <({double startOffset, String groupUuid})>[];
     double offset = 4; // 顶部 padding
 
     // 无分组时按设定项顺序平铺
@@ -538,6 +602,7 @@ class _SettingPanelState extends State<SettingPanel>
         final item = displayItems[i];
         _itemNumberByUuid[item.uuid] = i + 1;
         listSlots.add((startOffset: offset, id: item.uuid));
+        rowGroups.add((startOffset: offset, groupUuid: ''));
         rows.add(ContentsRow(
           key: 'i:${item.uuid}',
           groupUuid: '',
@@ -547,82 +612,103 @@ class _SettingPanelState extends State<SettingPanel>
         offset += _settingItemExtent;
       }
     } else {
-      final groupGroups = _groupSettingItemsByGroup(items, groups);
-      final groupEntries = groupGroups.entries.toList();
-      final assignedEntries = groupEntries.where((e) => e.key.isNotEmpty).toList();
-      final unassignedEntry = groupEntries.where((e) => e.key.isEmpty).firstOrNull;
-
-      // 构建显示顺序的分组条目（倒序时反转，未分组始终在最后）
-      final displayEntries = <MapEntry<String, List<SettingItemModel>>>[];
-      if (_isReversed) {
-        displayEntries.addAll(assignedEntries.reversed);
-      } else {
-        displayEntries.addAll(assignedEntries);
-      }
-      if (unassignedEntry != null) {
-        displayEntries.add(unassignedEntry);
+      void addItemRow(SettingItemModel item, String groupUuid, int depth) {
+        listSlots.add((startOffset: offset, id: item.uuid));
+        rowGroups.add((startOffset: offset, groupUuid: groupUuid));
+        rows.add(ContentsRow(
+          key: 'i:${item.uuid}',
+          groupUuid: groupUuid,
+          extent: _settingItemExtent,
+          itemUuid: item.uuid,
+          depth: depth,
+        ));
+        offset += _settingItemExtent;
       }
 
-      _groupItemsByUuid = {for (final entry in groupGroups.entries) entry.key: entry.value};
-      // 组内序号按数据顺序编号，不随倒序变化
-      for (final entry in groupGroups.entries) {
-        for (var i = 0; i < entry.value.length; i++) {
-          _itemNumberByUuid[entry.value[i].uuid] = i + 1;
-        }
-      }
-
-      for (final entry in displayEntries) {
-        final groupUuid = entry.key;
-        final groupItems = entry.value;
-        final isUnassigned = groupUuid.isEmpty;
-
-        // 跳过没有设定项的未分组
-        if (isUnassigned && groupItems.isEmpty) continue;
-
+      void addGroupRows(String groupUuid, int depth) {
         final isExpanded = _isGroupExpanded(groupUuid);
-        groupOffsets.add((uuid: groupUuid, startOffset: offset, isExpanded: isExpanded));
+        groupOffsets.add((uuid: groupUuid, startOffset: offset, isExpanded: isExpanded, depth: depth));
         listSlots.add((startOffset: offset, id: null));
+        rowGroups.add((startOffset: offset, groupUuid: groupUuid));
         rows.add(ContentsRow(
           key: 'h:$groupUuid',
           groupUuid: groupUuid,
           extent: _groupHeaderExtent,
+          parentUuid: tree.parentUuidOf(groupUuid),
+          depth: depth,
         ));
         offset += _groupHeaderExtent;
+        if (!isExpanded) return;
 
-        if (!isExpanded) continue;
+        // 子分组在前，直属设定项在后
+        final children = tree.childrenOf(groupUuid);
+        final displayChildren = _isReversed ? children.reversed.toList() : children;
+        for (final child in displayChildren) {
+          addGroupRows(child.uuid, depth + 1);
+        }
 
-        final displayGroupItems = _isReversed ? groupItems.reversed.toList() : groupItems;
-        for (final item in displayGroupItems) {
-          listSlots.add((startOffset: offset, id: item.uuid));
-          rows.add(ContentsRow(
-            key: 'i:${item.uuid}',
-            groupUuid: groupUuid,
-            extent: _settingItemExtent,
-            itemUuid: item.uuid,
-          ));
-          offset += _settingItemExtent;
+        final groupItems = directItems[groupUuid] ?? const <SettingItemModel>[];
+        final displayItems = _isReversed ? groupItems.reversed.toList() : groupItems;
+        for (final item in displayItems) {
+          addItemRow(item, groupUuid, depth + 1);
+        }
+      }
+
+      final roots = tree.rootGroups();
+      final displayRoots = _isReversed ? roots.reversed.toList() : roots;
+      for (final root in displayRoots) {
+        addGroupRows(root.uuid, 0);
+      }
+
+      // 未分组始终在最后
+      if (ungroupedItems.isNotEmpty) {
+        final isExpanded = !_isUnassignedCollapsed;
+        groupOffsets.add((uuid: '', startOffset: offset, isExpanded: isExpanded, depth: 0));
+        listSlots.add((startOffset: offset, id: null));
+        rowGroups.add((startOffset: offset, groupUuid: ''));
+        rows.add(ContentsRow(
+          key: 'h:',
+          groupUuid: '',
+          extent: _groupHeaderExtent,
+        ));
+        offset += _groupHeaderExtent;
+        if (isExpanded) {
+          final displayItems = _isReversed ? ungroupedItems.reversed.toList() : ungroupedItems;
+          for (final item in displayItems) {
+            addItemRow(item, '', 1);
+          }
         }
       }
     }
 
     _groupOffsets = groupOffsets;
     _listSlots = listSlots;
+    _rowGroups = rowGroups;
+    _contentHeight = offset + 4;
     return rows;
   }
 
   /// 获取指定分组的展开状态
   ///
   /// 未分组的折叠状态由本地 [_isUnassignedCollapsed] 维护；
-  /// 拖拽分组标题期间所有分组统一折叠，使各分组标题在列表中相邻。
+  /// 拖拽分组标题期间仅保留被拖拽分组的祖先链展开，使同级分组标题相邻。
   bool _isGroupExpanded(String groupUuid) {
-    if (isHeaderSorting) return false;
+    if (isHeaderSorting) {
+      final draggedUuid = draggingHeaderGroupUuid;
+      if (draggedUuid == null || draggedUuid.isEmpty) return false;
+      return _groupTree.isDescendantOf(draggedUuid, groupUuid);
+    }
     if (groupUuid.isEmpty) return !_isUnassignedCollapsed;
     return _settingGroupIndex[groupUuid]?.isExpanded ?? true;
   }
 
   @override
-  void applyContentsHeaderReorder({required int oldDataIndex, required int newDataIndex}) {
-    context.read<WorkspaceProvider>().reorderSettingGroups(oldDataIndex, newDataIndex);
+  void applyContentsHeaderReorder({
+    required ContentsRow row,
+    required int oldDataIndex,
+    required int newDataIndex,
+  }) {
+    context.read<WorkspaceProvider>().reorderSettingGroups(row.parentUuid, oldDataIndex, newDataIndex);
   }
 
   @override
@@ -725,27 +811,6 @@ class _SettingPanelState extends State<SettingPanel>
     );
   }
 
-  /// 将设定项按分组分组
-  Map<String, List<SettingItemModel>> _groupSettingItemsByGroup(
-    List<SettingItemModel> items,
-    List<SettingGroupModel> allGroups,
-  ) {
-    final groups = <String, List<SettingItemModel>>{};
-
-    // 先添加所有分组（key 为分组 UUID）
-    for (final group in allGroups) {
-      groups.putIfAbsent(group.uuid, () => []);
-    }
-
-    // 再将设定项归入对应分组
-    for (final item in items) {
-      final groupUuid = item.groupUuid;
-      groups.putIfAbsent(groupUuid, () => []).add(item);
-    }
-
-    return groups;
-  }
-
   /// 构建当前显示顺序的扁平化设定项列表（跨分组，仅包含展开分组中的设定项）
   /// 用于 Shift+点击范围选择时计算设定项在可视列表中的位置
   List<SettingItemModel> _buildFlatDisplayItems(List<SettingItemModel> items, List<SettingGroupModel> groups) {
@@ -754,45 +819,42 @@ class _SettingPanelState extends State<SettingPanel>
       return _isReversed ? items.reversed.toList() : items;
     }
 
-    // 有分组时，按显示顺序拼接所有展开分组的设定项
-    final groupGroups = _groupSettingItemsByGroup(items, groups);
-    final groupEntries = groupGroups.entries.toList();
-    final assignedEntries = groupEntries.where((e) => e.key.isNotEmpty).toList();
-    final unassignedEntry = groupEntries.where((e) => e.key.isEmpty).firstOrNull;
-
-    // 构建显示顺序的分组条目（倒序时反转分组顺序，未分组始终在最后）
-    final displayEntries = <MapEntry<String, List<SettingItemModel>>>[];
-    if (_isReversed) {
-      displayEntries.addAll(assignedEntries.reversed);
-    } else {
-      displayEntries.addAll(assignedEntries);
-    }
-    if (unassignedEntry != null) {
-      displayEntries.add(unassignedEntry);
-    }
-
-    // 拼接所有展开分组的设定项
-    final flatItems = <SettingItemModel>[];
-    for (final entry in displayEntries) {
-      final groupUuid = entry.key;
-      final groupItems = entry.value;
-      final isUnassigned = groupUuid.isEmpty;
-
-      // 跳过没有设定项的未分组
-      if (isUnassigned && groupItems.isEmpty) continue;
-
-      // 跳过折叠的分组（不在可视列表中）
-      final isExpanded = isUnassigned
-          ? !_isUnassignedCollapsed
-          : (groups.where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
-      if (!isExpanded) continue;
-
-      // 组内设定项按倒序设置反转
-      if (_isReversed) {
-        flatItems.addAll(groupItems.reversed);
+    final tree = SettingGroupTree(groups);
+    final directItems = <String, List<SettingItemModel>>{};
+    final ungroupedItems = <SettingItemModel>[];
+    for (final item in items) {
+      if (item.groupUuid.isNotEmpty && tree.byUuid(item.groupUuid) != null) {
+        directItems.putIfAbsent(item.groupUuid, () => []).add(item);
       } else {
-        flatItems.addAll(groupItems);
+        ungroupedItems.add(item);
       }
+    }
+    int compareItems(SettingItemModel a, SettingItemModel b) =>
+        a.groupOrderIndex.compareTo(b.groupOrderIndex);
+    for (final list in directItems.values) {
+      list.sort(compareItems);
+    }
+    ungroupedItems.sort(compareItems);
+
+    final flatItems = <SettingItemModel>[];
+    void visitGroup(String groupUuid) {
+      if (!_isGroupExpanded(groupUuid)) return;
+      final children = tree.childrenOf(groupUuid);
+      final displayChildren = _isReversed ? children.reversed.toList() : children;
+      for (final child in displayChildren) {
+        visitGroup(child.uuid);
+      }
+      final groupItems = directItems[groupUuid] ?? const <SettingItemModel>[];
+      flatItems.addAll(_isReversed ? groupItems.reversed : groupItems);
+    }
+
+    final roots = tree.rootGroups();
+    final displayRoots = _isReversed ? roots.reversed.toList() : roots;
+    for (final root in displayRoots) {
+      visitGroup(root.uuid);
+    }
+    if (ungroupedItems.isNotEmpty && !_isUnassignedCollapsed) {
+      flatItems.addAll(_isReversed ? ungroupedItems.reversed : ungroupedItems);
     }
     return flatItems;
   }
@@ -812,14 +874,17 @@ class _SettingPanelState extends State<SettingPanel>
   /// 构建设定项
   /// [groupUuid] 所属分组 UUID，null 表示无分组
   /// [itemIndex] 组内序号（从1开始）
+  /// [depth] 所属分组深度（顶层分组为0）
   Widget _buildSettingItemWidget(
     BuildContext context,
     SettingItemModel item,
     String? groupUuid,
     String? selectedId,
-    int itemIndex,
-  ) {
+    int itemIndex, {
+    int depth = 0,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
+    final leftIndent = 30 + depth * _groupIndentExtent;
 
     // 判断当前设定项是否被选中
     final isSelected = _isBatchMode ? _selectedItemIds.contains(item.uuid) : selectedId == item.uuid;
@@ -832,7 +897,7 @@ class _SettingPanelState extends State<SettingPanel>
         child: MouseRegion(
           onEnter: (_) => _selectionController.onItemPointerEnter(item.uuid),
           child: ListItem(
-            leftIndent: 30,
+            leftIndent: leftIndent,
             leading: Icon(
               item.isGraph ? MaterialIcons.scatter_plot : Icons.summarize_outlined,
               size: 18,
@@ -852,7 +917,7 @@ class _SettingPanelState extends State<SettingPanel>
     }
 
     return ListItem(
-      leftIndent: 30,
+      leftIndent: leftIndent,
       leading: Icon(
         item.isGraph ? MaterialIcons.scatter_plot : Icons.summarize_outlined,
         size: 18,
@@ -1035,6 +1100,7 @@ class _SettingPanelState extends State<SettingPanel>
   List<ContextMenuItem> _buildGroupMenuItems(String groupUuid, String groupName, {bool includeAddItem = false}) {
     final theme = Theme.of(context);
     final provider = context.read<WorkspaceProvider>();
+    final tree = provider.settingGroupTree;
     final items = <ContextMenuItem>[];
 
     if (includeAddItem) {
@@ -1045,7 +1111,52 @@ class _SettingPanelState extends State<SettingPanel>
       items.add(const ContextMenuItem.divider());
     }
 
+    // 移动到其他分组的子菜单
+    final moveToChildren = <ContextMenuItem>[];
+    final currentParentUuid = tree.parentUuidOf(groupUuid);
+    final disabledColor = theme.colorScheme.onSurface.withValues(alpha: 0.38);
+    final moveTargets = <({String uuid, String label})>[
+      (uuid: '', label: '顶层'),
+      for (final group in tree.flattenPreorder())
+        if (tree.canMoveTo(groupUuid, group.uuid)) (uuid: group.uuid, label: tree.fullNameOf(group.uuid)),
+    ];
+    for (final target in moveTargets) {
+      if (target.uuid == currentParentUuid) {
+        moveToChildren.add(ContextMenuItem(
+          label: Row(
+            children: [
+              Icon(Icons.check, size: 16, color: disabledColor),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: Text(target.label, style: TextStyle(color: disabledColor), overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+          enabled: false,
+        ));
+      } else {
+        moveToChildren.add(ContextMenuItem(
+          label: Row(
+            children: [
+              const SizedBox(width: 24),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: Text(target.label, overflow: TextOverflow.ellipsis),
+              ),
+              const SizedBox(width: 24),
+            ],
+          ),
+          onTap: () => _moveGroupTo(groupUuid, target.uuid),
+        ));
+      }
+    }
+
     items.addAll([
+      ContextMenuItem(
+        labelText: '新建子分组',
+        onTap: () => _createSubGroup(groupUuid),
+      ),
       ContextMenuItem(
         labelText: '重命名',
         onTap: () {
@@ -1059,11 +1170,12 @@ class _SettingPanelState extends State<SettingPanel>
             onConfirm: (newName) async {
               if (newName == groupName) return null;
               final success = await provider.renameSettingGroup(groupUuid: groupUuid, newName: newName);
-              return success ? null : '已存在同名分组';
+              return success ? null : '同级已存在同名分组';
             },
           );
         },
       ),
+      ContextMenuItem(labelText: '移动至', children: moveToChildren),
       ContextMenuItem(labelText: '导出', onTap: () {
         _handleGroupExport(groupUuid, groupName);
       }),
@@ -1078,17 +1190,59 @@ class _SettingPanelState extends State<SettingPanel>
     return items;
   }
 
+  /// 在指定分组下新建子分组
+  void _createSubGroup(String parentGroupUuid) {
+    final provider = context.read<WorkspaceProvider>();
+    final parentName = provider.getSettingGroupFullName(parentGroupUuid);
+    showInputDialog(
+      context: context,
+      title: '新建子分组',
+      subtitle: parentName.isEmpty ? null : '上级分组：$parentName',
+      hintText: '请输入分组名称',
+      confirmText: '创建',
+      cancelText: '取消',
+      onConfirm: (name) async {
+        final group = await provider.addSettingGroup(name: name, parentUuid: parentGroupUuid);
+        return group != null ? null : '同级已存在同名分组';
+      },
+    );
+  }
+
+  /// 移动分组到指定父分组
+  Future<void> _moveGroupTo(String groupUuid, String newParentUuid) async {
+    final provider = context.read<WorkspaceProvider>();
+    final success = await provider.moveSettingGroup(
+      groupUuid: groupUuid,
+      newParentUuid: newParentUuid,
+    );
+    if (!mounted) return;
+    if (!success) {
+      SnackBarService.show(context, '移动失败，目标分组下可能存在同名分组');
+    }
+  }
+
   /// 确认删除分组
   void _confirmDeleteGroup(String groupUuid, String groupName) {
     final provider = context.read<WorkspaceProvider>();
-    final groupItems = provider.settingItems.where((i) => i.groupUuid == groupUuid).toList();
+    final subtreeUuids = provider.settingGroupTree.subtreeUuidsOf(groupUuid).toSet();
+    final childGroupCount = subtreeUuids.length - 1;
+    final groupItems = provider.settingItems.where((i) => subtreeUuids.contains(i.groupUuid)).toList();
+
+    final String description;
+    if (childGroupCount > 0) {
+      description = groupItems.isNotEmpty
+          ? '分组「$groupName」及其 $childGroupCount 个子分组将被永久删除，其中的 ${groupItems.length} 个设定项将被移入回收站。'
+          : '分组「$groupName」及其 $childGroupCount 个子分组将被永久删除，\n此操作无法撤销。';
+    } else {
+      description = groupItems.isNotEmpty
+          ? '分组「$groupName」将被永久删除，其中的 ${groupItems.length} 个设定项将被移入回收站。'
+          : '空分组「$groupName」将被永久删除，\n此操作无法撤销。';
+    }
 
     showConfirmDialog(
       context: context,
       title: '删除分组',
-      description: groupItems.isNotEmpty
-          ? '分组「$groupName」将被永久删除，其中的 ${groupItems.length} 个设定项将被移入回收站。'
-          : '空分组「$groupName」将被永久删除，\n此操作无法撤销。',
+      description: description,
       type: ConfirmType.delete,
       confirmText: '删除',
       cancelText: '取消',
@@ -1115,11 +1269,12 @@ class _SettingPanelState extends State<SettingPanel>
     );
   }
 
-  /// 处理分组导出
+  /// 处理分组导出（包含子分组下的设定项）
   void _handleGroupExport(String groupUuid, String groupName) {
     final provider = context.read<WorkspaceProvider>();
+    final subtreeUuids = provider.settingGroupTree.subtreeUuidsOf(groupUuid).toSet();
     final groupItems = provider.settingItems
-        .where((i) => i.groupUuid == groupUuid)
+        .where((i) => subtreeUuids.contains(i.groupUuid))
         .toList();
 
     if (groupItems.isEmpty) {
@@ -1133,6 +1288,7 @@ class _SettingPanelState extends State<SettingPanel>
       settingItems: groupItems,
       bookTitle: provider.bookTitle,
       groupName: groupName,
+      groupUuid: groupUuid,
     );
   }
 
@@ -1190,11 +1346,12 @@ class _SettingPanelState extends State<SettingPanel>
     // 构建移动至子菜单项
     List<ContextMenuItem> moveToChildren = [];
     if (hasGroups) {
-      final groups = provider.settingGroups;
+      final tree = provider.settingGroupTree;
       final currentGroupUuid = item.groupUuid;
       final disabledColor = theme.colorScheme.onSurface.withValues(alpha: 0.38);
 
-      for (final group in groups) {
+      for (final group in tree.flattenPreorder()) {
+        final label = tree.fullNameOf(group.uuid);
         if (group.uuid == currentGroupUuid) {
           // 当前分组：打钩 + 灰色不可选
           moveToChildren.add(
@@ -1203,7 +1360,10 @@ class _SettingPanelState extends State<SettingPanel>
                 children: [
                   Icon(Icons.check, size: 16, color: disabledColor),
                   const SizedBox(width: 8),
-                  Text(group.name, style: TextStyle(color: disabledColor)),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: Text(label, style: TextStyle(color: disabledColor), overflow: TextOverflow.ellipsis),
+                  ),
                 ],
               ),
               enabled: false,
@@ -1213,7 +1373,16 @@ class _SettingPanelState extends State<SettingPanel>
           // 其他分组：占位 + 可选
           moveToChildren.add(
             ContextMenuItem(
-              label: Row(children: [const SizedBox(width: 24), Text(group.name), const SizedBox(width: 24)]),
+              label: Row(
+                children: [
+                  const SizedBox(width: 24),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 240),
+                    child: Text(label, overflow: TextOverflow.ellipsis),
+                  ),
+                  const SizedBox(width: 24),
+                ],
+              ),
               onTap: () => provider.moveSettingItemToGroup(itemUuid: item.uuid, targetGroupUuid: group.uuid),
             ),
           );
@@ -1370,144 +1539,60 @@ class _SettingPanelState extends State<SettingPanel>
       return;
     }
 
-    final settingItems = provider.settingItems;
-    final settingGroups = provider.settingGroups;
-
     // 查找设定项
-    final targetItem = settingItems.where((i) => i.uuid == tab.id).firstOrNull;
+    final targetItem = provider.settingItems.where((i) => i.uuid == tab.id).firstOrNull;
     if (targetItem == null) return;
 
+    final tree = provider.settingGroupTree;
     final groupUuid = targetItem.groupUuid;
-    final hasGroups = settingGroups.isNotEmpty;
 
-    // 无分组时直接滚动
-    if (!hasGroups) {
-      _scrollToSettingItemOffset(settingItems, targetItem.uuid, settingGroups);
-      return;
-    }
-
-    // 有分组时，确保设定项所在分组已展开
-    final isUnassigned = groupUuid.isEmpty;
-    final isExpanded = isUnassigned
-        ? !_isUnassignedCollapsed
-        : (settingGroups.where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
-
-    if (!isExpanded) {
-      if (isUnassigned) {
+    // 未分组（或分组已不存在）时展开未分组后滚动
+    if (groupUuid.isEmpty || tree.byUuid(groupUuid) == null) {
+      if (_isUnassignedCollapsed) {
         setState(() {
           _isUnassignedCollapsed = false;
         });
         _saveUnassignedCollapsedState();
-      } else {
-        provider.toggleSettingGroupExpanded(groupUuid: groupUuid);
       }
-      // 展开后需要等下一帧再滚动
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _scrollToSettingItemOffset(settingItems, targetItem.uuid, settingGroups);
+        _scrollToSettingItemOffset(targetItem.uuid);
+      });
+      return;
+    }
+
+    // 确保所在分组及全部祖先分组已展开
+    final path = tree.pathUuidsOf(groupUuid);
+    final hasCollapsed = path.any((uuid) => !(tree.byUuid(uuid)?.isExpanded ?? true));
+    if (hasCollapsed) {
+      provider.expandSettingGroupAncestors(groupUuid).then((_) {
+        if (!mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _scrollToSettingItemOffset(targetItem.uuid);
+        });
       });
     } else {
-      _scrollToSettingItemOffset(settingItems, targetItem.uuid, settingGroups);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _scrollToSettingItemOffset(targetItem.uuid);
+      });
     }
   }
 
-  /// 计算并滚动到指定设定项的偏移位置
-  void _scrollToSettingItemOffset(List<SettingItemModel> items, String targetUuid, List<SettingGroupModel> groups) {
+  /// 滚动到指定设定项
+  void _scrollToSettingItemOffset(String targetUuid) {
     // 延迟一帧确保布局完成
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
 
-      final provider = context.read<WorkspaceProvider>();
-      final currentGroups = provider.settingGroups;
-      final currentItems = provider.settingItems;
-      final hasGroups = currentGroups.isNotEmpty;
+      final slot = _listSlots.where((s) => s.id == targetUuid).firstOrNull;
+      if (slot == null) return;
 
-      // 无分组时直接计算偏移
-      if (!hasGroups) {
-        final index = currentItems.indexWhere((i) => i.uuid == targetUuid);
-        if (index == -1) return;
-        // 倒序时，显示位置与原始位置相反
-        final displayIndex = _isReversed ? currentItems.length - 1 - index : index;
-        final targetOffset = 4.0 + displayIndex * _settingItemExtent;
-        final totalContentHeight = 8.0 + currentItems.length * _settingItemExtent;
-        final viewportHeight = _scrollController.position.viewportDimension;
-        final calculatedMaxScroll = (totalContentHeight - viewportHeight).clamp(0.0, double.infinity);
-        final currentOffset = _scrollController.offset;
-        final jumpTarget = (targetOffset - viewportHeight / 3).clamp(0.0, calculatedMaxScroll);
-        // 目标项完全在可视区域内，无需跳转
-        if (targetOffset >= currentOffset && targetOffset + _settingItemExtent <= currentOffset + viewportHeight) return;
-        _scrollController.jumpTo(jumpTarget);
-        return;
-      }
-
-      // 有分组时按分组计算偏移
-      final groupGroups = _groupSettingItemsByGroup(currentItems, currentGroups);
-
-      // 构建显示用的分组遍历顺序（与 _buildSettingList 保持一致）
-      final groupEntries = groupGroups.entries.toList();
-      final assignedEntries = groupEntries.where((e) => e.key.isNotEmpty).toList();
-      final unassignedEntry = groupEntries.where((e) => e.key.isEmpty).firstOrNull;
-      final displayEntries = <MapEntry<String, List<SettingItemModel>>>[];
-      if (_isReversed) {
-        displayEntries.addAll(assignedEntries.reversed);
-      } else {
-        displayEntries.addAll(assignedEntries);
-      }
-      if (unassignedEntry != null) {
-        displayEntries.add(unassignedEntry);
-      }
-
-      // 计算目标设定项的偏移位置
-      double targetOffset = 4; // 顶部 padding
-      bool found = false;
-
-      for (final entry in displayEntries) {
-        final groupUuid = entry.key;
-        final groupItems = entry.value;
-        final isUnassigned = groupUuid.isEmpty;
-
-        final isExpanded = isUnassigned
-            ? !_isUnassignedCollapsed
-            : (currentGroups.where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
-
-        // 分组标题高度
-        targetOffset += _groupHeaderExtent;
-
-        if (isExpanded) {
-          final indexInGroup = groupItems.indexWhere((i) => i.uuid == targetUuid);
-          if (indexInGroup != -1) {
-            // 倒序时，组内显示位置与原始位置相反
-            final displayIndexInGroup = _isReversed ? groupItems.length - 1 - indexInGroup : indexInGroup;
-            targetOffset += displayIndexInGroup * _settingItemExtent;
-            found = true;
-            break;
-          }
-          targetOffset += groupItems.length * _settingItemExtent;
-        }
-      }
-
-      if (!found || !_scrollController.hasClients) return;
-
-      // 自行计算总内容高度（不依赖布局的 maxScrollExtent）
-      double totalContentHeight = 8; // 上下 padding
-      for (final entry in displayEntries) {
-        final groupUuid = entry.key;
-        final groupItems = entry.value;
-        final isUnassigned = groupUuid.isEmpty;
-
-        final isExpanded = isUnassigned
-            ? !_isUnassignedCollapsed
-            : (currentGroups.where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
-
-        totalContentHeight += _groupHeaderExtent;
-        if (isExpanded) totalContentHeight += groupItems.length * _settingItemExtent;
-      }
-
+      final targetOffset = slot.startOffset;
       final viewportHeight = _scrollController.position.viewportDimension;
-      final calculatedMaxScroll = (totalContentHeight - viewportHeight).clamp(0.0, double.infinity);
+      final maxScroll = (_contentHeight - viewportHeight).clamp(0.0, double.infinity);
       final currentOffset = _scrollController.offset;
-      final jumpTarget = (targetOffset - viewportHeight / 3).clamp(0.0, calculatedMaxScroll);
       // 目标项完全在可视区域内，无需跳转
       if (targetOffset >= currentOffset && targetOffset + _settingItemExtent <= currentOffset + viewportHeight) return;
+      final jumpTarget = (targetOffset - viewportHeight / 3).clamp(0.0, maxScroll);
       _scrollController.jumpTo(jumpTarget);
     });
   }
@@ -1572,6 +1657,7 @@ class _SettingPanelState extends State<SettingPanel>
     required bool isExpanded,
     required List<SettingItemModel> groupItems,
     required VoidCallback onToggleExpand,
+    int depth = 0,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
     final groupUuids = groupItems.map((i) => i.uuid).toSet();
@@ -1586,7 +1672,7 @@ class _SettingPanelState extends State<SettingPanel>
           borderRadius: BorderRadius.circular(6),
           child: Container(
             height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: EdgeInsets.only(left: 8 + depth * _groupIndentExtent, right: 8),
             decoration: BoxDecoration(
               color: isExpanded ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5) : Colors.transparent,
               borderRadius: BorderRadius.circular(6),
@@ -1721,9 +1807,13 @@ class _SettingPanelState extends State<SettingPanel>
     // 构建分组选择菜单项
     final menuItems = <ContextMenuItem>[];
 
-    // 添加各分组选项
-    for (final group in groups) {
-      menuItems.add(ContextMenuItem(labelText: group.name, onTap: () => _performBatchMove(group.uuid)));
+    // 添加各分组选项（按分组树顺序显示完整路径）
+    final tree = workspaceProvider.settingGroupTree;
+    for (final group in tree.flattenPreorder()) {
+      menuItems.add(ContextMenuItem(
+        labelText: tree.fullNameOf(group.uuid),
+        onTap: () => _performBatchMove(group.uuid),
+      ));
     }
 
     // 添加分隔线
@@ -1764,7 +1854,9 @@ class _SettingPanelState extends State<SettingPanel>
     if (!mounted) return;
 
     if (count > 0) {
-      final groupName = targetGroupUuid.isEmpty ? '未分组' : workspaceProvider.getSettingGroupName(targetGroupUuid);
+      final groupName = targetGroupUuid.isEmpty
+          ? '未分组'
+          : workspaceProvider.getSettingGroupFullName(targetGroupUuid);
       SnackBarService.show(context, '已移动 $count 个设定项至「$groupName」');
       _exitBatchMode();
     } else {

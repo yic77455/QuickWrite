@@ -771,7 +771,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
             keywords: keywords,
             targetUuid: item.uuid,
             title: item.title,
-            groupName: getSettingGroupName(item.groupUuid),
+            groupName: getSettingGroupFullName(item.groupUuid),
             isOutline: true,
             lineMeta: lineMeta,
           );
@@ -901,7 +901,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       keywords: keywords,
       targetUuid: item.uuid,
       title: item.title,
-      groupName: getSettingGroupName(item.groupUuid),
+      groupName: getSettingGroupFullName(item.groupUuid),
       isOutline: true,
       lineMeta: lineMeta,
       isGraph: true,

@@ -42,13 +42,18 @@ const SettingGroupModelSchema = CollectionSchema(
       name: r'orderIndex',
       type: IsarType.long,
     ),
-    r'updatedAt': PropertySchema(
+    r'parentUuid': PropertySchema(
       id: 5,
+      name: r'parentUuid',
+      type: IsarType.string,
+    ),
+    r'updatedAt': PropertySchema(
+      id: 6,
       name: r'updatedAt',
       type: IsarType.dateTime,
     ),
     r'uuid': PropertySchema(
-      id: 6,
+      id: 7,
       name: r'uuid',
       type: IsarType.string,
     )
@@ -84,6 +89,19 @@ const SettingGroupModelSchema = CollectionSchema(
           caseSensitive: true,
         )
       ],
+    ),
+    r'parentUuid': IndexSchema(
+      id: -1046607046339657543,
+      name: r'parentUuid',
+      unique: false,
+      replace: false,
+      properties: [
+        IndexPropertySchema(
+          name: r'parentUuid',
+          type: IndexType.hash,
+          caseSensitive: true,
+        )
+      ],
     )
   },
   links: {},
@@ -102,6 +120,7 @@ int _settingGroupModelEstimateSize(
   var bytesCount = offsets.last;
   bytesCount += 3 + object.bookUuid.length * 3;
   bytesCount += 3 + object.name.length * 3;
+  bytesCount += 3 + object.parentUuid.length * 3;
   bytesCount += 3 + object.uuid.length * 3;
   return bytesCount;
 }
@@ -117,8 +136,9 @@ void _settingGroupModelSerialize(
   writer.writeBool(offsets[2], object.isExpanded);
   writer.writeString(offsets[3], object.name);
   writer.writeLong(offsets[4], object.orderIndex);
-  writer.writeDateTime(offsets[5], object.updatedAt);
-  writer.writeString(offsets[6], object.uuid);
+  writer.writeString(offsets[5], object.parentUuid);
+  writer.writeDateTime(offsets[6], object.updatedAt);
+  writer.writeString(offsets[7], object.uuid);
 }
 
 SettingGroupModel _settingGroupModelDeserialize(
@@ -134,8 +154,9 @@ SettingGroupModel _settingGroupModelDeserialize(
   object.isExpanded = reader.readBool(offsets[2]);
   object.name = reader.readString(offsets[3]);
   object.orderIndex = reader.readLong(offsets[4]);
-  object.updatedAt = reader.readDateTime(offsets[5]);
-  object.uuid = reader.readString(offsets[6]);
+  object.parentUuid = reader.readString(offsets[5]);
+  object.updatedAt = reader.readDateTime(offsets[6]);
+  object.uuid = reader.readString(offsets[7]);
   return object;
 }
 
@@ -157,8 +178,10 @@ P _settingGroupModelDeserializeProp<P>(
     case 4:
       return (reader.readLong(offset)) as P;
     case 5:
-      return (reader.readDateTime(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 6:
+      return (reader.readDateTime(offset)) as P;
+    case 7:
       return (reader.readString(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -397,6 +420,51 @@ extension SettingGroupModelQueryWhere
               indexName: r'bookUuid',
               lower: [],
               upper: [bookUuid],
+              includeUpper: false,
+            ));
+      }
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterWhereClause>
+      parentUuidEqualTo(String parentUuid) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addWhereClause(IndexWhereClause.equalTo(
+        indexName: r'parentUuid',
+        value: [parentUuid],
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterWhereClause>
+      parentUuidNotEqualTo(String parentUuid) {
+    return QueryBuilder.apply(this, (query) {
+      if (query.whereSort == Sort.asc) {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentUuid',
+              lower: [],
+              upper: [parentUuid],
+              includeUpper: false,
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentUuid',
+              lower: [parentUuid],
+              includeLower: false,
+              upper: [],
+            ));
+      } else {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentUuid',
+              lower: [parentUuid],
+              includeLower: false,
+              upper: [],
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentUuid',
+              lower: [],
+              upper: [parentUuid],
               includeUpper: false,
             ));
       }
@@ -857,6 +925,142 @@ extension SettingGroupModelQueryFilter
   }
 
   QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidEqualTo(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'parentUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidGreaterThan(
+    String value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'parentUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidLessThan(
+    String value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'parentUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidBetween(
+    String lower,
+    String upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'parentUuid',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidStartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'parentUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidEndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'parentUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'parentUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'parentUuid',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'parentUuid',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
+      parentUuidIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'parentUuid',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterFilterCondition>
       updatedAtEqualTo(DateTime value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.equalTo(
@@ -1128,6 +1332,20 @@ extension SettingGroupModelQuerySortBy
   }
 
   QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterSortBy>
+      sortByParentUuid() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentUuid', Sort.asc);
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterSortBy>
+      sortByParentUuidDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentUuid', Sort.desc);
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterSortBy>
       sortByUpdatedAt() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'updatedAt', Sort.asc);
@@ -1242,6 +1460,20 @@ extension SettingGroupModelQuerySortThenBy
   }
 
   QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterSortBy>
+      thenByParentUuid() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentUuid', Sort.asc);
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterSortBy>
+      thenByParentUuidDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentUuid', Sort.desc);
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QAfterSortBy>
       thenByUpdatedAt() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'updatedAt', Sort.asc);
@@ -1308,6 +1540,13 @@ extension SettingGroupModelQueryWhereDistinct
   }
 
   QueryBuilder<SettingGroupModel, SettingGroupModel, QDistinct>
+      distinctByParentUuid({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'parentUuid', caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, SettingGroupModel, QDistinct>
       distinctByUpdatedAt() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'updatedAt');
@@ -1358,6 +1597,13 @@ extension SettingGroupModelQueryProperty
   QueryBuilder<SettingGroupModel, int, QQueryOperations> orderIndexProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'orderIndex');
+    });
+  }
+
+  QueryBuilder<SettingGroupModel, String, QQueryOperations>
+      parentUuidProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'parentUuid');
     });
   }
 

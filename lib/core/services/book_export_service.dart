@@ -14,6 +14,7 @@ import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/utils/docx_builder.dart';
 import 'package:quick_write/core/utils/relative_path_utils.dart';
 import 'package:quick_write/core/utils/setting_docx_exporter.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/setting_markdown_exporter.dart';
 import 'package:path/path.dart' as p;
 
@@ -37,6 +38,36 @@ enum SettingExportFormat {
 
 /// 导出进度回调类型
 typedef ExportProgressCallback = void Function(int current, int total, String status);
+
+/// 构建分组 UUID 到名称路径的映射，以及按分组树先序排列的分组 UUID 列表
+({Map<String, List<String>> paths, List<String> preorder}) _buildSettingGroupPaths(
+  List<SettingGroupModel> groups,
+) {
+  final tree = SettingGroupTree(groups);
+  final paths = <String, List<String>>{};
+  final preorder = <String>[];
+  for (final group in tree.flattenPreorder()) {
+    paths[group.uuid] = tree.pathNamesOf(group.uuid);
+    preorder.add(group.uuid);
+  }
+  return (paths: paths, preorder: preorder);
+}
+
+/// 获取设定项相对于导出根分组的子分组名称路径
+List<String> _relativeGroupPathNames(
+  Map<String, List<String>> groupPaths,
+  String? rootGroupUuid,
+  String itemGroupUuid,
+) {
+  final itemPath = groupPaths[itemGroupUuid] ?? const <String>[];
+  if (rootGroupUuid == null || rootGroupUuid.isEmpty) return itemPath;
+  final rootPath = groupPaths[rootGroupUuid];
+  if (rootPath == null || itemPath.length < rootPath.length) return itemPath;
+  for (var i = 0; i < rootPath.length; i++) {
+    if (itemPath[i] != rootPath[i]) return itemPath;
+  }
+  return itemPath.sublist(rootPath.length);
+}
 
 /// 导出结果
 class ExportResult {
@@ -191,11 +222,9 @@ class BookExportService {
       volumeMap[v.uuid] = v.name;
     }
 
-    // 分组 UUID -> 分组名称 的映射
-    final groupMap = <String, String>{};
-    for (final g in settingGroups) {
-      groupMap[g.uuid] = g.name;
-    }
+    // 分组 UUID -> 分组名称路径 的映射
+    final groupInfo = _buildSettingGroupPaths(settingGroups);
+    final groupPaths = groupInfo.paths;
 
     // ========== 导出正文合并文件 ==========
     if (chapters.isNotEmpty) {
@@ -277,7 +306,7 @@ class BookExportService {
 
     // ========== 导出设定合并文件 ==========
     if (settingItems.isNotEmpty) {
-      final sortedSettings = _sortSettingsForMerged(settingItems, groupMap.keys.toList());
+      final sortedSettings = _sortSettingsForMerged(settingItems, groupInfo.preorder);
       final settingBaseName = _sanitizeFileName('${book.title}（设定）');
       final settingFileName = settingBaseName + extension;
       final settingFilePath = p.join(exportDir, settingFileName);
@@ -290,7 +319,7 @@ class BookExportService {
         for (final item in sortedSettings) {
           if (item.groupUuid.isNotEmpty && item.groupUuid != currentGroupUuid) {
             currentGroupUuid = item.groupUuid;
-            final groupName = groupMap[item.groupUuid] ?? '';
+            final groupName = groupPaths[item.groupUuid]?.join(' / ') ?? '';
             if (groupName.isNotEmpty) {
               buffer.writeln();
               buffer.writeln('【$groupName】');
@@ -327,7 +356,7 @@ class BookExportService {
         for (final item in sortedSettings) {
           if (item.groupUuid.isNotEmpty && item.groupUuid != currentGroupUuid) {
             currentGroupUuid = item.groupUuid;
-            final groupName = groupMap[item.groupUuid] ?? '';
+            final groupName = groupPaths[item.groupUuid]?.join(' / ') ?? '';
             if (groupName.isNotEmpty) {
               docx.addHeading(groupName, level: 2);
             }
@@ -398,11 +427,8 @@ class BookExportService {
       volumeMap[v.uuid] = v.name;
     }
 
-    // 分组 UUID -> 分组名称 的映射
-    final groupMap = <String, String>{};
-    for (final g in settingGroups) {
-      groupMap[g.uuid] = g.name;
-    }
+    // 分组 UUID -> 分组名称路径 的映射
+    final groupPaths = _buildSettingGroupPaths(settingGroups).paths;
 
     // ========== 导出正文（按分卷建子文件夹） ==========
     if (chapters.isNotEmpty) {
@@ -443,11 +469,11 @@ class BookExportService {
     // ========== 导出设定（按分组建子文件夹） ==========
     if (settingItems.isNotEmpty) {
       for (final item in settingItems) {
-        // 确定设定项文件的存放目录
+        // 确定设定项文件的存放目录（按分组层级建子文件夹）
         String settingDir;
         if (item.groupUuid.isNotEmpty) {
-          final groupName = groupMap[item.groupUuid] ?? '未命名分组';
-          settingDir = p.join(bookExportDir, '设定相关', _sanitizeFileName(groupName));
+          final groupNames = groupPaths[item.groupUuid] ?? const ['未命名分组'];
+          settingDir = p.joinAll([bookExportDir, '设定相关', ...groupNames.map(_sanitizeFileName)]);
         } else {
           settingDir = p.join(bookExportDir, '设定相关');
         }
@@ -930,6 +956,7 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
+    String? groupUuid,
     required String exportDir,
     required ExportFormat format,
     SettingExportFormat? settingFormat,
@@ -951,8 +978,9 @@ class BookExportService {
 
       final extension = format == ExportFormat.txt ? '.txt' : '.docx';
 
-      // 查询分组映射（groupUuid -> groupName）
-      final groupMap = <String, String>{};
+      // 查询分组映射（groupUuid -> 分组名称路径）
+      final groupPaths = <String, List<String>>{};
+      var orderedGroupUuids = <String>[];
       if (isar != null) {
         final bookUuid = settingItems.first.bookUuid;
         final groups = await isar.settingGroupModels
@@ -961,9 +989,9 @@ class BookExportService {
             .bookUuidEqualTo(bookUuid)
             .sortByOrderIndex()
             .findAll();
-        for (final g in groups) {
-          groupMap[g.uuid] = g.name;
-        }
+        final groupInfo = _buildSettingGroupPaths(groups);
+        groupPaths.addAll(groupInfo.paths);
+        orderedGroupUuids = groupInfo.preorder;
       }
 
       final graphItems = settingItems.where((i) => i.isGraph).toList();
@@ -983,7 +1011,8 @@ class BookExportService {
             settingItems: textItems,
             bookTitle: bookTitle,
             groupName: groupName,
-            groupMap: groupMap,
+            groupUuid: groupUuid,
+            groupPaths: groupPaths,
             bookFolderPath: bookFolderPath,
             exportDir: exportDir,
             onProgress: textProgress,
@@ -993,7 +1022,8 @@ class BookExportService {
             settingItems: textItems,
             bookTitle: bookTitle,
             groupName: groupName,
-            groupMap: groupMap,
+            groupUuid: groupUuid,
+            groupPaths: groupPaths,
             bookFolderPath: bookFolderPath,
             exportDir: exportDir,
             onProgress: textProgress,
@@ -1003,7 +1033,9 @@ class BookExportService {
             settingItems: textItems,
             bookTitle: bookTitle,
             groupName: groupName,
-            groupMap: groupMap,
+            groupUuid: groupUuid,
+            groupPaths: groupPaths,
+            orderedGroupUuids: orderedGroupUuids,
             bookFolderPath: bookFolderPath,
             exportDir: exportDir,
             extension: extension,
@@ -1018,7 +1050,8 @@ class BookExportService {
           settingItems: graphItems,
           bookTitle: bookTitle,
           groupName: groupName,
-          groupMap: groupMap,
+          groupUuid: groupUuid,
+          groupPaths: groupPaths,
           bookFolderPath: bookFolderPath,
           exportDir: exportDir,
           onProgress: (current, total, status) {
@@ -1034,7 +1067,8 @@ class BookExportService {
           settingItems: settingItems,
           bookTitle: bookTitle,
           groupName: groupName,
-          groupMap: groupMap,
+          groupUuid: groupUuid,
+          groupPaths: groupPaths,
           bookFolderPath: bookFolderPath,
           exportDir: exportDir,
           onProgress: onProgress,
@@ -1046,7 +1080,8 @@ class BookExportService {
           settingItems: settingItems,
           bookTitle: bookTitle,
           groupName: groupName,
-          groupMap: groupMap,
+          groupUuid: groupUuid,
+          groupPaths: groupPaths,
           bookFolderPath: bookFolderPath,
           exportDir: exportDir,
           onProgress: onProgress,
@@ -1058,7 +1093,9 @@ class BookExportService {
           settingItems: settingItems,
           bookTitle: bookTitle,
           groupName: groupName,
-          groupMap: groupMap,
+          groupUuid: groupUuid,
+          groupPaths: groupPaths,
+          orderedGroupUuids: orderedGroupUuids,
           bookFolderPath: bookFolderPath,
           exportDir: exportDir,
           extension: extension,
@@ -1073,7 +1110,8 @@ class BookExportService {
         settingItems: settingItems,
         bookTitle: bookTitle,
         groupName: groupName,
-        groupMap: groupMap,
+        groupUuid: groupUuid,
+        groupPaths: groupPaths,
         bookFolderPath: bookFolderPath,
         exportDir: exportDir,
         onProgress: onProgress,
@@ -1092,7 +1130,9 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
-    required Map<String, String> groupMap,
+    String? groupUuid,
+    required Map<String, List<String>> groupPaths,
+    required List<String> orderedGroupUuids,
     required String bookFolderPath,
     required String exportDir,
     required String extension,
@@ -1115,7 +1155,9 @@ class BookExportService {
         settingItems: settingItems,
         bookTitle: bookTitle,
         groupName: groupName,
-        groupMap: groupMap,
+        groupUuid: groupUuid,
+        groupPaths: groupPaths,
+        orderedGroupUuids: orderedGroupUuids,
         bookFolderPath: bookFolderPath,
         exportDir: exportDir,
         extension: extension,
@@ -1127,7 +1169,8 @@ class BookExportService {
       settingItems: settingItems,
       bookTitle: bookTitle,
       groupName: groupName,
-      groupMap: groupMap,
+      groupUuid: groupUuid,
+      groupPaths: groupPaths,
       bookFolderPath: bookFolderPath,
       exportDir: exportDir,
       extension: extension,
@@ -1141,7 +1184,8 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
-    required Map<String, String> groupMap,
+    String? groupUuid,
+    required Map<String, List<String>> groupPaths,
     required String bookFolderPath,
     required String exportDir,
     ExportProgressCallback? onProgress,
@@ -1159,10 +1203,14 @@ class BookExportService {
 
       String settingDir = rootDir;
       if (groupName != null && groupName.isNotEmpty) {
-        settingDir = p.join(rootDir, _sanitizeFileName(groupName));
+        settingDir = p.joinAll([
+          rootDir,
+          _sanitizeFileName(groupName),
+          ..._relativeGroupPathNames(groupPaths, groupUuid, item.groupUuid).map(_sanitizeFileName),
+        ]);
       } else if (item.groupUuid.isNotEmpty) {
-        final gName = groupMap[item.groupUuid] ?? '未命名分组';
-        settingDir = p.join(rootDir, _sanitizeFileName(gName));
+        final groupNames = groupPaths[item.groupUuid] ?? const ['未命名分组'];
+        settingDir = p.joinAll([rootDir, ...groupNames.map(_sanitizeFileName)]);
       }
       await Directory(settingDir).create(recursive: true);
 
@@ -1226,7 +1274,8 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
-    required Map<String, String> groupMap,
+    String? groupUuid,
+    required Map<String, List<String>> groupPaths,
     required String bookFolderPath,
     required String exportDir,
     ExportProgressCallback? onProgress,
@@ -1244,10 +1293,14 @@ class BookExportService {
 
       String settingDir = rootDir;
       if (groupName != null && groupName.isNotEmpty) {
-        settingDir = p.join(rootDir, _sanitizeFileName(groupName));
+        settingDir = p.joinAll([
+          rootDir,
+          _sanitizeFileName(groupName),
+          ..._relativeGroupPathNames(groupPaths, groupUuid, item.groupUuid).map(_sanitizeFileName),
+        ]);
       } else if (item.groupUuid.isNotEmpty) {
-        final gName = groupMap[item.groupUuid] ?? '未命名分组';
-        settingDir = p.join(rootDir, _sanitizeFileName(gName));
+        final groupNames = groupPaths[item.groupUuid] ?? const ['未命名分组'];
+        settingDir = p.joinAll([rootDir, ...groupNames.map(_sanitizeFileName)]);
       }
       await Directory(settingDir).create(recursive: true);
 
@@ -1296,7 +1349,8 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
-    required Map<String, String> groupMap,
+    String? groupUuid,
+    required Map<String, List<String>> groupPaths,
     required String bookFolderPath,
     required String exportDir,
     ExportProgressCallback? onProgress,
@@ -1314,10 +1368,14 @@ class BookExportService {
 
       String settingDir = rootDir;
       if (groupName != null && groupName.isNotEmpty) {
-        settingDir = p.join(rootDir, _sanitizeFileName(groupName));
+        settingDir = p.joinAll([
+          rootDir,
+          _sanitizeFileName(groupName),
+          ..._relativeGroupPathNames(groupPaths, groupUuid, item.groupUuid).map(_sanitizeFileName),
+        ]);
       } else if (item.groupUuid.isNotEmpty) {
-        final gName = groupMap[item.groupUuid] ?? '未命名分组';
-        settingDir = p.join(rootDir, _sanitizeFileName(gName));
+        final groupNames = groupPaths[item.groupUuid] ?? const ['未命名分组'];
+        settingDir = p.joinAll([rootDir, ...groupNames.map(_sanitizeFileName)]);
       }
       await Directory(settingDir).create(recursive: true);
 
@@ -1410,7 +1468,9 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
-    required Map<String, String> groupMap,
+    String? groupUuid,
+    required Map<String, List<String>> groupPaths,
+    required List<String> orderedGroupUuids,
     required String bookFolderPath,
     required String exportDir,
     required String extension,
@@ -1419,7 +1479,7 @@ class BookExportService {
   }) async {
     onProgress?.call(0, settingItems.length, '正在准备导出...');
 
-    final sortedSettings = _sortSettingsForMerged(settingItems, groupMap.keys.toList());
+    final sortedSettings = _sortSettingsForMerged(settingItems, orderedGroupUuids);
 
     final mergedBaseName = _sanitizeFileName(groupName != null ? '$groupName（设定）' : '$bookTitle（设定）');
     final filePath = p.join(exportDir, mergedBaseName + extension);
@@ -1432,16 +1492,16 @@ class BookExportService {
         buffer.writeln();
       }
 
-      String currentGroupUuid = '';
+      String currentGroupUuid = groupName != null ? (groupUuid ?? '') : '';
       bool hasUngroupHeader = false;
 
       for (int i = 0; i < sortedSettings.length; i++) {
         final item = sortedSettings[i];
 
-        // 分组切换时插入分组标题
-        if (groupName == null && item.groupUuid.isNotEmpty && item.groupUuid != currentGroupUuid) {
+        // 分组切换时插入分组标题（分组导出时仅子分组再显示标题）
+        if (item.groupUuid.isNotEmpty && item.groupUuid != currentGroupUuid) {
           currentGroupUuid = item.groupUuid;
-          final gName = groupMap[item.groupUuid] ?? '';
+          final gName = groupPaths[item.groupUuid]?.join(' / ') ?? '';
           if (gName.isNotEmpty) {
             buffer.writeln();
             buffer.writeln('【$gName】');
@@ -1474,24 +1534,26 @@ class BookExportService {
         docx.addEmptyParagraph();
       }
 
-      String currentGroupUuid = '';
+      String currentGroupUuid = groupName != null ? (groupUuid ?? '') : '';
       bool hasUngroupHeader = false;
+      final int groupHeadingLevel = groupName != null ? 3 : 2;
+      final int itemHeadingLevel = groupName != null ? 4 : 3;
 
       for (int i = 0; i < sortedSettings.length; i++) {
         final item = sortedSettings[i];
 
-        if (groupName == null && item.groupUuid.isNotEmpty && item.groupUuid != currentGroupUuid) {
+        if (item.groupUuid.isNotEmpty && item.groupUuid != currentGroupUuid) {
           currentGroupUuid = item.groupUuid;
-          final gName = groupMap[item.groupUuid] ?? '';
+          final gName = groupPaths[item.groupUuid]?.join(' / ') ?? '';
           if (gName.isNotEmpty) {
-            docx.addHeading(gName, level: 2);
+            docx.addHeading(gName, level: groupHeadingLevel);
           }
         } else if (groupName == null && item.groupUuid.isEmpty && !hasUngroupHeader) {
           hasUngroupHeader = true;
           docx.addHeading('未分组', level: 2);
         }
 
-        docx.addHeading(item.title, level: 3);
+        docx.addHeading(item.title, level: itemHeadingLevel);
 
         final content = await _readSettingContent(bookFolderPath, item.filePath);
         if (content.isNotEmpty) {
@@ -1526,7 +1588,8 @@ class BookExportService {
     required List<SettingItemModel> settingItems,
     required String bookTitle,
     String? groupName,
-    required Map<String, String> groupMap,
+    String? groupUuid,
+    required Map<String, List<String>> groupPaths,
     required String bookFolderPath,
     required String exportDir,
     required String extension,
@@ -1545,12 +1608,16 @@ class BookExportService {
       // 确定设定项文件的存放目录
       String settingDir;
       if (groupName != null && groupName.isNotEmpty) {
-        // 分组导出模式：在书名文件夹下创建分组文件夹
-        settingDir = p.join(bookExportDir, _sanitizeFileName(groupName));
+        // 分组导出模式：在书名文件夹下创建分组文件夹及相对子分组目录
+        settingDir = p.joinAll([
+          bookExportDir,
+          _sanitizeFileName(groupName),
+          ..._relativeGroupPathNames(groupPaths, groupUuid, item.groupUuid).map(_sanitizeFileName),
+        ]);
       } else if (item.groupUuid.isNotEmpty) {
-        // 批量导出模式：按设定项所属分组建文件夹
-        final gName = groupMap[item.groupUuid] ?? '未命名分组';
-        settingDir = p.join(bookExportDir, _sanitizeFileName(gName));
+        // 批量导出模式：按设定项所属分组层级建文件夹
+        final groupNames = groupPaths[item.groupUuid] ?? const ['未命名分组'];
+        settingDir = p.joinAll([bookExportDir, ...groupNames.map(_sanitizeFileName)]);
       } else {
         // 无分组：直接放在书名文件夹下
         settingDir = bookExportDir;

@@ -13,6 +13,8 @@ class ContentsRow {
     required this.groupUuid,
     required this.extent,
     this.itemUuid,
+    this.parentUuid = '',
+    this.depth = 0,
   });
 
   /// 行稳定标识（标题行为 `h:<分组UUID>`，条目行为 `i:<条目UUID>`）
@@ -26,6 +28,12 @@ class ContentsRow {
 
   /// 条目行对应的数据项 UUID（标题行为 null）
   final String? itemUuid;
+
+  /// 标题行：所属父分组 UUID（空字符串表示顶层）
+  final String parentUuid;
+
+  /// 层级深度（顶层分组标题为 0，其子项为 1，依此类推）
+  final int depth;
 
   /// 是否为分组标题行
   bool get isHeader => itemUuid == null;
@@ -43,10 +51,16 @@ class ContentsRow {
 }) {
   if (oldIndex < 0 || oldIndex >= rows.length) return null;
 
-  final dragKey = rows[oldIndex].key;
-  // 参与排序的仅有实际分组标题，未分组/未分卷标题固定在最末，不参与排序
+  final dragRow = rows[oldIndex];
+  final dragKey = dragRow.key;
+  // 仅与同一父分组下的分组标题排序，未分组/未分卷标题固定在最末，不参与排序
   final headerKeys = rows
-      .where((row) => row.isHeader && row.groupUuid.isNotEmpty)
+      .where(
+        (row) =>
+            row.isHeader &&
+            row.groupUuid.isNotEmpty &&
+            row.parentUuid == dragRow.parentUuid,
+      )
       .map((row) => row.key)
       .toList();
   final oldDisplayIndex = headerKeys.indexOf(dragKey);
@@ -60,7 +74,12 @@ class ContentsRow {
   final insertPos = (oldIndex < newIndex ? newIndex - 1 : newIndex).clamp(0, remainingRows.length);
   final targetDisplayIndex = remainingRows
       .take(insertPos)
-      .where((row) => row.isHeader && row.groupUuid.isNotEmpty)
+      .where(
+        (row) =>
+            row.isHeader &&
+            row.groupUuid.isNotEmpty &&
+            row.parentUuid == dragRow.parentUuid,
+      )
       .length
       .clamp(0, headerKeys.length);
 
@@ -202,7 +221,7 @@ Widget buildContentsReorderProxyDecorator({
 
 /// 目录拖拽排序的状态管理与提交分发
 ///
-/// 拖拽标题期间列表统一折叠所有分组（见 [isHeaderSorting]），
+/// 拖拽标题期间列表收起分组内容（见 [isHeaderSorting]），
 /// 拖拽结束后由 [handleContentsReorderCompleted] 恢复。
 mixin ContentsSortMixin<T extends StatefulWidget> on State<T> {
   /// 正在拖拽的行标识（null 表示没有拖拽进行中）
@@ -211,7 +230,7 @@ mixin ContentsSortMixin<T extends StatefulWidget> on State<T> {
   /// 正在拖拽的分组标题的分组 UUID（非空表示当前拖拽的是标题行）
   String? draggingHeaderGroupUuid;
 
-  /// 是否正在拖拽分组标题，此期间列表应折叠所有分组
+  /// 是否正在拖拽分组标题，此期间列表应收起分组内容
   bool get isHeaderSorting => draggingHeaderGroupUuid != null;
 
   /// 是否正在拖拽任意行
@@ -223,8 +242,12 @@ mixin ContentsSortMixin<T extends StatefulWidget> on State<T> {
   /// 是否倒序显示
   bool get contentsReversed;
 
-  /// 提交标题行排序，索引为数据分组顺序
-  void applyContentsHeaderReorder({required int oldDataIndex, required int newDataIndex});
+  /// 提交标题行排序，索引为同一父分组内的数据顺序
+  void applyContentsHeaderReorder({
+    required ContentsRow row,
+    required int oldDataIndex,
+    required int newDataIndex,
+  });
 
   /// 提交条目行的组内排序或跨组移动
   ///
@@ -238,7 +261,7 @@ mixin ContentsSortMixin<T extends StatefulWidget> on State<T> {
     required bool sameGroup,
   });
 
-  /// 拖拽开始：记录被拖拽行，标题行拖拽期间折叠所有分组
+  /// 拖拽开始：记录被拖拽行，标题行拖拽期间收起分组内容
   void handleContentsReorderStart(int index) {
     final rows = buildContentsRows();
     if (index < 0 || index >= rows.length) return;
@@ -266,6 +289,7 @@ mixin ContentsSortMixin<T extends StatefulWidget> on State<T> {
       );
       if (resolved == null) return;
       applyContentsHeaderReorder(
+        row: row,
         oldDataIndex: resolved.oldDataIndex,
         newDataIndex: resolved.newDataIndex,
       );

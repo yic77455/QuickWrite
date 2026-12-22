@@ -55,8 +55,8 @@ class SettingFolderImportItem {
   /// 源文件路径
   final String path;
 
-  /// 所属分组名，空字符串表示未分组
-  final String groupName;
+  /// 所属分组名称路径（从顶层到所在分组），空列表表示未分组
+  final List<String> groupPath;
 
   /// 设定标题
   final String title;
@@ -66,12 +66,18 @@ class SettingFolderImportItem {
 
   const SettingFolderImportItem({
     required this.path,
-    required this.groupName,
+    required this.groupPath,
     required this.title,
     required this.kind,
   });
 
   bool get isGraph => kind == SettingImportKind.graph;
+
+  /// 分组完整路径显示名
+  String get groupLabel => groupPath.join(' / ');
+
+  /// 分组路径唯一键
+  String get groupPathKey => groupPath.join('/');
 }
 
 /// 文件夹扫描结果
@@ -189,7 +195,7 @@ class SettingImportService {
     );
   }
 
-  /// 扫描文件夹，按一级子文件夹归组，收集可导入的设定与图谱文件
+  /// 扫描文件夹，按多级子文件夹归组，收集可导入的设定与图谱文件
   Future<SettingFolderImportPlan> scanFolder(String folderPath) async {
     final Directory folder = Directory(folderPath);
     if (!await folder.exists()) throw const FormatException('文件夹不存在');
@@ -197,41 +203,38 @@ class SettingImportService {
     final items = <SettingFolderImportItem>[];
     final warnings = <String>[];
 
-    Future<void> collect(Directory dir, String groupName) async {
+    Future<void> collect(Directory dir, List<String> groupPath) async {
       await for (final entity in dir.list(followLinks: false)) {
         final name = p.basename(entity.path);
         if (name.startsWith('.')) continue;
         if (entity is Directory) {
-          if (groupName.isEmpty) {
-            await collect(entity, name);
-          } else {
-            warnings.add('已跳过多级子目录 ${p.join(groupName, name)}，仅支持一级子文件夹分组');
-          }
+          await collect(entity, [...groupPath, name]);
           continue;
         }
         if (entity is! File) continue;
         final kind = settingImportKindOf(entity.path);
         if (kind == null) continue;
+        final label = p.joinAll([...groupPath, name]);
         try {
           final preview = await inspect(entity.path);
           items.add(SettingFolderImportItem(
             path: entity.path,
-            groupName: groupName,
+            groupPath: groupPath,
             title: preview.title,
             kind: kind,
           ));
           for (final warning in preview.warnings) {
-            warnings.add('${p.join(groupName, name)}：$warning');
+            warnings.add('$label：$warning');
           }
         } on FormatException catch (e) {
-          warnings.add('跳过 ${p.join(groupName, name)}：${e.message}');
+          warnings.add('跳过 $label：${e.message}');
         }
       }
     }
 
-    await collect(folder, '');
+    await collect(folder, const []);
     items.sort((a, b) {
-      final groupCompare = a.groupName.compareTo(b.groupName);
+      final groupCompare = a.groupPathKey.compareTo(b.groupPathKey);
       if (groupCompare != 0) return groupCompare;
       return a.title.compareTo(b.title);
     });

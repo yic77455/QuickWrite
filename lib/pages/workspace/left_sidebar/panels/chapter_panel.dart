@@ -594,7 +594,11 @@ class _ChapterPanelState extends State<ChapterPanel>
   }
 
   @override
-  void applyContentsHeaderReorder({required int oldDataIndex, required int newDataIndex}) {
+  void applyContentsHeaderReorder({
+    required ContentsRow row,
+    required int oldDataIndex,
+    required int newDataIndex,
+  }) {
     context.read<WorkspaceProvider>().reorderVolumes(oldDataIndex, newDataIndex);
   }
 

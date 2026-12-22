@@ -6,6 +6,7 @@ import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/setting_import_service.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
@@ -250,18 +251,24 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
     }
 
     final existingGroups = widget.provider.settingGroups;
-    final groupUuidByName = <String, String>{for (final group in existingGroups) group.name: group.uuid};
+    final tree = SettingGroupTree(existingGroups);
+    final groupUuidByPath = <String, String>{
+      for (final group in tree.flattenPreorder())
+        tree.pathNamesOf(group.uuid).join('/'): group.uuid,
+    };
     final conflicts = <_ImportConflict>[];
     for (var i = 0; i < plan.items.length; i++) {
       final item = plan.items[i];
-      final groupUuid = groupUuidByName[item.groupName] ?? '';
+      // 目标分组尚未创建时不会与现有设定冲突
+      if (item.groupPathKey.isNotEmpty && !groupUuidByPath.containsKey(item.groupPathKey)) continue;
+      final groupUuid = groupUuidByPath[item.groupPathKey] ?? '';
       final existing = widget.provider.settingItems
           .where((current) => current.title == item.title && current.groupUuid == groupUuid)
           .firstOrNull;
       if (existing == null) continue;
       conflicts.add(_ImportConflict(
         itemIndex: i,
-        groupName: item.groupName.isEmpty ? '未分组' : item.groupName,
+        groupName: item.groupLabel.isEmpty ? '未分组' : item.groupLabel,
         title: item.title,
         isGraph: item.isGraph,
         existingUuid: existing.uuid,
@@ -285,20 +292,37 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
 
     final skippedIndexes = conflicts.where((c) => decisions[c.itemIndex] != true).map((c) => c.itemIndex).toSet();
     final targetItemUuids = {for (final c in conflicts) c.itemIndex: c.existingUuid};
-    final createdGroupUuids = <String, String>{};
     final sourceKeys = <String>{};
     final errors = <String>[];
     final sourceDuplicates = <String>[];
     int successCount = 0;
     int skippedCount = skippedIndexes.length;
 
+    /// 逐级查找或创建分组，返回最终分组 UUID
+    Future<String?> ensureGroupForPath(List<String> groupPath) async {
+      var parentUuid = '';
+      var pathKey = '';
+      for (final name in groupPath) {
+        pathKey = pathKey.isEmpty ? name : '$pathKey/$name';
+        var uuid = groupUuidByPath[pathKey];
+        if (uuid == null) {
+          final group = await widget.provider.addSettingGroup(name: name, parentUuid: parentUuid);
+          if (group == null) return null;
+          uuid = group.uuid;
+          groupUuidByPath[pathKey] = uuid;
+        }
+        parentUuid = uuid;
+      }
+      return parentUuid;
+    }
+
     for (var i = 0; i < plan.items.length; i++) {
       final item = plan.items[i];
       setState(() {
-        _statusText = '正在导入: ${item.groupName.isEmpty ? item.title : '${item.groupName}/${item.title}'}';
+        _statusText = '正在导入: ${item.groupLabel.isEmpty ? item.title : '${item.groupLabel}/${item.title}'}';
       });
 
-      final sourceKey = '${item.groupName}::${item.title}';
+      final sourceKey = '${item.groupPathKey}::${item.title}';
       if (!sourceKeys.add(sourceKey)) {
         skippedCount++;
         sourceDuplicates.add(item.title);
@@ -308,17 +332,16 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
       }
 
       if (!skippedIndexes.contains(i)) {
-        var groupUuid = groupUuidByName[item.groupName] ?? createdGroupUuids[item.groupName] ?? '';
         var canProceed = true;
-        if (item.groupName.isNotEmpty && groupUuid.isEmpty) {
-          final group = await widget.provider.addSettingGroup(name: item.groupName);
-          if (group == null) {
-            errors.add('分组「${item.groupName}」创建失败');
+        var groupUuid = '';
+        if (item.groupPath.isNotEmpty) {
+          final resolved = await ensureGroupForPath(item.groupPath);
+          if (resolved == null) {
+            errors.add('分组「${item.groupLabel}」创建失败');
             skippedCount++;
             canProceed = false;
           } else {
-            groupUuid = group.uuid;
-            createdGroupUuids[item.groupName] = group.uuid;
+            groupUuid = resolved;
           }
         }
         if (canProceed) {
@@ -520,7 +543,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
   Widget _buildFolderPage(ColorScheme colorScheme) {
     final items = _folderPlan?.items ?? const <SettingFolderImportItem>[];
     final warnings = _folderPlan?.warnings ?? const <String>[];
-    final folderCount = {for (final item in items) item.groupName}.where((name) => name.isNotEmpty).length;
+    final folderCount = {for (final item in items) item.groupPathKey}.where((key) => key.isNotEmpty).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -653,7 +676,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
         ),
         const SizedBox(height: 6),
         Text(
-          '每个一级子文件夹对应一个分组，根目录文件导入为未分组',
+          '每个子文件夹对应一个分组，支持多级文件夹',
           style: context.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.5)),
         ),
       ],
@@ -687,9 +710,11 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
 
   /// 构建分组选择
   Widget _buildGroupSelector(ColorScheme colorScheme, List<SettingGroupModel> groups) {
+    final tree = SettingGroupTree(groups);
     final items = <DropdownItem>[
       const DropdownItem(displayText: '未分组', value: ''),
-      for (final group in groups) DropdownItem(displayText: group.name, value: group.uuid),
+      for (final group in tree.flattenPreorder())
+        DropdownItem(displayText: tree.fullNameOf(group.uuid), value: group.uuid),
     ];
     final groupUuid = items.any((item) => item.value == _groupUuid) ? _groupUuid : '';
 
@@ -751,7 +776,7 @@ class _ImportSettingDialogContentState extends State<_ImportSettingDialogContent
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
-        '找到 $fileCount 个文件 · $groupCount 个子文件夹将作为分组',
+        '找到 $fileCount 个文件 · $groupCount 个文件夹将作为分组',
         style: context.bodyMedium,
       ),
     );

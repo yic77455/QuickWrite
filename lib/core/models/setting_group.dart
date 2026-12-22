@@ -21,6 +21,10 @@ class SettingGroupModel {
   @Index()
   String bookUuid = '';
 
+  /// 父分组 UUID（空字符串表示顶层分组）
+  @Index()
+  String parentUuid = '';
+
   /// 分组名称
   String name = '';
 
@@ -42,6 +46,7 @@ class SettingGroupModel {
   SettingGroupModel copyWith({
     String? uuid,
     String? bookUuid,
+    String? parentUuid,
     String? name,
     int? orderIndex,
     bool? isExpanded,
@@ -52,6 +57,7 @@ class SettingGroupModel {
       ..id = id
       ..uuid = uuid ?? this.uuid
       ..bookUuid = bookUuid ?? this.bookUuid
+      ..parentUuid = parentUuid ?? this.parentUuid
       ..name = name ?? this.name
       ..orderIndex = orderIndex ?? this.orderIndex
       ..isExpanded = isExpanded ?? this.isExpanded
@@ -64,6 +70,7 @@ class SettingGroupModel {
     return {
       'uuid': uuid,
       'bookUuid': bookUuid,
+      'parentUuid': parentUuid,
       'name': name,
       'orderIndex': orderIndex,
       'createdAt': createdAt.toIso8601String(),
@@ -76,6 +83,7 @@ class SettingGroupModel {
     return SettingGroupModel()
       ..uuid = json['uuid'] as String? ?? ''
       ..bookUuid = json['bookUuid'] as String? ?? ''
+      ..parentUuid = json['parentUuid'] as String? ?? ''
       ..name = json['name'] as String? ?? ''
       ..orderIndex = json['orderIndex'] as int? ?? 0
       ..isExpanded = json['isExpanded'] as bool? ?? true

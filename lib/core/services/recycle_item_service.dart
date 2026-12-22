@@ -12,6 +12,7 @@ import 'package:quick_write/core/models/recycle_item.dart';
 import 'package:quick_write/core/services/app_paths.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/utils/relative_path_utils.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 
 /// 章节回收站服务
 ///
@@ -457,12 +458,13 @@ class RecycleItemService {
       // 检测原分组是否还存在
       // 若分组已被删除，恢复到"未分组"下，避免出现指向不存在分组的幽灵记录
       String targetGroupUuid = '';
-      String groupName = '';
+      List<String> groupNames = const [];
       if (item.containerUuid.isNotEmpty) {
-        final group = existingGroups.where((g) => g.uuid == item.containerUuid).firstOrNull;
+        final tree = SettingGroupTree(existingGroups);
+        final group = tree.byUuid(item.containerUuid);
         if (group != null) {
           targetGroupUuid = group.uuid;
-          groupName = group.name;
+          groupNames = tree.pathNamesOf(group.uuid);
         }
       }
 
@@ -480,14 +482,14 @@ class RecycleItemService {
           ? GlobalConstants.settingGraphFileExtension
           : GlobalConstants.settingFileExtension;
       final String sanitizedTitle = _sanitizeFileName(finalTitle);
-      final String sanitizedGroup = _sanitizeFileName(groupName);
-      final String newRelativePath = groupName.isNotEmpty
-          ? joinRelativePath([sanitizedGroup, '$sanitizedTitle$extension'])
+      final List<String> sanitizedGroupNames = groupNames.map(_sanitizeFileName).toList();
+      final String newRelativePath = sanitizedGroupNames.isNotEmpty
+          ? joinRelativePath([...sanitizedGroupNames, '$sanitizedTitle$extension'])
           : '$sanitizedTitle$extension';
 
       // 确保目标目录存在
-      final String targetDirPath = groupName.isNotEmpty
-          ? '$bookFolderPath${Platform.pathSeparator}settings${Platform.pathSeparator}$sanitizedGroup'
+      final String targetDirPath = sanitizedGroupNames.isNotEmpty
+          ? [bookFolderPath, 'settings', ...sanitizedGroupNames].join(Platform.pathSeparator)
           : '$bookFolderPath${Platform.pathSeparator}settings';
       final targetDir = Directory(targetDirPath);
       if (!targetDir.existsSync()) {
@@ -727,13 +729,13 @@ class RecycleItemService {
 
           // 检测原分组是否还存在
           String targetGroupUuid = '';
-          String groupName = '';
+          List<String> groupNames = const [];
           if (item.containerUuid.isNotEmpty) {
-            final group =
-                existingGroups.where((g) => g.uuid == item.containerUuid).firstOrNull;
+            final tree = SettingGroupTree(existingGroups);
+            final group = tree.byUuid(item.containerUuid);
             if (group != null) {
               targetGroupUuid = group.uuid;
-              groupName = group.name;
+              groupNames = tree.pathNamesOf(group.uuid);
             }
           }
 
@@ -750,14 +752,14 @@ class RecycleItemService {
               ? GlobalConstants.settingGraphFileExtension
               : GlobalConstants.settingFileExtension;
           final String sanitizedTitle = _sanitizeFileName(finalTitle);
-          final String sanitizedGroup = _sanitizeFileName(groupName);
-          final String newRelativePath = groupName.isNotEmpty
-              ? joinRelativePath([sanitizedGroup, '$sanitizedTitle$extension'])
+          final List<String> sanitizedGroupNames = groupNames.map(_sanitizeFileName).toList();
+          final String newRelativePath = sanitizedGroupNames.isNotEmpty
+              ? joinRelativePath([...sanitizedGroupNames, '$sanitizedTitle$extension'])
               : '$sanitizedTitle$extension';
 
           // 确保目标目录存在
-          final String targetDirPath = groupName.isNotEmpty
-              ? '$bookFolderPath${Platform.pathSeparator}settings${Platform.pathSeparator}$sanitizedGroup'
+          final String targetDirPath = sanitizedGroupNames.isNotEmpty
+              ? [bookFolderPath, 'settings', ...sanitizedGroupNames].join(Platform.pathSeparator)
               : '$bookFolderPath${Platform.pathSeparator}settings';
           final targetDir = Directory(targetDirPath);
           if (!targetDir.existsSync()) {

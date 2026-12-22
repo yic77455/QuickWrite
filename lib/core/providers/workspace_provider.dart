@@ -45,6 +45,7 @@ import 'package:quick_write/core/utils/outline_markdown_codec.dart';
 import 'package:quick_write/core/utils/re_editor_span_builder.dart';
 import 'package:quick_write/core/utils/relative_path_utils.dart';
 import 'package:quick_write/core/utils/search_query_parser.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/text_similarity.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';

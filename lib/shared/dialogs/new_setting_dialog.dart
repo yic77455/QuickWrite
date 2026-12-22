@@ -6,6 +6,7 @@ import 'package:quick_write/core/models/outline_view_mode.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -105,6 +106,8 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
   final TextEditingController _groupNameController = TextEditingController();
   // 分组名称焦点节点
   final FocusNode _groupNameFocusNode = FocusNode();
+  // 新建分组的上级分组 UUID，空字符串表示顶层分组
+  String _selectedParentGroupUuid = '';
 
   // 错误信息
   String? _errorMessage;
@@ -115,6 +118,10 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
   void initState() {
     super.initState();
     _selectedGroupUuid = widget.initialGroupUuid;
+    // 从分组入口打开时，新建分组默认以该分组为上级分组
+    if (SettingGroupTree(widget.groups).byUuid(widget.initialGroupUuid) != null) {
+      _selectedParentGroupUuid = widget.initialGroupUuid;
+    }
     // autofocus 会触发全选，需要在下一帧将光标定位到末尾
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -190,9 +197,12 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
       return;
     }
 
-    // 检查是否已存在同名分组
-    if (widget.groups.any((g) => g.name == groupName)) {
-      setState(() => _errorMessage = '已存在同名分组');
+    // 同级分组不允许重名
+    final tree = SettingGroupTree(widget.groups);
+    if (widget.groups.any(
+      (g) => tree.parentUuidOf(g.uuid) == _selectedParentGroupUuid && g.name == groupName,
+    )) {
+      setState(() => _errorMessage = '同级已存在同名分组');
       return;
     }
 
@@ -204,7 +214,10 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
     // 在 async gap 之前获取 Provider 引用
     final workspaceProvider = widget.workspaceProvider;
 
-    final newGroup = await workspaceProvider.addSettingGroup(name: groupName);
+    final newGroup = await workspaceProvider.addSettingGroup(
+      name: groupName,
+      parentUuid: _selectedParentGroupUuid,
+    );
 
     if (!mounted) return;
 
@@ -218,7 +231,7 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
       SnackBarService.show(context, '分组创建成功');
     } else {
       setState(() {
-        _errorMessage = '分组创建失败';
+        _errorMessage = '同级已存在同名分组';
         _isLoading = false;
       });
     }
@@ -386,11 +399,13 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
   /// 构建分组选择下拉框
   Widget _buildGroupDropdown() {
     final colorScheme = Theme.of(context).colorScheme;
+    final tree = SettingGroupTree(widget.groups);
 
-    // 构建下拉选项列表：未分组 + 已有分组
+    // 构建下拉选项列表：未分组 + 已有分组（显示完整层级路径）
     final dropdownItems = <DropdownItem>[
       const DropdownItem(displayText: '未分组', value: ''),
-      for (final group in widget.groups) DropdownItem(displayText: group.name, value: group.uuid),
+      for (final group in tree.flattenPreorder())
+        DropdownItem(displayText: tree.fullNameOf(group.uuid), value: group.uuid),
     ];
 
     // 确定下拉框当前值
@@ -430,26 +445,66 @@ class _NewSettingDialogContentState extends State<_NewSettingDialogContent>
 
   /// 构建新建分组页面
   Widget _buildGroupPage() {
-    return ImeCursorFixerWrapper(
-      controller: _groupNameController,
-      focusNode: _groupNameFocusNode,
-      child: QwTextField(
-        controller: _groupNameController,
-        focusNode: _groupNameFocusNode,
-        autofocus: false,
-        decoration: InputDecoration(
-          labelText: '分组名称',
-          hintText: '请输入分组名称',
-          errorText: _pageIndex == 1 ? _errorMessage : null,
+    final colorScheme = Theme.of(context).colorScheme;
+    final tree = SettingGroupTree(widget.groups);
+    final parentItems = <DropdownItem>[
+      const DropdownItem(displayText: '顶层分组', value: ''),
+      for (final group in tree.flattenPreorder())
+        DropdownItem(displayText: tree.fullNameOf(group.uuid), value: group.uuid),
+    ];
+    final parentValue = parentItems.any((item) => item.value == _selectedParentGroupUuid)
+        ? _selectedParentGroupUuid
+        : '';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ImeCursorFixerWrapper(
+          controller: _groupNameController,
+          focusNode: _groupNameFocusNode,
+          child: QwTextField(
+            controller: _groupNameController,
+            focusNode: _groupNameFocusNode,
+            autofocus: false,
+            decoration: InputDecoration(
+              labelText: '分组名称',
+              hintText: '请输入分组名称',
+              errorText: _pageIndex == 1 ? _errorMessage : null,
+            ),
+            onChanged: (_) {
+              // 输入时清除错误信息
+              if (_errorMessage != null) {
+                setState(() => _errorMessage = null);
+              }
+            },
+            onSubmitted: (_) => _handleCreate(),
+          ),
         ),
-        onChanged: (_) {
-          // 输入时清除错误信息
-          if (_errorMessage != null) {
-            setState(() => _errorMessage = null);
-          }
-        },
-        onSubmitted: (_) => _handleCreate(),
-      ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Text(
+              '上级分组',
+              style: context.bodyMedium?.copyWith(
+                color: colorScheme.onSurface.withValues(alpha: 0.7),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: CustomDropdown(
+                width: double.infinity,
+                value: parentValue,
+                items: parentItems,
+                onChanged: (value) {
+                  setState(() {
+                    _selectedParentGroupUuid = value;
+                  });
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 

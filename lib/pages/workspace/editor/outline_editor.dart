@@ -2105,7 +2105,7 @@ class OutlineEditorState extends State<OutlineEditor>
       readSettingItemContent: provider.readSettingItemContent,
       readSettingGraphNodes: provider.readSettingGraphNodes,
       volumeNameOf: provider.getVolumeName,
-      groupNameOf: provider.getSettingGroupName,
+      groupNameOf: provider.getSettingGroupFullName,
     );
     if (target == null || !mounted) return;
 

@@ -51,6 +51,9 @@ class GroupHeader extends StatefulWidget {
   /// 右键点击回调
   final void Function(TapDownDetails)? onSecondaryTapDown;
 
+  /// 内容左侧额外缩进（用于多级分组）
+  final double leftIndent;
+
   const GroupHeader({
     required this.title,
     this.icon,
@@ -66,6 +69,7 @@ class GroupHeader extends StatefulWidget {
     this.addTooltip,
     this.menuTooltip,
     this.onSecondaryTapDown,
+    this.leftIndent = 0,
     super.key,
   });
 
@@ -109,7 +113,7 @@ class _GroupHeaderState extends State<GroupHeader> {
             duration: const Duration(milliseconds: 280),
             curve: Curves.easeInOut,
               height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: EdgeInsets.only(left: 8 + widget.leftIndent, right: 8),
               decoration: BoxDecoration(
                 color: widget.isMenuOpen
                     ? colorScheme.onSurfaceVariant.withValues(alpha: 0.12)

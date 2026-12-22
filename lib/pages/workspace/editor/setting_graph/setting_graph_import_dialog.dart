@@ -53,7 +53,7 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
     readChapterContent: provider.readChapterContent,
     readSettingItemContent: provider.readSettingItemContent,
     volumeNameOf: provider.getVolumeName,
-    groupNameOf: provider.getSettingGroupName,
+    groupNameOf: provider.getSettingGroupFullName,
     includeWholeFile: true,
     hideEmptyNodes: true,
   );
@@ -98,7 +98,7 @@ Future<SettingGraphImportResult?> showSettingGraphImportDialog({
 String _outlineSourceLabel(WorkspaceProvider provider, String uuid) {
   for (final item in provider.settingItems) {
     if (item.uuid != uuid) continue;
-    final String groupName = provider.getSettingGroupName(item.groupUuid);
+    final String groupName = provider.getSettingGroupFullName(item.groupUuid);
     return groupName.isEmpty ? '设定' : '设定 · $groupName';
   }
   return '设定';
