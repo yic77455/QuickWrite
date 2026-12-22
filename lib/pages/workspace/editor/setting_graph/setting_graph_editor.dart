@@ -286,6 +286,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   /// 图谱是否已载入完成
   bool get isReady => !_isLoading && _loadError == null;
 
+  /// 图谱是否已载入结束（读取失败时同样为 true）
+  bool get isLoadCompleted => !_isLoading;
+
   /// 定位并选中指定节点
   ///
   /// 节点 ID 失效时按标题兜底；找不到节点返回 false。

@@ -453,6 +453,9 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 供保存流程判断：载入中或读取失败时禁止保存，避免空内容覆盖原文件
   bool get canSave => _isContentReady && _loadErrorMessage == null;
 
+  /// 内容是否已载入结束（读取失败时同样为 true）
+  bool get isContentLoaded => _isContentReady;
+
   /// 视图状态写入任务链
   ///
   /// 因内容、结构与视图模式变化都会刷新视图状态，多次保存按此链顺序执行，避免并发写同一文件
@@ -1225,20 +1228,13 @@ class OutlineEditorState extends State<OutlineEditor>
       }
       final text = await file.readAsString();
       parseFromText(text);
-      // 回填节点备注与附加图片（伴生文件不存在时保持为空）
-      await _loadNotes();
-      // 回填节点关键词（伴生文件不存在时保持为空）
-      await _loadKeywords();
-      // 回填节点关联文本（伴生文件不存在时保持为空）
-      await _loadLinks();
-      // 回填当前文件的导图主题配置
-      await _loadMindMapTheme();
+      // 回填节点备注、图片、关键词、关联与导图主题
+      final OutlineCompanionData companion = await _loadCompanionData();
       // 恢复上次退出时的折叠状态与视图模式
       await _loadViewState();
       // 新建设定时应用创建时选择的视图模式
       _applyInitialViewMode();
-      final String companionCanonical =
-          await OutlineCompanionStore.instance.readCanonical(widget.filePath);
+      final String companionCanonical = OutlineCompanionStore.encode(companion);
       widget.onFileLoaded?.call(text, companionCanonical);
     } catch (e) {
       debugPrint('加载大纲文件失败: $e');
@@ -1562,19 +1558,103 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 恢复历史版本时在解析正文后调用，使节点上的伴生数据与备份保持一致；
   /// 正文解析会重建全部节点，因此无需先清空节点上的旧伴生数据。
   Future<void> reloadCompanionData() async {
-    await _loadNotes();
-    await _loadKeywords();
-    await _loadLinks();
-    await _loadMindMapTheme();
-    if (mounted) setState(() {});
+    await _loadCompanionData();
   }
 
-  /// 读取当前文件的导图主题配置
-  Future<void> _loadMindMapTheme() async {
-    final OutlineMindMapTheme theme =
-        await OutlineCompanionStore.instance.readMindMapTheme(widget.filePath);
-    _mindMapTheme = theme;
+  /// 读取并回填伴生数据（备注、关键词、关联与导图主题）
+  ///
+  /// 各字段保存在同一伴生文件中，一次读取后统一回填，避免重复读取解析；
+  /// 返回读取到的伴生数据供调用方复用。
+  Future<OutlineCompanionData> _loadCompanionData() async {
+    final OutlineCompanionData data =
+        await OutlineCompanionStore.instance.read(widget.filePath);
+    _applyCompanionData(data);
     if (mounted) setState(() {});
+    return data;
+  }
+
+  /// 将伴生数据回填到当前节点树
+  void _applyCompanionData(OutlineCompanionData data) {
+    // 备注与附加图片
+    for (final entry in data.notes.entries) {
+      final OutlineNode? node = _nodeByKey(entry.key);
+      if (node == null) continue;
+      node.note = entry.value.note;
+      node.imageFileName = entry.value.imageFileName;
+      node.imageWidth = entry.value.imageWidth;
+      node.table = entry.value.table;
+    }
+
+    // 关键词
+    if (widget.keywordService != null) {
+      for (final entry in data.keywords.entries) {
+        final OutlineNode? node = _nodeByKey(entry.key);
+        if (node == null) continue;
+        node.keywords = List<OutlineKeyword>.of(entry.value.keywords);
+      }
+      // 让书籍级索引与本次加载结果保持一致（如伴生文件被外部修改过）
+      _syncKeywordsToService();
+    }
+
+    // 关联目标与关联文本范围
+    _links
+      ..clear()
+      ..addAll(data.links);
+    for (final entry in data.linkNodes.entries) {
+      final OutlineNode? node = _nodeByKey(entry.key);
+      if (node == null) continue;
+
+      List<TextStyleRange> ranges = node.styleRanges;
+      for (final OutlineLinkRange linkRange in entry.value) {
+        if (linkRange.linkId.isEmpty) continue;
+
+        // 位置与记录文字一致时直接使用，否则按文字重新定位，
+        // 避免上次未及时落盘的编辑导致关联范围产生偏移
+        int start = linkRange.start;
+        int end = linkRange.end;
+        final String linkText = linkRange.text;
+        final bool sameText = linkText.isNotEmpty &&
+            start >= 0 &&
+            end <= node.text.length &&
+            end - start == linkText.length &&
+            node.text.substring(start, end) == linkText;
+        if (linkText.isNotEmpty && !sameText) {
+          // 同一段文字可能出现多次，取与记录位置最近的一处
+          int? bestIndex;
+          int bestDistance = 1 << 30;
+          int searchStart = 0;
+          while (searchStart < node.text.length) {
+            final int index = node.text.indexOf(linkText, searchStart);
+            if (index < 0) break;
+            final int distance = (index - start).abs();
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              bestIndex = index;
+            }
+            searchStart = index + linkText.length;
+          }
+          if (bestIndex == null) continue;
+          start = bestIndex;
+          end = bestIndex + linkText.length;
+        }
+        if (start >= end || end > node.text.length) continue;
+
+        ranges = TextStyleRangeUtils.applyToggle(
+          ranges,
+          start,
+          end,
+          (current) => current.copyWith(linkId: linkRange.linkId),
+          node.text.length,
+        );
+      }
+      node.styleRanges = ranges;
+      final controller = _controllers[node.id];
+      if (controller is RichTextEditingController) {
+        controller.styleRanges = ranges;
+      }
+    }
+
+    _mindMapTheme = data.mindMapTheme ?? OutlineMindMapTheme.defaults;
   }
 
   /// 更新导图主题配置并立即写入伴生文件
@@ -1785,23 +1865,6 @@ class OutlineEditorState extends State<OutlineEditor>
 
   // ================= 大纲关键词 =================
 
-  /// 从伴生文件读取关键词并回填到当前节点树
-  ///
-  /// 新文件按稳定节点 ID 对应，老文件仍按「层级索引路径」对应；
-  /// 已不存在的节点会被忽略。
-  Future<void> _loadKeywords() async {
-    final OutlineKeywordService? service = widget.keywordService;
-    if (service == null) return;
-    final Map<String, OutlineKeywordFileNode> nodes = await service.readSettingKeywords(widget.filePath);
-    for (final entry in nodes.entries) {
-      final OutlineNode? node = _nodeByKey(entry.key);
-      if (node == null) continue;
-      node.keywords = List<OutlineKeyword>.of(entry.value.keywords);
-    }
-    // 让书籍级索引与本次加载结果保持一致（如伴生文件被外部修改过）
-    _syncKeywordsToService();
-  }
-
   /// 将当前树中带关键词的节点写入伴生文件
   Future<void> _saveKeywords() async {
     final OutlineKeywordService? service = widget.keywordService;
@@ -1963,74 +2026,6 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 生成关联标识
   String _generateLinkId() => 'link_${DateTime.now().microsecondsSinceEpoch}';
-
-  /// 从伴生文件读取关联目标与关联文本范围并回填到当前节点树
-  ///
-  /// 新文件按稳定节点 ID 对应，老文件仍按「层级索引路径」对应；
-  /// 已不存在的节点会被忽略。
-  Future<void> _loadLinks() async {
-    final OutlineLinkFile file = await _linkService.read(widget.filePath);
-    _links
-      ..clear()
-      ..addAll(file.links);
-    if (file.nodes.isEmpty) return;
-
-    for (final entry in file.nodes.entries) {
-      final OutlineNode? node = _nodeByKey(entry.key);
-      if (node == null) continue;
-
-      List<TextStyleRange> ranges = node.styleRanges;
-      for (final OutlineLinkRange linkRange in entry.value) {
-        if (linkRange.linkId.isEmpty) continue;
-
-        // 位置与记录文字一致时直接使用，否则按文字重新定位，
-        // 避免上次未及时落盘的编辑导致关联范围产生偏移
-        int start = linkRange.start;
-        int end = linkRange.end;
-        final String linkText = linkRange.text;
-        final bool sameText = linkText.isNotEmpty &&
-            start >= 0 &&
-            end <= node.text.length &&
-            end - start == linkText.length &&
-            node.text.substring(start, end) == linkText;
-        if (linkText.isNotEmpty && !sameText) {
-          // 同一段文字可能出现多次，取与记录位置最近的一处
-          int? bestIndex;
-          int bestDistance = 1 << 30;
-          int searchStart = 0;
-          while (searchStart < node.text.length) {
-            final int index = node.text.indexOf(linkText, searchStart);
-            if (index < 0) break;
-            final int distance = (index - start).abs();
-            if (distance < bestDistance) {
-              bestDistance = distance;
-              bestIndex = index;
-            }
-            searchStart = index + linkText.length;
-          }
-          if (bestIndex == null) continue;
-          start = bestIndex;
-          end = bestIndex + linkText.length;
-        }
-        if (start >= end || end > node.text.length) continue;
-
-        ranges = TextStyleRangeUtils.applyToggle(
-          ranges,
-          start,
-          end,
-          (current) => current.copyWith(linkId: linkRange.linkId),
-          node.text.length,
-        );
-      }
-      node.styleRanges = ranges;
-      final controller = _controllers[node.id];
-      if (controller is RichTextEditingController) {
-        controller.styleRanges = ranges;
-      }
-    }
-
-    if (mounted) setState(() {});
-  }
 
   /// 将当前树中的关联目标与关联文本范围写入伴生文件
   ///
@@ -2364,26 +2359,6 @@ class OutlineEditorState extends State<OutlineEditor>
   }
 
   // ================= 节点备注、图片与表格 =================
-
-  /// 从伴生文件读取备注、图片与表格并回填到当前节点树
-  ///
-  /// 新文件按稳定节点 ID 对应，老文件仍按「层级索引路径」对应；
-  /// 已不存在的节点会被忽略。
-  Future<void> _loadNotes() async {
-    final OutlineNoteFile file = await _noteService.read(widget.filePath);
-    if (file.nodes.isEmpty) return;
-
-    for (final entry in file.nodes.entries) {
-      final OutlineNode? node = _nodeByKey(entry.key);
-      if (node == null) continue;
-      node.note = entry.value.note;
-      node.imageFileName = entry.value.imageFileName;
-      node.imageWidth = entry.value.imageWidth;
-      node.table = entry.value.table;
-    }
-
-    if (mounted) setState(() {});
-  }
 
   /// 将当前树中的备注、图片与表格写入伴生文件
   Future<void> _saveNotes() async {

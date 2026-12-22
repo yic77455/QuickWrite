@@ -1176,6 +1176,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (existingIndex != -1) {
       // 目标文件已打开，直接切换标签页
       _currentTabIndex = existingIndex;
+      // 先通知切换以挂载编辑器，再等待会话恢复的标签页载入内容
+      notifyListeners();
+      await _awaitTabContentLoaded(_openedTabs[existingIndex]);
     } else {
       // 查找搜索结果对应的章节或设定项/笔记；目标已不存在时不跳转
       final EditorTab? tab;
@@ -1233,6 +1236,34 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     } on TimeoutException {
       _contentLoadWaiters.remove(tab.id);
     }
+  }
+
+  /// 等待已打开的标签页内容加载完成
+  ///
+  /// 内容已就绪时立即返回，未就绪时等待载入完成信号，超时兜底
+  Future<void> _awaitTabContentLoaded(EditorTab tab) async {
+    if (_isTabContentReady(tab)) return;
+    final completer = Completer<void>();
+    _contentLoadWaiters[tab.id] = completer;
+    try {
+      await completer.future.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      _contentLoadWaiters.remove(tab.id);
+    }
+  }
+
+  /// 标签页内容是否已载入结束
+  bool _isTabContentReady(EditorTab tab) {
+    if (tab.isContentLoading) return false;
+    if (tab.type == EditorTabType.settingGraph) {
+      final state = tab.editorKey.currentState;
+      return state is SettingGraphEditorState && state.isLoadCompleted;
+    }
+    if (tab.usesOutlineEditor) {
+      final state = tab.editorKey.currentState;
+      return state is OutlineEditorState && state.isContentLoaded;
+    }
+    return tab.textController != null;
   }
 
   /// 在已打开的标签页中定位搜索匹配行
@@ -1461,6 +1492,8 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
+      notifyListeners();
+      await _awaitTabContentLoaded(_openedTabs[existingIndex]);
     } else {
       // 目标章节已被删除时不跳转
       final chapter = _chapters
@@ -1527,8 +1560,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
       notifyListeners();
+      final EditorTab tab = _openedTabs[existingIndex];
+      await _awaitTabContentLoaded(tab);
+      if (!_openedTabs.contains(tab)) return;
       _revealOutlineNodeWhenReady(
-        _openedTabs[existingIndex],
+        tab,
         _outlineNodeKey(entry.nodeId, entry.nodePath),
         10,
       );
@@ -1720,9 +1756,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     if (existingIndex != -1) {
       _currentTabIndex = existingIndex;
       notifyListeners();
+      final EditorTab tab = _openedTabs[existingIndex];
+      await _awaitTabContentLoaded(tab);
+      if (!_openedTabs.contains(tab)) return false;
       final completer = Completer<bool>();
       _revealOutlineNodeWhenReady(
-        _openedTabs[existingIndex],
+        tab,
         _outlineNodeKey(target.nodeId, target.nodePath),
         10,
         fallbackText: target.anchorText,
@@ -1782,7 +1821,6 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           .firstOrNull;
       if (item == null) return false;
 
-      // 图谱没有内容加载信号，直接打开标签页后逐帧等待编辑器就绪
       openTab(
         EditorTab(
           id: item.uuid,
@@ -1799,6 +1837,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         .where((t) => t.id == target.targetUuid)
         .firstOrNull;
     if (tab == null || tab.type != EditorTabType.settingGraph) return false;
+
+    await _awaitTabContentLoaded(tab);
+    if (!_openedTabs.contains(tab)) return false;
 
     final completer = Completer<bool>();
     _revealGraphNodeWhenReady(
@@ -1880,6 +1921,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         .where((t) => t.id == target.targetUuid)
         .firstOrNull;
     if (tab == null) return false;
+
+    await _awaitTabContentLoaded(tab);
+    if (!_openedTabs.contains(tab)) return false;
 
     final completer = Completer<bool>();
     _revealChapterParagraphWhenReady(tab, target, 30, (result) {

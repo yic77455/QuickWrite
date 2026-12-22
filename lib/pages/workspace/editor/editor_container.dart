@@ -63,6 +63,11 @@ class _EditorContainerState extends State<EditorContainer> {
   /// 已弹出过冲突处理弹窗的笔记标签页集合
   final Set<String> _promptedNoteConflictTabIds = {};
 
+  /// 已激活过的标签页标识
+  ///
+  /// 会话恢复的非当前标签页在首次切换前不挂载编辑器
+  final Set<String> _activatedTabIds = {};
+
   @override
   void dispose() {
     _loadingIndicatorTimer?.cancel();
@@ -571,6 +576,9 @@ class _EditorContainerState extends State<EditorContainer> {
   Widget _buildEditorContent(BuildContext context, WorkspaceProvider provider) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    final currentTab = provider.currentTab;
+    if (currentTab != null) _activatedTabIds.add(currentTab.id);
+
     // 用 ColoredBox 包裹整个编辑器区域，确保内容为空时不会露出灰色底层
     // 底色与编辑器背景设置保持一致，避免空内容状态下出现异色
     return ColoredBox(
@@ -580,6 +588,12 @@ class _EditorContainerState extends State<EditorContainer> {
         children: provider.openedTabs.asMap().entries.map((entry) {
         final index = entry.key;
         final tab = entry.value;
+
+        // 尚未激活过的标签页暂不挂载编辑器
+        if (index != provider.currentTabIndex &&
+            !_activatedTabIds.contains(tab.id)) {
+          return const SizedBox.shrink();
+        }
 
         // 设定图谱标签页使用独立的图谱编辑器
         if (tab.type == EditorTabType.settingGraph) {
