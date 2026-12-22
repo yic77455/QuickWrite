@@ -298,15 +298,20 @@ class _MetaChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Widget label = Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: context.bodySmall?.copyWith(color: color),
+    );
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          text,
-          style: context.bodySmall?.copyWith(color: color),
-        ),
+        // 移动端按可用宽度约束文本，超长时省略
+        if (PlatformCapabilities.isMobile) Flexible(child: label) else label,
       ],
     );
   }
