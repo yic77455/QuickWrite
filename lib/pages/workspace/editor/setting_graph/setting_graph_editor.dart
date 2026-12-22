@@ -18,6 +18,7 @@ import 'package:quick_write/core/services/cache_services/custom_color_cache_serv
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
+import 'package:quick_write/core/services/workspace/setting_image_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
@@ -100,6 +101,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 最近一次保存失败的原因
   String? _saveError;
+
+  /// 本次会话中出现过的图片文件名，保存时据此清理已不再引用的图片
+  final Set<String> _trackedImageFileNames = {};
 
   /// 载入图谱期间抑制「已修改」标记
   bool _suppressDirty = true;
@@ -446,10 +450,52 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (success) {
       _saveError = null;
       _controller.project.markSaved();
+      await _cleanupImages();
     } else {
       _saveError = SettingGraphStore.instance.lastWriteError ?? '文件写入失败';
     }
     return success;
+  }
+
+  /// 清理保存后不再被引用、且无需撤销恢复的图片文件
+  Future<void> _cleanupImages() async {
+    if (_trackedImageFileNames.isEmpty) return;
+    final Set<String> referenced = _referencedImageFileNames(_controller.graph);
+    _trackedImageFileNames.addAll(referenced);
+    final Set<String> unresolved = _trackedImageFileNames.difference(referenced);
+    if (unresolved.isEmpty) return;
+
+    final Set<String> retained = _retainedImageFileNames();
+    final List<String> candidates = [
+      for (final String name in unresolved)
+        if (!retained.contains(name)) name,
+    ];
+    if (candidates.isEmpty) return;
+
+    _trackedImageFileNames.removeAll(candidates);
+    await SettingImageService.instance.deleteImages(
+      settingItemFilePath: widget.filePath,
+      imageFileNames: candidates,
+    );
+  }
+
+  /// 收集图谱中节点引用的图片文件名
+  Set<String> _referencedImageFileNames(NodeGraph graph) {
+    final Set<String> result = {};
+    for (final GraphNode node in graph.nodes.values) {
+      final String name = settingGraphNodeImageFileName(node);
+      if (name.isNotEmpty) result.add(name);
+    }
+    return result;
+  }
+
+  /// 收集撤销/重做历史快照中引用的图片文件名
+  Set<String> _retainedImageFileNames() {
+    final Set<String> result = {};
+    for (final NodeGraph snapshot in _controller.history.snapshots) {
+      result.addAll(_referencedImageFileNames(snapshot));
+    }
+    return result;
   }
 
   /// 重新从磁盘载入图谱（放弃本地修改，用于多窗口冲突处理）
@@ -490,6 +536,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       _suppressDirty = true;
       _controller.project.open(prepared);
       _suppressDirty = false;
+      _trackedImageFileNames
+        ..clear()
+        ..addAll(_referencedImageFileNames(prepared.graph));
       _lastContentRevision = _controller.revision;
       _notifyNodeCount();
       unawaited(_refreshSourcePreviews());
@@ -559,6 +608,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void _handleGraphChanged() {
     _syncSelectionState();
     _notifyNodeCount();
+    _trackedImageFileNames.addAll(_referencedImageFileNames(_controller.graph));
     // 折叠过渡逐帧改写高度，结束后再统一通知内容变化
     if (_collapseAnimation.isAnimating) return;
     // 相机平移、缩放与选中态变化不改变修订号，不属于内容变化；
@@ -2151,6 +2201,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       final String extension = p.extension(sourcePath);
       final String fileName = 'graph_${const Uuid().v4()}$extension';
       await File(sourcePath).copy(p.join(imageDir, fileName));
+      _trackedImageFileNames.add(fileName);
       if (!mounted) return;
 
       _addNode(

@@ -23,6 +23,7 @@ import 'package:quick_write/core/services/tray_service.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/services/cache_services/name_gen_cache_service.dart';
 import 'package:quick_write/core/services/workspace/sensitive_word_service.dart';
+import 'package:quick_write/core/services/workspace/setting_image_service.dart';
 import 'package:quick_write/core/services/window_service.dart';
 import 'package:quick_write/core/services/cache_services/window_cache_service.dart';
 import 'package:quick_write/core/router/router.dart';
@@ -32,6 +33,9 @@ import 'package:quick_write/pages/home/cloud_sync/widgets/sync_risk_dialog.dart'
 import 'package:quick_write/shared/widgets/qw_snackbar.dart';
 
 void main(List<String> args) async {
+  // 启动后的图片清理只处理此时间之前修改的文件
+  final DateTime launchTime = DateTime.now();
+
   // 必须确保 Flutter 绑定初始化完成，在 main() 函数中，如果需要在 runApp() 之前调用任何异步方法或原生插件，就必须先调用ensureInitialized()这个方法
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -160,6 +164,9 @@ void main(List<String> args) async {
   BackupService.instance.cleanupExpiredBackups();
   runApp(const MyWriterApp());
 
+  // 后台清理未被引用的设定图片（不阻塞首帧渲染）
+  _cleanupUnusedSettingImagesOnStartup(launchTime);
+
   // 启动时按设置自动打开上一次编辑的作品（不阻塞首帧渲染）
   _autoOpenLastEditedWorkOnStartup();
 
@@ -193,6 +200,15 @@ Future<void> _openWorkspaceForSmokeTest() async {
   } catch (e) {
     debugPrint('冒烟测试打开工作台失败: $e');
   }
+}
+
+/// 启动后在后台清理未被引用的设定图片
+///
+/// 等首帧渲染与启动同步结束后执行。
+Future<void> _cleanupUnusedSettingImagesOnStartup(DateTime launchTime) async {
+  await WidgetsBinding.instance.endOfFrame;
+  await CloudSyncService.instance.awaitStartupSync();
+  await SettingImageService.instance.cleanupUnusedImages(before: launchTime);
 }
 
 /// 启动时按设置自动打开上一次编辑的作品

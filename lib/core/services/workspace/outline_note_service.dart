@@ -102,30 +102,6 @@ class OutlineNoteService {
     }
   }
 
-  /// 删除设定项 image 目录下的图片文件
-  ///
-  /// 文件不存在时直接视为成功，避免残留引用阻塞删除操作。
-  Future<void> deleteImage({
-    required String? settingItemFilePath,
-    required String imageFileName,
-  }) async {
-    final String? imagePath = BookFolderService.settingImageFilePath(
-      settingItemFilePath,
-      imageFileName,
-    );
-    if (imagePath == null) return;
-
-    try {
-      final File file = File(imagePath);
-      if (!await file.exists()) return;
-      await file.delete();
-      // 图片文件参与云同步，删除后安排一次同步
-      CloudSyncService.instance.notifyLocalChange();
-    } catch (e) {
-      debugPrint('删除备注图片失败: $e');
-    }
-  }
-
   /// 获取图片文件的扩展名（含点号）
   ///
   /// 仅保留常见图片格式，无法识别时统一按 PNG 处理，

@@ -23,6 +23,12 @@ class NodeEditorHistory {
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
 
+  /// 撤销与重做栈中的历史图谱快照
+  Iterable<NodeGraph> get snapshots sync* {
+    yield* _undoStack;
+    yield* _redoStack;
+  }
+
   /// 历史跳转后的回调，供宿主定位变动节点并同步自身状态
   void Function(NodeGraph before, NodeGraph after)? onJump;
 

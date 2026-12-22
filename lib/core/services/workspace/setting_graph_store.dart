@@ -131,9 +131,7 @@ class SettingGraphStore {
       if (decoded is! Map || decoded['nodes'] is! List) return names;
       for (final Object? node in decoded['nodes'] as List) {
         if (node is! Map) continue;
-        final Object? data = node['data'];
-        if (data is! Map) continue;
-        final Object? name = data['imageFileName'];
+        final Object? name = _nodeFields(node)['imageFileName'];
         if (name is String && name.isNotEmpty) names.add(name);
       }
     } catch (_) {

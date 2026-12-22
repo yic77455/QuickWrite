@@ -21,6 +21,7 @@ import 'package:quick_write/core/services/workspace/outline_companion_store.dart
 import 'package:quick_write/core/services/workspace/outline_keyword_service.dart';
 import 'package:quick_write/core/services/workspace/outline_link_service.dart';
 import 'package:quick_write/core/services/workspace/outline_note_service.dart';
+import 'package:quick_write/core/services/workspace/setting_image_service.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/providers/window_provider.dart';
 import 'package:quick_write/core/utils/batch_selection_controller.dart';
@@ -2614,31 +2615,46 @@ class OutlineEditorState extends State<OutlineEditor>
     _notifyContentChanged();
   }
 
+  /// 记录节点及其子孙节点引用的图片，待伴生数据保存后统一清理
+  void _discardImagesOfNode(OutlineNode node) {
+    if (node.imageFileName.isNotEmpty) {
+      _discardedImageFileNames.add(node.imageFileName);
+    }
+    for (final child in node.children) {
+      _discardImagesOfNode(child);
+    }
+  }
+
   /// 清理不再被引用的图片文件
   ///
   /// 撤销/重做快照引用的文件先保留，避免恢复后图片丢失。
   Future<void> _cleanupImages() async {
-    if (_discardedImageFileNames.isEmpty && _importedImageFileNames.isEmpty) return;
-
-    final Set<String> referenced = _collectReferencedImageFileNames();
-    final Set<String> retained = _undoManager.retainedImageFileNames;
     final Set<String> tracked = {
       ..._discardedImageFileNames,
       ..._importedImageFileNames,
+      ..._deferredImageFileNames,
     };
-    final Set<String> candidates = {
-      ...tracked,
-    }..removeWhere((name) => referenced.contains(name) || retained.contains(name));
-    _deferredImageFileNames.addAll(tracked.where((name) => !candidates.contains(name)));
-    _discardedImageFileNames.removeAll(candidates);
-    _importedImageFileNames.removeAll(candidates);
+    if (tracked.isEmpty) return;
 
-    for (final fileName in candidates) {
-      await _noteService.deleteImage(
-        settingItemFilePath: widget.filePath,
-        imageFileName: fileName,
-      );
+    final Set<String> referenced = _collectReferencedImageFileNames();
+    final Set<String> retained = _undoManager.retainedImageFileNames;
+    _discardedImageFileNames.clear();
+    _importedImageFileNames.clear();
+    _deferredImageFileNames.clear();
+
+    final List<String> candidates = [];
+    for (final String fileName in tracked) {
+      if (referenced.contains(fileName)) continue;
+      if (retained.contains(fileName)) {
+        _deferredImageFileNames.add(fileName);
+        continue;
+      }
+      candidates.add(fileName);
     }
+    await SettingImageService.instance.deleteImages(
+      settingItemFilePath: widget.filePath,
+      imageFileNames: candidates,
+    );
   }
 
   /// 收集当前树仍被引用的图片文件名
@@ -2656,18 +2672,16 @@ class OutlineEditorState extends State<OutlineEditor>
     return result;
   }
 
-  /// 关闭时清理仍未落盘或已不被引用、且无需撤销恢复的图片
+  /// 关闭时清理尚未落盘的新图片与仅用于撤销恢复的图片
   void _cleanupUnsavedImages() {
-    if (_importedImageFileNames.isEmpty && _deferredImageFileNames.isEmpty) return;
-    final Set<String> referenced = _collectReferencedImageFileNames();
     final Set<String> candidates = {
       ..._importedImageFileNames,
       ..._deferredImageFileNames,
-    }..removeWhere(referenced.contains);
-    for (final fileName in candidates) {
-      unawaited(_noteService.deleteImage(
+    };
+    if (candidates.isNotEmpty) {
+      unawaited(SettingImageService.instance.deleteImages(
         settingItemFilePath: widget.filePath,
-        imageFileName: fileName,
+        imageFileNames: candidates,
       ));
     }
     _importedImageFileNames.clear();
@@ -2988,12 +3002,22 @@ class OutlineEditorState extends State<OutlineEditor>
         !noteChanged &&
         _isMindMapTopicOnlyChange(snapshot);
 
+    final Set<String> imagesBefore = _collectReferencedImageFileNames();
+
     // 深拷贝快照中的树，避免后续修改污染原快照
     // （applyUndoSnapshot 后，_roots 会持有节点引用，onChanged 等回调会直接修改节点，
     //   若不深拷贝，这些修改会污染撤销栈中已保存的快照，导致循环撤销时状态错乱）
     _roots
       ..clear()
       ..addAll(snapshot.roots.map((r) => r.clone()));
+
+    // 撤销/重做移除了节点图片时纳入待清理，保存后按引用情况处理
+    final Set<String> imagesAfter = _collectReferencedImageFileNames();
+    for (final String fileName in imagesBefore) {
+      if (!imagesAfter.contains(fileName)) {
+        _discardedImageFileNames.add(fileName);
+      }
+    }
 
     // 同步控制器/焦点节点/全局键与新的树结构
     _syncResourcesWithTree();
@@ -3921,6 +3945,8 @@ class OutlineEditorState extends State<OutlineEditor>
       return;
     }
 
+    _discardImagesOfNode(nodeToDelete);
+
     // 开启批量操作，在操作完成后记录撤销项
     _undoManager.beginBatch();
 
@@ -4073,6 +4099,9 @@ class OutlineEditorState extends State<OutlineEditor>
     previousNode.text = mergedText;
 
     // 删除当前节点，子节点提升到当前位置
+    if (currentNode.imageFileName.isNotEmpty) {
+      _discardedImageFileNames.add(currentNode.imageFileName);
+    }
     siblings.removeAt(currentLocation.index);
     for (int i = 0; i < currentNode.children.length; i++) {
       siblings.insert(currentLocation.index + i, currentNode.children[i]);
@@ -6969,10 +6998,13 @@ class OutlineEditorState extends State<OutlineEditor>
 
     final firstSelectedIndex = flatList.indexOf(selectedFlatNodes.first);
 
-    // 收集所有需要删除的节点ID（包括选中节点的子节点）
+    // 收集所有需要删除的节点 ID（包括选中节点的子节点）与其引用的图片
     final idsToDelete = <String>{};
     void collectIds(OutlineNode node) {
       idsToDelete.add(node.id);
+      if (node.imageFileName.isNotEmpty) {
+        _discardedImageFileNames.add(node.imageFileName);
+      }
       for (final child in node.children) {
         collectIds(child);
       }
@@ -7082,10 +7114,13 @@ class OutlineEditorState extends State<OutlineEditor>
     final siblings = firstLocation.parent?.children ?? _roots;
     var insertIndex = firstLocation.index;
 
-    // 删除所有选中节点（连同子节点）
+    // 删除所有选中节点（连同子节点）并记录其引用的图片
     final idsToDelete = <String>{};
     void collectIds(OutlineNode node) {
       idsToDelete.add(node.id);
+      if (node.imageFileName.isNotEmpty) {
+        _discardedImageFileNames.add(node.imageFileName);
+      }
       for (final child in node.children) {
         collectIds(child);
       }
