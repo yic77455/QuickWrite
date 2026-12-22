@@ -835,6 +835,11 @@ class _MenuOverlayState extends State<_MenuOverlay>
   /// 子菜单选中状态的 ValueNotifier（用于更新子菜单而不重建 Overlay）
   ValueNotifier<int>? _submenuSelectedIndexNotifier;
 
+  /// 三级及以下子菜单的键盘导航栈
+  final _SubMenuNavigator _subMenuNavigator = _SubMenuNavigator();
+
+  /// 二级子菜单 State，用于键盘展开三级
+  final GlobalKey<_SubMenuOverlayState> _submenuOverlayKey = GlobalKey<_SubMenuOverlayState>();
 
   /// 获取当前菜单中可选择的项（排除分隔线）
   List<int> get _selectableIndices {
@@ -924,6 +929,9 @@ class _MenuOverlayState extends State<_MenuOverlay>
       widget.onDismiss();
       return;
     }
+
+    // 三级及以下子菜单激活时，交给最深的激活层处理
+    if (_subMenuNavigator.isActive && _subMenuNavigator.handleKey(key)) return;
 
     // 如果子菜单已打开，优先处理子菜单的导航
     if (_openedSubmenuIndex != -1) {
@@ -1038,9 +1046,8 @@ class _MenuOverlayState extends State<_MenuOverlay>
         break;
 
       case LogicalKeyboardKey.arrowRight:
-        // 右箭头：如果子菜单项有自己的子菜单，打开它
-        // 目前暂不支持嵌套子菜单，但保留扩展空间
-        // 如果需要支持，可以递归处理
+        // 右箭头：打开二级子菜单项的嵌套子菜单
+        _submenuOverlayKey.currentState?.openSelectedChildByKeyboard();
         break;
 
       case LogicalKeyboardKey.enter:
@@ -1114,6 +1121,7 @@ class _MenuOverlayState extends State<_MenuOverlay>
 
     _submenuEntry = OverlayEntry(
       builder: (context) => _SubMenuOverlay(
+        key: _submenuOverlayKey,
         position: Offset(_submenuParentRect!.right - 1, _submenuParentRect!.top),
         parentItemWidth: _submenuParentRect!.width,
         menuItems: item.children!,
@@ -1128,6 +1136,8 @@ class _MenuOverlayState extends State<_MenuOverlay>
         onMouseExit: _onSubmenuExit,
         // 鼠标移动回调（退出键盘模式）
         onPointerHover: _onPointerHover,
+        // 键盘导航栈，供三级及以下子菜单接管键盘
+        navigator: _subMenuNavigator,
         // 鼠标悬停到子菜单项时的回调
         onItemHover: (index) {
           if (!mounted) return;
@@ -1790,6 +1800,25 @@ class _MenuItemState extends State<_MenuItem> {
   }
 }
 
+/// 子菜单键盘导航栈，记录当前激活的层级
+class _SubMenuNavigator {
+  final List<_SubMenuOverlayState> _levels = [];
+
+  void push(_SubMenuOverlayState level) => _levels.add(level);
+
+  void pop(_SubMenuOverlayState level) {
+    final index = _levels.lastIndexOf(level);
+    if (index >= 0) _levels.removeRange(index, _levels.length);
+  }
+
+  _SubMenuOverlayState? get active => _levels.isEmpty ? null : _levels.last;
+
+  bool get isActive => _levels.isNotEmpty;
+
+  /// 把键盘事件交给最深的激活层处理
+  bool handleKey(LogicalKeyboardKey key) => active?.handleKey(key) ?? false;
+}
+
 /// 子菜单 Overlay 内容
 ///
 /// 包含位置定位、鼠标悬停检测与逐级嵌套的子菜单
@@ -1824,7 +1853,20 @@ class _SubMenuOverlay extends StatefulWidget {
   /// 鼠标悬停移动回调（用于退出键盘模式）
   final void Function(PointerEvent event)? onPointerHover;
 
+  /// 键盘导航栈；嵌套层通过它接管键盘事件
+  final _SubMenuNavigator? navigator;
+
+  /// 是否为嵌套层（三级及以下），决定进入/退出导航栈
+  final bool isNested;
+
+  /// 键盘左箭头关闭当前嵌套层时通知父级
+  final VoidCallback? onCloseRequest;
+
+  /// 初始选中索引（键盘打开时选中第一项）
+  final int initialSelectedIndex;
+
   const _SubMenuOverlay({
+    super.key,
     required this.position,
     required this.parentItemWidth,
     required this.menuItems,
@@ -1838,6 +1880,10 @@ class _SubMenuOverlay extends StatefulWidget {
     this.menuPadding,
     this.onItemHover,
     this.onPointerHover,
+    this.navigator,
+    this.isNested = false,
+    this.onCloseRequest,
+    this.initialSelectedIndex = -1,
   });
 
   @override
@@ -1857,8 +1903,9 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
   /// 下一级子菜单
   OverlayEntry? _childEntry;
   int? _childIndex;
-  Timer? _closeChildTimer;
-  bool _isMouseInChild = false;
+
+  /// 菜单项位置，供键盘展开下一级时定位
+  final Map<int, Rect> _itemRects = {};
 
   ValueNotifier<int> get _selectedNotifier =>
       widget.selectedIndexNotifier ?? _ownedNotifier!;
@@ -1868,13 +1915,14 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
     super.initState();
     _menuPosition = widget.position;
     if (widget.selectedIndexNotifier == null) {
-      _ownedNotifier = ValueNotifier<int>(-1);
+      _ownedNotifier = ValueNotifier<int>(widget.initialSelectedIndex);
     }
+    if (widget.isNested) widget.navigator?.push(this);
   }
 
   @override
   void dispose() {
-    _closeChildTimer?.cancel();
+    if (widget.isNested) widget.navigator?.pop(this);
     _removeChildEntry();
     _ownedNotifier?.dispose();
     super.dispose();
@@ -1884,51 +1932,81 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
     _childEntry?.remove();
     _childEntry = null;
     _childIndex = null;
-    _isMouseInChild = false;
   }
 
-  void _closeChildSubmenu() {
-    _closeChildTimer?.cancel();
-    _closeChildTimer = null;
-    _removeChildEntry();
+  /// 键盘导航：处理按键，返回是否已消费
+  bool handleKey(LogicalKeyboardKey key) {
+    final items = widget.menuItems;
+    final selectable = <int>[];
+    for (var i = 0; i < items.length; i++) {
+      if (!items[i].isDivider) selectable.add(i);
+    }
+    if (selectable.isEmpty) return false;
+
+    final current = selectable.indexOf(_selectedNotifier.value);
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+        _selectedNotifier.value =
+            current <= 0 ? selectable.last : selectable[current - 1];
+        return true;
+      case LogicalKeyboardKey.arrowDown:
+        _selectedNotifier.value = current < 0 || current >= selectable.length - 1
+            ? selectable.first
+            : selectable[current + 1];
+        return true;
+      case LogicalKeyboardKey.arrowRight:
+        openSelectedChildByKeyboard();
+        return true;
+      case LogicalKeyboardKey.arrowLeft:
+        widget.onCloseRequest?.call();
+        return true;
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.space:
+        final index = _selectedNotifier.value;
+        if (index >= 0 && index < items.length) {
+          final item = items[index];
+          if (item.hasChildren) {
+            openSelectedChildByKeyboard();
+          } else if (item.onTap != null) {
+            widget.onDismiss();
+            item.onTap!.call();
+          }
+        }
+        return true;
+    }
+    return false;
   }
 
-  void _scheduleCloseChildSubmenu() {
-    if (_isMouseInChild) return;
-    _closeChildTimer?.cancel();
-    _closeChildTimer = Timer(const Duration(milliseconds: 150), () {
-      if (!mounted) return;
-      if (!_isMouseInChild) _closeChildSubmenu();
-    });
+  /// 键盘打开当前选中项的子菜单（供二级键盘导航调用）
+  void openSelectedChildByKeyboard() {
+    final index = _selectedNotifier.value;
+    if (index < 0) return;
+    final rect = _itemRects[index];
+    if (rect != null) _openChildSubmenu(index, rect, fromKeyboard: true);
   }
 
   /// 鼠标进入更深层子菜单时，通知祖先菜单保持展开
-  void _handleChildMouseEnter() {
-    _isMouseInChild = true;
-    _closeChildTimer?.cancel();
-    _closeChildTimer = null;
-    widget.onMouseEnter();
-  }
+  void _handleChildMouseEnter() => widget.onMouseEnter();
 
-  /// 鼠标离开更深层子菜单时，通知祖先菜单并安排关闭计时
-  void _handleChildMouseExit() {
-    _isMouseInChild = false;
-    widget.onMouseExit();
-    _scheduleCloseChildSubmenu();
-  }
+  /// 鼠标离开更深层子菜单时，通知祖先菜单
+  void _handleChildMouseExit() => widget.onMouseExit();
 
-  void _openChildSubmenu(int index, Rect itemRect) {
+  void _openChildSubmenu(int index, Rect itemRect, {bool fromKeyboard = false}) {
     final item = widget.menuItems[index];
     if (!item.hasChildren) return;
     if (_childEntry != null && _childIndex == index) return;
 
     _removeChildEntry();
     _childIndex = index;
+    final children = item.children!;
+    final firstSelectable = fromKeyboard
+        ? (children.indexWhere((child) => !child.isDivider))
+        : -1;
     final entry = OverlayEntry(
       builder: (context) => _SubMenuOverlay(
         position: Offset(itemRect.right - 1, itemRect.top),
         parentItemWidth: itemRect.width,
-        menuItems: item.children!,
+        menuItems: children,
         onDismiss: widget.onDismiss,
         onMouseEnter: _handleChildMouseEnter,
         onMouseExit: _handleChildMouseExit,
@@ -1937,6 +2015,10 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
         itemPadding: widget.itemPadding,
         menuPadding: widget.menuPadding,
         onPointerHover: widget.onPointerHover,
+        navigator: widget.navigator,
+        isNested: true,
+        onCloseRequest: _removeChildEntry,
+        initialSelectedIndex: firstSelectable,
       ),
     );
     _childEntry = entry;
@@ -1944,19 +2026,18 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
   }
 
   void _onItemHover(int index, Rect itemRect) {
+    _itemRects[index] = itemRect;
     if (widget.onItemHover != null) {
       widget.onItemHover!(index);
     } else if (_selectedNotifier.value != index) {
       _selectedNotifier.value = index;
     }
-    _closeChildTimer?.cancel();
-    _closeChildTimer = null;
 
     final item = widget.menuItems[index];
     if (item.hasChildren && item.enabled) {
       _openChildSubmenu(index, itemRect);
     } else {
-      _closeChildSubmenu();
+      _removeChildEntry();
     }
   }
 
@@ -1964,7 +2045,7 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
     final item = widget.menuItems[index];
     if (!item.hasChildren) return;
     if (_childEntry != null && _childIndex == index) {
-      _closeChildSubmenu();
+      _removeChildEntry();
     } else {
       _openChildSubmenu(index, itemRect);
     }
@@ -2011,15 +2092,8 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
           behavior: HitTestBehavior.translucent,
           onPointerHover: widget.onPointerHover,
           child: MouseRegion(
-            onEnter: (_) {
-              _closeChildTimer?.cancel();
-              _closeChildTimer = null;
-              widget.onMouseEnter();
-            },
-            onExit: (_) {
-              widget.onMouseExit();
-              _scheduleCloseChildSubmenu();
-            },
+            onEnter: (_) => widget.onMouseEnter(),
+            onExit: (_) => widget.onMouseExit(),
             child: _SubMenuBody(
               menuItems: widget.menuItems,
               onDismiss: widget.onDismiss,
@@ -2033,6 +2107,7 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
               // 鼠标悬停与点按回调
               onItemHover: _onItemHover,
               onItemActivate: _onItemActivate,
+              onPositionReport: (index, rect) => _itemRects[index] = rect,
             ),
           ),
         ),
@@ -2070,6 +2145,9 @@ class _SubMenuBody extends StatelessWidget {
   /// 点按带子菜单的项时的回调
   final void Function(int index, Rect itemRect)? onItemActivate;
 
+  /// 菜单项位置上报回调
+  final void Function(int index, Rect itemRect)? onPositionReport;
+
   const _SubMenuBody({
     required this.menuItems,
     required this.onDismiss,
@@ -2081,6 +2159,7 @@ class _SubMenuBody extends StatelessWidget {
     this.menuPadding,
     this.onItemHover,
     this.onItemActivate,
+    this.onPositionReport,
   });
 
   @override
@@ -2128,6 +2207,7 @@ class _SubMenuBody extends StatelessWidget {
                   // 鼠标悬停与点按回调
                   onHover: onItemHover,
                   onActivate: onItemActivate,
+                  onPositionReport: onPositionReport,
                 );
               }),
             ),
@@ -2149,6 +2229,9 @@ class _SubMenuItem extends StatefulWidget {
   /// 点按带子菜单的项时的回调
   final void Function(int index, Rect itemRect)? onActivate;
 
+  /// 布局完成后上报位置，供键盘展开下一级使用
+  final void Function(int index, Rect itemRect)? onPositionReport;
+
   /// 是否显示菜单项图标
   final bool showIcons;
 
@@ -2168,6 +2251,7 @@ class _SubMenuItem extends StatefulWidget {
     this.itemPadding,
     this.onHover,
     this.onActivate,
+    this.onPositionReport,
   });
 
   @override
@@ -2184,6 +2268,19 @@ class _SubMenuItemState extends State<_SubMenuItem> {
         _itemKey.currentContext?.findRenderObject() as RenderBox?;
     if (itemBox == null) return null;
     return itemBox.localToGlobal(Offset.zero) & itemBox.size;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportPosition());
+  }
+
+  /// 上报位置供键盘导航定位下一级子菜单
+  void _reportPosition() {
+    if (!mounted) return;
+    final rect = _itemRect();
+    if (rect != null) widget.onPositionReport?.call(widget.index, rect);
   }
 
   @override
