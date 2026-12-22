@@ -1197,8 +1197,12 @@ class _SettingPanelState extends State<SettingPanel>
     required String currentGroupUuid,
     required bool Function(SettingGroupModel group) canSelect,
     required void Function(String targetUuid) onMove,
+    bool alignWithCheck = true,
   }) {
     final disabledColor = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.38);
+    // 无 check 项时去掉占位，避免文字多余缩进
+    final Widget leadingSpace = alignWithCheck ? const SizedBox(width: 24) : const SizedBox.shrink();
+    final Widget trailingSpace = alignWithCheck ? const SizedBox(width: 24) : const SizedBox.shrink();
 
     ContextMenuItem buildCheckedItem(String label) {
       return ContextMenuItem(
@@ -1217,12 +1221,12 @@ class _SettingPanelState extends State<SettingPanel>
       return ContextMenuItem(
         label: Row(
           children: [
-            const SizedBox(width: 24),
+            leadingSpace,
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 240),
               child: Text(label, overflow: TextOverflow.ellipsis),
             ),
-            const SizedBox(width: 24),
+            trailingSpace,
           ],
         ),
         onTap: onTap,
@@ -1247,12 +1251,12 @@ class _SettingPanelState extends State<SettingPanel>
         result.add(ContextMenuItem(
           label: Row(
             children: [
-              const SizedBox(width: 24),
+              leadingSpace,
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 240),
                 child: Text(group.name, overflow: TextOverflow.ellipsis),
               ),
-              const SizedBox(width: 24),
+              trailingSpace,
             ],
           ),
           children: [
@@ -1858,23 +1862,19 @@ class _SettingPanelState extends State<SettingPanel>
     // 没有分组时无法移动
     if (groups.isEmpty) return;
 
-    // 构建分组选择菜单项
-    final menuItems = <ContextMenuItem>[];
-
-    // 添加各分组选项（按分组树顺序显示完整路径）
+    // 按分组层级逐级展开，复用单 group「移动至」的层级菜单
     final tree = _treeOf(workspaceProvider);
-    for (final group in tree.flattenPreorder()) {
-      menuItems.add(ContextMenuItem(
-        labelText: tree.fullNameOf(group.uuid),
-        onTap: () => _performBatchMove(group.uuid),
-      ));
-    }
-
-    // 添加分隔线
-    menuItems.add(const ContextMenuItem.divider());
-
-    // 添加"未分组"选项
-    menuItems.add(ContextMenuItem(labelText: '未分组', onTap: () => _performBatchMove('')));
+    final menuItems = <ContextMenuItem>[
+      ..._buildHierarchicalMoveTargets(
+        tree: tree,
+        currentGroupUuid: '',
+        canSelect: (_) => true,
+        onMove: _performBatchMove,
+        alignWithCheck: false,
+      ),
+      const ContextMenuItem.divider(),
+      ContextMenuItem(labelText: '未分组', onTap: () => _performBatchMove('')),
+    ];
 
     // 获取"移动"按钮的位置，菜单显示在按钮上方
     final buttonContext = _moveButtonKey.currentContext;
