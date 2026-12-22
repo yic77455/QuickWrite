@@ -1930,6 +1930,20 @@ class _SubMenuOverlayState extends State<_SubMenuOverlay> {
   }
 
   @override
+  void didUpdateWidget(_SubMenuOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 切换子菜单时 GlobalKey 会复用 State，需要重置位置与下级菜单
+    if (widget.menuItems != oldWidget.menuItems || widget.position != oldWidget.position) {
+      _removeChildEntry();
+      _itemRects.clear();
+    }
+    if (widget.position != oldWidget.position) {
+      _menuPosition = widget.position;
+      _positionAdjusted = false;
+    }
+  }
+
+  @override
   void dispose() {
     if (widget.isNested) widget.navigator?.pop(this);
     _removeChildEntry();
