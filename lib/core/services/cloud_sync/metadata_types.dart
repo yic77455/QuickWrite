@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:isar/isar.dart';
-import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/book.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/group.dart';
@@ -290,11 +289,7 @@ final MetadataEntityType _settingGroupsType = MetadataEntityType(
   perBook: true,
   keyOf: _uuidKeyOf,
   loadAll: (isar) async {
-    // 全局笔记不参与作品元数据同步
-    final groups = await isar.settingGroupModels
-        .where()
-        .bookUuidNotEqualTo(GlobalConstants.notesBookUuid)
-        .findAll();
+    final groups = await isar.settingGroupModels.where().findAll();
     return [for (final group in groups) group.toJson()];
   },
   putAll: (isar, entities) async {
@@ -336,11 +331,7 @@ final MetadataEntityType _settingItemsType = MetadataEntityType(
   perBook: true,
   keyOf: _uuidKeyOf,
   loadAll: (isar) async {
-    // 全局笔记不参与作品元数据同步
-    final items = await isar.settingItemModels
-        .where()
-        .bookUuidNotEqualTo(GlobalConstants.notesBookUuid)
-        .findAll();
+    final items = await isar.settingItemModels.where().findAll();
     return [for (final item in items) item.toJson()];
   },
   putAll: (isar, entities) async {

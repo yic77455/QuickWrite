@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:isar/isar.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/book.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/recycle_bin.dart';
@@ -341,8 +342,11 @@ class MetadataSync {
         book.uuid: book.title,
     };
     final worksPath = await AppPaths.instance.getBooksPath();
+    final notesPath = AppPaths.instance.notesPath;
     String folderOf(String bookUuid) =>
-        _joinPath([worksPath, titles[bookUuid] ?? bookUuid]);
+        bookUuid == GlobalConstants.notesBookUuid
+        ? notesPath
+        : _joinPath([worksPath, titles[bookUuid] ?? bookUuid]);
 
     final service = RecycleItemService.instance..initialize(isar);
     if (chapterItems.isNotEmpty) {
@@ -386,8 +390,11 @@ class MetadataSync {
         book.uuid: book.title,
     };
     final worksPath = await AppPaths.instance.getBooksPath();
+    final notesPath = AppPaths.instance.notesPath;
     String folderOf(String bookUuid) =>
-        _joinPath([worksPath, titles[bookUuid] ?? bookUuid]);
+        bookUuid == GlobalConstants.notesBookUuid
+        ? notesPath
+        : _joinPath([worksPath, titles[bookUuid] ?? bookUuid]);
 
     final service = RecycleItemService.instance..initialize(isar);
     for (final item in volumeItems) {
@@ -624,12 +631,13 @@ class MetadataSync {
     }
   }
 
-  /// 将设定项正文移入回收站
+  /// 将设定项/笔记正文移入回收站
   Future<void> _recycleSettingItems(
     Isar isar,
     List<Map<String, dynamic>> entities,
   ) async {
     final worksPath = await AppPaths.instance.getBooksPath();
+    final notesPath = AppPaths.instance.notesPath;
     final recycleService = RecycleItemService.instance..initialize(isar);
 
     final titleByBookUuid = await _bookTitles(isar);
@@ -637,16 +645,21 @@ class MetadataSync {
 
     for (final json in entities) {
       final item = SettingItemModel.fromJson(json);
-      final bookTitle = titleByBookUuid[item.bookUuid];
+      final bool isNote = item.bookUuid == GlobalConstants.notesBookUuid;
+      final String? bookTitle = isNote
+          ? '笔记'
+          : titleByBookUuid[item.bookUuid];
       if (bookTitle == null || item.filePath.isEmpty) continue;
 
+      final String rootPath = isNote
+          ? notesPath
+          : _joinPath([worksPath, bookTitle]);
       final bool moved = await recycleService.moveSettingItemToRecycleBin(
         item: item,
         bookTitle: bookTitle,
         groupName: nameByGroupUuid[item.groupUuid] ?? '',
         itemFilePath: _joinPath([
-          worksPath,
-          bookTitle,
+          rootPath,
           'settings',
           relativePathToPlatform(item.filePath),
         ]),

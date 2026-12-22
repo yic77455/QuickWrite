@@ -91,10 +91,9 @@ class _HistoryPanelState extends State<HistoryPanel> {
   /// 构建章节信息栏
   Widget _buildChapterInfo(BuildContext context, EditorTab? tab, ColorScheme colorScheme) {
     final isChapter = tab != null && tab.type == EditorTabType.chapter;
-    final isSetting = tab != null && tab.type == EditorTabType.settings && !tab.isNote;
-    final isNoteTab = tab != null && tab.isNote;
+    final isSetting = tab != null && tab.type == EditorTabType.settings;
     final isBackupPreview = tab != null && tab.type == EditorTabType.backupPreview;
-    final hasContent = isChapter || isSetting || isNoteTab || isBackupPreview;
+    final hasContent = isChapter || isSetting || isBackupPreview;
 
     // 备份预览标签页显示原始标题
     String displayTitle;
@@ -148,9 +147,8 @@ class _HistoryPanelState extends State<HistoryPanel> {
 
   /// 构建备份列表区域
   Widget _buildBackupList(BuildContext context, EditorTab? tab, ColorScheme colorScheme) {
-    // 仅章节、大纲和备份预览标签页显示备份列表（笔记不参与作品历史版本）
+    // 仅章节、大纲/笔记和备份预览标签页显示备份列表
     final isValidTab = tab != null &&
-        !tab.isNote &&
         (tab.type == EditorTabType.chapter ||
          tab.type == EditorTabType.settings ||
          tab.type == EditorTabType.backupPreview);
@@ -333,7 +331,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
     final tab = provider.currentTab;
     final book = provider.currentBook;
 
-    if (tab == null || book == null || tab.isNote) {
+    if (tab == null || (book == null && !tab.isNote)) {
       if (mounted) {
         setState(() {
           _backups = [];
@@ -351,18 +349,27 @@ class _HistoryPanelState extends State<HistoryPanel> {
 
     if (tab.type == EditorTabType.backupPreview) {
       // 备份预览标签页：使用存储的原始信息
-      bookUuid = tab.originalBookUuid ?? book.uuid;
+      bookUuid = tab.originalBookUuid ?? book?.uuid ?? '';
       chapterTitle = tab.originalChapterTitle ?? tab.title;
       volumeName = tab.originalVolumeName ?? '';
       isSetting = tab.originalIsSetting;
     } else if (tab.type == EditorTabType.chapter) {
+      if (book == null) {
+        if (mounted) {
+          setState(() {
+            _backups = [];
+            _isLoading = false;
+          });
+        }
+        return;
+      }
       bookUuid = book.uuid;
       chapterTitle = tab.title;
       // 查找章节的分卷名
       final chapter = provider.chapters.where((c) => c.uuid == tab.id).firstOrNull;
       volumeName = provider.getVolumeName(chapter?.volumeUuid ?? '');
     } else if (tab.type == EditorTabType.settings) {
-      bookUuid = book.uuid;
+      bookUuid = tab.isNote ? GlobalConstants.notesBookUuid : book!.uuid;
       chapterTitle = tab.title;
       volumeName = '';
       isSetting = true;
@@ -432,12 +439,13 @@ class _HistoryPanelState extends State<HistoryPanel> {
     final provider = context.read<WorkspaceProvider>();
     final tab = provider.currentTab;
     final book = provider.currentBook;
-    if (tab == null || book == null) return;
+    if (tab == null) return;
 
-    // 确定原始标题、分卷名及是否为设定
+    // 确定原始标题、分卷名及是否为设定/笔记
     String chapterTitle;
     String volumeName;
     bool isSetting;
+    String backupOwnerUuid;
     // 设定项文件路径，供预览时从原目录读取图片
     String? settingItemFilePath;
 
@@ -446,24 +454,29 @@ class _HistoryPanelState extends State<HistoryPanel> {
       volumeName = tab.originalVolumeName ?? '';
       isSetting = tab.originalIsSetting;
       settingItemFilePath = tab.originalSettingItemFilePath;
+      backupOwnerUuid = tab.originalBookUuid ?? book?.uuid ?? '';
     } else if (tab.type == EditorTabType.settings) {
       chapterTitle = tab.title;
       volumeName = '';
       isSetting = true;
-      final item = provider.settingItems.where((i) => i.uuid == tab.id).firstOrNull;
+      backupOwnerUuid = tab.isNote ? GlobalConstants.notesBookUuid : (book?.uuid ?? '');
+      final items = tab.isNote ? provider.noteItems : provider.settingItems;
+      final item = items.where((i) => i.uuid == tab.id).firstOrNull;
       if (item != null) settingItemFilePath = provider.getSettingItemFilePath(item);
     } else {
+      if (book == null) return;
       chapterTitle = tab.title;
       final chapter = provider.chapters.where((c) => c.uuid == tab.id).firstOrNull;
       volumeName = provider.getVolumeName(chapter?.volumeUuid ?? '');
       isSetting = false;
+      backupOwnerUuid = book.uuid;
     }
 
     provider.openBackupPreviewTab(
       backupFilePath: record.filePath,
       chapterTitle: chapterTitle,
       formattedTime: record.formattedTime,
-      bookUuid: book.uuid,
+      bookUuid: backupOwnerUuid,
       volumeName: volumeName,
       isPreview: !isDoubleTap,
       originalIsSetting: isSetting,
@@ -518,6 +531,7 @@ class _HistoryPanelState extends State<HistoryPanel> {
               content,
               tab.originalChapterTitle ?? tab.title,
               backupFilePath: record.filePath,
+              isNote: tab.originalBookUuid == GlobalConstants.notesBookUuid,
             );
           } else {
             // 章节或大纲标签页：直接恢复到当前标签页

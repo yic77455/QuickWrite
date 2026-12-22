@@ -1941,14 +1941,12 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 折叠状态与视图模式为本地专用文件，随正文一同迁移
     await _moveSettingViewStateFile(oldFilePath, newFilePath);
 
-    // 重命名备份目录（沿用标题变更后的新目录名；笔记没有备份）
-    if (!isNote) {
-      await BackupService.instance.renameSettingBackupDir(
-        bookUuid: _currentBook!.uuid,
-        oldSettingTitle: oldTitle,
-        newSettingTitle: newTitle,
-      );
-    }
+    // 重命名备份目录（沿用标题变更后的新目录名；笔记使用保留标识）
+    await BackupService.instance.renameSettingBackupDir(
+      bookUuid: isNote ? GlobalConstants.notesBookUuid : _currentBook!.uuid,
+      oldSettingTitle: oldTitle,
+      newSettingTitle: newTitle,
+    );
 
     // 更新数据库
     await _isar.writeTxn(() async {
@@ -1966,9 +1964,7 @@ mixin BookDataMixin on WorkspaceStateBase {
     final tab = _openedTabs.where((t) => t.id == itemUuid).firstOrNull;
     if (tab != null) {
       tab.title = newTitle;
-      if (!isNote) {
-        BackupService.instance.updateTabBackupInfo(tabId: itemUuid, chapterTitle: newTitle);
-      }
+      BackupService.instance.updateTabBackupInfo(tabId: itemUuid, chapterTitle: newTitle);
     }
 
     notifyListeners();
@@ -1993,9 +1989,20 @@ mixin BookDataMixin on WorkspaceStateBase {
     final ancestorNames = tree.pathNamesOf(groupUuid)..removeLast();
     final subtreeUuids = tree.subtreeUuidsOf(groupUuid);
     final subtreeSet = subtreeUuids.toSet();
+    final scopeUuid = isNote ? GlobalConstants.notesBookUuid : _currentBook!.uuid;
 
     // 获取该分组及所有子分组下的设定项
     final groupItems = _itemsFor(isNote).where((i) => subtreeSet.contains(i.groupUuid)).toList();
+
+    // 将分组及其子分组、设定项整体移入回收站（笔记使用全局笔记目录）
+    await RecycleItemService.instance.moveSettingGroupToRecycleBin(
+      group: group,
+      subtreeGroups: tree.subtreePreorderOf(groupUuid),
+      items: groupItems,
+      bookTitle: isNote ? '笔记' : _currentBook!.title,
+      bookFolderPath: isNote ? notesFolderPath : bookFolderPath,
+      tree: tree,
+    );
 
     if (groupItems.isNotEmpty) {
       // 集中关闭已打开的设定项标签页
@@ -2005,67 +2012,30 @@ mixin BookDataMixin on WorkspaceStateBase {
         }
       }
 
-      if (isNote) {
-        // 笔记不属于任何作品，直接删除文件与记录（不进入书籍回收站）
-        for (final item in groupItems) {
-          await _deleteNoteItemFilesDirectly(item);
-          await OutlineLastEditCacheService.instance.removeSettingItem(
-            bookUuid: GlobalConstants.notesBookUuid,
-            settingItemUuid: item.uuid,
-          );
-        }
-        await _isar.writeTxn(() async {
-          for (final item in groupItems) {
-            await _isar.settingItemModels.delete(item.id);
-          }
-        });
-      } else {
-        // 将分组及其子分组、设定项整体移入回收站
-        await RecycleItemService.instance.moveSettingGroupToRecycleBin(
-          group: group,
-          subtreeGroups: tree.subtreePreorderOf(groupUuid),
-          items: groupItems,
-          bookTitle: _currentBook!.title,
-          bookFolderPath: bookFolderPath,
-          tree: tree,
-        );
+      // 集中删除设定项备份目录
+      for (final item in groupItems) {
+        await BackupService.instance.deleteSettingBackups(scopeUuid, item.title);
+      }
 
-        // 集中删除设定项备份目录
+      // 删除所有设定项记录、更新书籍修改时间（笔记不更新书籍）
+      await _isar.writeTxn(() async {
         for (final item in groupItems) {
-          await BackupService.instance.deleteSettingBackups(
-            _currentBook!.uuid,
-            item.title,
-          );
+          await _isar.settingItemModels.delete(item.id);
         }
 
-        // 删除所有设定项记录、更新书籍修改时间
-        await _isar.writeTxn(() async {
-          for (final item in groupItems) {
-            await _isar.settingItemModels.delete(item.id);
-          }
-
+        if (!isNote && _currentBook != null) {
           _currentBook!.updatedAt = DateTime.now();
           await _isar.bookModels.put(_currentBook!);
-        });
-
-        // 清理分组内设定项的上次编辑节点缓存
-        for (final item in groupItems) {
-          await OutlineLastEditCacheService.instance.removeSettingItem(
-            bookUuid: _currentBook!.uuid,
-            settingItemUuid: item.uuid,
-          );
         }
+      });
+
+      // 清理分组内设定项的上次编辑节点缓存
+      for (final item in groupItems) {
+        await OutlineLastEditCacheService.instance.removeSettingItem(
+          bookUuid: scopeUuid,
+          settingItemUuid: item.uuid,
+        );
       }
-    } else if (!isNote) {
-      // 分组下没有设定项时同样需要将分组移入回收站
-      await RecycleItemService.instance.moveSettingGroupToRecycleBin(
-        group: group,
-        subtreeGroups: tree.subtreePreorderOf(groupUuid),
-        items: const [],
-        bookTitle: _currentBook!.title,
-        bookFolderPath: bookFolderPath,
-        tree: tree,
-      );
     }
 
     // 删除分组目录（包含子分组目录）
@@ -2112,6 +2082,7 @@ mixin BookDataMixin on WorkspaceStateBase {
 
     // 保存标题，用于后续删除对应的备份目录
     final itemTitle = item.title;
+    final scopeUuid = isNote ? GlobalConstants.notesBookUuid : _currentBook!.uuid;
 
     // 关闭已打开的标签页
     final tab = _openedTabs.where((t) => t.id == itemUuid).firstOrNull;
@@ -2119,35 +2090,26 @@ mixin BookDataMixin on WorkspaceStateBase {
       closeTab(itemUuid);
     }
 
-    if (isNote) {
-      // 笔记不属于任何作品，直接删除文件与记录
-      await _deleteNoteItemFilesDirectly(item);
-      await OutlineLastEditCacheService.instance.removeSettingItem(
-        bookUuid: GlobalConstants.notesBookUuid,
-        settingItemUuid: itemUuid,
-      );
-    } else {
-      // 将设定项移入回收站
-      final groupName = getSettingGroupName(item.groupUuid);
-      await RecycleItemService.instance.moveSettingItemToRecycleBin(
-        item: item,
-        bookTitle: _currentBook!.title,
-        groupName: groupName,
-        itemFilePath: getSettingItemFilePath(item),
-      );
+    // 将设定项/笔记移入回收站
+    final groupName = getSettingGroupName(item.groupUuid, isNote: isNote);
+    await RecycleItemService.instance.moveSettingItemToRecycleBin(
+      item: item,
+      bookTitle: isNote ? '笔记' : _currentBook!.title,
+      groupName: groupName,
+      itemFilePath: getSettingItemFilePath(item),
+    );
 
-      // 删除对应的设定备份目录
-      await BackupService.instance.deleteSettingBackups(_currentBook!.uuid, itemTitle);
+    // 删除对应的备份目录
+    await BackupService.instance.deleteSettingBackups(scopeUuid, itemTitle);
 
-      // 删除设定项的视图状态文件
-      await _deleteSettingViewStateFile(item);
+    // 删除视图状态文件
+    await _deleteSettingViewStateFile(item);
 
-      // 清理设定项的上次编辑节点缓存
-      await OutlineLastEditCacheService.instance.removeSettingItem(
-        bookUuid: _currentBook!.uuid,
-        settingItemUuid: itemUuid,
-      );
-    }
+    // 清理上次编辑节点缓存
+    await OutlineLastEditCacheService.instance.removeSettingItem(
+      bookUuid: scopeUuid,
+      settingItemUuid: itemUuid,
+    );
 
     // 从数据库中删除设定项记录
     await _isar.writeTxn(() async {
@@ -2164,50 +2126,6 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 同步书架最近编辑与字数显示（笔记不触发）
     if (!isNote) _notifyBookshelfRefresh();
     return true;
-  }
-
-  /// 直接删除笔记项对应的正文、伴生文件、视图状态与引用图片
-  Future<void> _deleteNoteItemFilesDirectly(SettingItemModel item) async {
-    final String filePath = getSettingItemFilePath(item);
-    final Set<String> imageNames = <String>{};
-    try {
-      final File file = File(filePath);
-      if (await file.exists()) {
-        final String content = await file.readAsString();
-        if (item.isGraph) {
-          imageNames.addAll(SettingGraphStore.imageFileNamesOf(content));
-        }
-        await file.delete();
-      }
-      final String? metaPath = BookFolderService.outlineMetaFilePath(filePath);
-      if (metaPath != null) {
-        final File metaFile = File(metaPath);
-        if (await metaFile.exists()) {
-          final String metaContent = await metaFile.readAsString();
-          final RegExp pattern = RegExp(r'"image"\s*:\s*"([^"]+)"');
-          for (final Match match in pattern.allMatches(metaContent)) {
-            final String name = match.group(1) ?? '';
-            if (name.isNotEmpty) imageNames.add(name);
-          }
-          await metaFile.delete();
-        }
-      }
-    } catch (e) {
-      debugPrint('删除笔记文件失败: $e');
-    }
-    await _deleteSettingViewStateFile(item);
-    final String? imageDir = BookFolderService.settingImageDirectory(filePath);
-    if (imageDir == null || imageNames.isEmpty) return;
-    for (final String name in imageNames) {
-      final String safeName = name.split(RegExp(r'[\\/]')).last.trim();
-      if (safeName.isEmpty) continue;
-      try {
-        final File imageFile = File('$imageDir${Platform.pathSeparator}$safeName');
-        if (await imageFile.exists()) await imageFile.delete();
-      } catch (e) {
-        debugPrint('删除笔记图片失败: $e');
-      }
-    }
   }
 
   /// 删除设定项的大纲视图状态文件
@@ -2720,60 +2638,45 @@ mixin BookDataMixin on WorkspaceStateBase {
       }
     }
 
-    if (isNote) {
-      // 笔记不属于任何作品，直接删除文件与记录
-      for (final item in itemsToDelete) {
-        await _deleteNoteItemFilesDirectly(item);
-        await OutlineLastEditCacheService.instance.removeSettingItem(
-          bookUuid: GlobalConstants.notesBookUuid,
-          settingItemUuid: item.uuid,
-        );
-      }
-      await _isar.writeTxn(() async {
-        for (final item in itemsToDelete) {
-          await _isar.settingItemModels.delete(item.id);
-        }
-      });
-    } else {
-      // 批量将设定项移入回收站
-      await RecycleItemService.instance.moveSettingItemsToRecycleBinBatch(
-        items: itemsToDelete,
-        bookTitle: _currentBook!.title,
-        bookFolderPath: bookFolderPath,
-        groupNameOf: getSettingGroupName,
+    final scopeUuid = isNote ? GlobalConstants.notesBookUuid : _currentBook!.uuid;
+
+    // 批量将设定项/笔记移入回收站
+    await RecycleItemService.instance.moveSettingItemsToRecycleBinBatch(
+      items: itemsToDelete,
+      bookTitle: isNote ? '笔记' : _currentBook!.title,
+      bookFolderPath: isNote ? notesFolderPath : bookFolderPath,
+      groupNameOf: (groupUuid) => getSettingGroupName(groupUuid, isNote: isNote),
+    );
+
+    // 集中删除设定项备份目录
+    for (final item in itemsToDelete) {
+      await BackupService.instance.deleteSettingBackups(scopeUuid, item.title);
+    }
+
+    // 集中删除设定项视图状态文件
+    for (final item in itemsToDelete) {
+      await _deleteSettingViewStateFile(item);
+    }
+
+    // 集中清理设定项的上次编辑节点缓存
+    for (final item in itemsToDelete) {
+      await OutlineLastEditCacheService.instance.removeSettingItem(
+        bookUuid: scopeUuid,
+        settingItemUuid: item.uuid,
       );
+    }
 
-      // 集中删除设定项备份目录
+    // 删除所有设定项记录、更新书籍修改时间（笔记不更新书籍）
+    await _isar.writeTxn(() async {
       for (final item in itemsToDelete) {
-        await BackupService.instance.deleteSettingBackups(
-          _currentBook!.uuid,
-          item.title,
-        );
+        await _isar.settingItemModels.delete(item.id);
       }
 
-      // 集中删除设定项视图状态文件
-      for (final item in itemsToDelete) {
-        await _deleteSettingViewStateFile(item);
-      }
-
-      // 集中清理设定项的上次编辑节点缓存
-      for (final item in itemsToDelete) {
-        await OutlineLastEditCacheService.instance.removeSettingItem(
-          bookUuid: _currentBook!.uuid,
-          settingItemUuid: item.uuid,
-        );
-      }
-
-      // 删除所有设定项记录、更新书籍修改时间
-      await _isar.writeTxn(() async {
-        for (final item in itemsToDelete) {
-          await _isar.settingItemModels.delete(item.id);
-        }
-
+      if (!isNote && _currentBook != null) {
         _currentBook!.updatedAt = DateTime.now();
         await _isar.bookModels.put(_currentBook!);
-      });
-    }
+      }
+    });
 
     // 一次性刷新设定项列表
     await _reloadSettingItems(isNote);

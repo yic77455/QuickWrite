@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/recycle_bin.dart';
 import 'package:quick_write/core/models/recycle_item.dart';
 import 'package:quick_write/core/models/book.dart';
@@ -501,22 +502,29 @@ class RecycleBinProvider extends ChangeNotifier {
     return restoredChapter;
   }
 
-  /// 恢复设定项到原书籍
+  /// 计算回收项恢复后的根目录路径（全局笔记使用笔记目录）
+  Future<String> _restoreFolderPathOf(BookModel? book, String bookUuid) async {
+    if (bookUuid == GlobalConstants.notesBookUuid) {
+      return AppPaths.instance.notesPath;
+    }
+    final worksPath = await AppPaths.instance.getBooksPath();
+    return '$worksPath${Platform.pathSeparator}${book!.title}';
+  }
+
+  /// 恢复设定项/笔记到原位置
   ///
   /// [item] 回收项记录
-  /// [book] 目标书籍
-  /// [existingItems] 书籍现有设定项列表
-  /// [groups] 书籍现有分组列表（用于检测原分组是否存在）
+  /// [book] 目标书籍（全局笔记为 null）
+  /// [existingItems] 现有设定项列表
+  /// [groups] 现有分组列表（用于检测原分组是否存在）
   /// 返回恢复后的 SettingItemModel，失败返回 null
   Future<SettingItemModel?> restoreSettingItemFromRecycle({
     required RecycleItemModel item,
-    required BookModel book,
+    BookModel? book,
     required List<SettingItemModel> existingItems,
     required List<SettingGroupModel> groups,
   }) async {
-    // 计算书籍文件夹路径
-    final worksPath = await AppPaths.instance.getBooksPath();
-    final bookFolderPath = '$worksPath${Platform.pathSeparator}${book.title}';
+    final bookFolderPath = await _restoreFolderPathOf(book, item.bookUuid);
 
     final restoredItem = await RecycleItemService.instance.restoreSettingItem(
       item: item,
@@ -568,21 +576,20 @@ class RecycleBinProvider extends ChangeNotifier {
     return restoredVolume;
   }
 
-  /// 恢复设定分组到原书籍
+  /// 恢复设定分组/笔记分组到原位置
   ///
   /// [item] 分组回收项
-  /// [book] 目标书籍
-  /// [existingItems] 书籍现有设定项列表
-  /// [groups] 书籍现有分组列表
+  /// [book] 目标书籍（全局笔记为 null）
+  /// [existingItems] 现有设定项列表
+  /// [groups] 现有分组列表
   /// 返回恢复后的根分组，失败返回 null
   Future<SettingGroupModel?> restoreSettingGroupFromRecycle({
     required RecycleItemModel item,
-    required BookModel book,
+    BookModel? book,
     required List<SettingItemModel> existingItems,
     required List<SettingGroupModel> groups,
   }) async {
-    final worksPath = await AppPaths.instance.getBooksPath();
-    final bookFolderPath = '$worksPath${Platform.pathSeparator}${book.title}';
+    final bookFolderPath = await _restoreFolderPathOf(book, item.bookUuid);
 
     final restoredGroup = await RecycleItemService.instance.restoreSettingGroup(
       item: item,
@@ -651,8 +658,9 @@ class RecycleBinProvider extends ChangeNotifier {
 
     final result = await RecycleItemService.instance.restoreSettingItemsBatch(
       items: items,
-      bookFolderPathOf: (bookUuid) =>
-          '$worksPath${Platform.pathSeparator}${books[bookUuid]?.title ?? ''}',
+      bookFolderPathOf: (bookUuid) => bookUuid == GlobalConstants.notesBookUuid
+          ? AppPaths.instance.notesPath
+          : '$worksPath${Platform.pathSeparator}${books[bookUuid]?.title ?? ''}',
       existingItemsOf: (bookUuid) => existingItemsByBook[bookUuid] ?? [],
       existingGroupsOf: (bookUuid) => existingGroupsByBook[bookUuid] ?? [],
     );

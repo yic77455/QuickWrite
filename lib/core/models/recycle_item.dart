@@ -1,5 +1,6 @@
 import 'package:isar/isar.dart';
 import 'package:uuid/uuid.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'chapter.dart';
 import 'setting_group.dart';
@@ -131,6 +132,10 @@ class RecycleItemModel {
   /// 是否为容器项（分卷或设定分组）
   @ignore
   bool get isContainer => isVolume || isSettingGroup;
+
+  /// 是否属于全局笔记（笔记不依赖任何作品，始终可恢复）
+  @ignore
+  bool get isNote => bookUuid == GlobalConstants.notesBookUuid;
 
   /// 格式化字数显示 (例如：125000 -> "12.5万字")
   @ignore

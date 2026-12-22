@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:isar/isar.dart';
+import 'package:quick_write/core/constants/constants.dart';
 import 'package:quick_write/core/models/book.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/setting_item.dart';
@@ -196,6 +197,15 @@ class WorkspaceIndexer {
       packChapters: packChapters,
     );
 
+    // 全局笔记：作为保留 bookUuid 的伪书籍参与同步
+    await _collectNotes(
+      isar: isar,
+      baselines: baselines,
+      files: files,
+      plainPaths: plainPaths,
+      dirMappings: dirMappings,
+    );
+
     // 用户自定义的取名词典
     await _collectDicts(
       baselines: baselines,
@@ -378,6 +388,78 @@ class WorkspaceIndexer {
         key: '$_booksKeyPrefix${book.uuid}/$kCustomHighlightFileName',
         localPath: _joinPath([bookFolder, kCustomHighlightFileName]),
       );
+    }
+  }
+
+  /// 收集全局笔记的全部同步文件
+  ///
+  /// 笔记在同步命名空间中复用书籍目录结构，以保留的 bookUuid 作为伪书籍标识，
+  /// 正文、伴生文件与备注图片的逻辑键格式与普通设定项保持一致
+  Future<void> _collectNotes({
+    required Isar isar,
+    required Map<String, SyncBaselineRecord> baselines,
+    required List<LocalSyncFile> files,
+    required Map<String, String> plainPaths,
+    required Map<String, String> dirMappings,
+  }) async {
+    const String noteUuid = GlobalConstants.notesBookUuid;
+    final String notesFolder = AppPaths.instance.notesPath;
+    final String settingsDirPath = _joinPath([notesFolder, _settingsDirName]);
+
+    // 登记图片目录前缀映射，使远端新增图片在本地尚无对应记录时也能定位落点
+    dirMappings['$_booksKeyPrefix$noteUuid/$kSettingImagesKeySegment/'] =
+        settingsDirPath;
+
+    final items = await isar.settingItemModels
+        .where()
+        .bookUuidEqualTo(noteUuid)
+        .findAll();
+    final Set<String> scannedImageDirs = {};
+
+    for (final item in items) {
+      if (item.uuid.isEmpty || item.filePath.isEmpty) continue;
+      final String localPath = _joinPath([
+        settingsDirPath,
+        relativePathToPlatform(item.filePath),
+      ]);
+      await _collectPlainFile(
+        baselines: baselines,
+        files: files,
+        plainPaths: plainPaths,
+        key: settingSyncKeyOf(noteUuid, item.uuid),
+        localPath: localPath,
+      );
+
+      final String? metaLocalPath = BookFolderService.outlineMetaFilePath(
+        localPath,
+      );
+      if (metaLocalPath != null) {
+        await _collectPlainFile(
+          baselines: baselines,
+          files: files,
+          plainPaths: plainPaths,
+          key: settingCompanionSyncKeyOf(
+            noteUuid,
+            item.uuid,
+            BookFolderService.outlineMetaFileSuffix,
+          ),
+          localPath: metaLocalPath,
+        );
+      }
+
+      final String? imageDirPath = BookFolderService.settingImageDirectory(
+        localPath,
+      );
+      if (imageDirPath != null && scannedImageDirs.add(imageDirPath)) {
+        await _collectSettingImages(
+          bookUuid: noteUuid,
+          settingsDirPath: settingsDirPath,
+          imageDirPath: imageDirPath,
+          baselines: baselines,
+          files: files,
+          plainPaths: plainPaths,
+        );
+      }
     }
   }
 

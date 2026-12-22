@@ -45,7 +45,7 @@ class ItemRecycleView extends StatelessWidget {
       return const RecycleEmptyState(
         icon: Icons.auto_delete_outlined,
         title: '章节回收站是空的',
-        description: '删除的章节、设定项、分卷和分组会在这里保留，你可以随时恢复',
+        description: '删除的章节、设定项、笔记、分卷和分组会在这里保留，你可以随时恢复',
       );
     }
 

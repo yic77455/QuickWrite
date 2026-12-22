@@ -2348,12 +2348,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 仅对章节和大纲类型的标签页生效，且仅在自动备份开启时启动
   void _startBackupTimerIfNeeded(String tabId) {
     if (!SettingsService.instance.autoBackupEnabled) return;
-    if (_currentBook == null) return;
 
     final tab = _openedTabs.where((t) => t.id == tabId).firstOrNull;
     if (tab == null) return;
-    // 笔记不参与作品的历史版本备份
-    if (tab.isNote) return;
+    if (_currentBook == null && !tab.isNote) return;
+    final String scopeUuid = tab.isNote ? GlobalConstants.notesBookUuid : _currentBook!.uuid;
 
     // 章节类型：通过文本控制器获取内容
     if (tab.type == EditorTabType.chapter) {
@@ -2365,7 +2364,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
 
       BackupService.instance.startTabBackupTimer(
         tabId: tabId,
-        bookUuid: _currentBook!.uuid,
+        bookUuid: scopeUuid,
         chapterTitle: tab.title,
         volumeName: volumeName,
         contentGetter: () => tab.textController!.text,
@@ -2373,11 +2372,11 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       return;
     }
 
-    // 设定类型：通过大纲编辑器状态获取序列化内容
+    // 设定/笔记类型：通过大纲编辑器状态获取序列化内容
     if (tab.type == EditorTabType.settings) {
       BackupService.instance.startTabBackupTimer(
         tabId: tabId,
-        bookUuid: _currentBook!.uuid,
+        bookUuid: scopeUuid,
         chapterTitle: tab.title,
         volumeName: '',
         contentGetter: () {
@@ -2960,11 +2959,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     String content,
     String chapterTitle, {
     String? backupFilePath,
+    bool isNote = false,
   }) async {
-    // 优先查找匹配标题的章节标签页
-    final chapterIndex = _openedTabs.indexWhere(
-      (t) => t.type == EditorTabType.chapter && t.title == chapterTitle,
-    );
+    // 优先查找匹配标题的章节标签页（笔记不涉及章节）
+    final chapterIndex = isNote
+        ? -1
+        : _openedTabs.indexWhere(
+            (t) => t.type == EditorTabType.chapter && t.title == chapterTitle,
+          );
 
     if (chapterIndex != -1) {
       final chapterTab = _openedTabs[chapterIndex];
@@ -2994,9 +2996,12 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       return;
     }
 
-    // 未找到章节标签页时，查找匹配标题的大纲标签页（排除全局笔记）
+    // 未找到章节标签页时，查找匹配标题的大纲/笔记标签页
     final outlineIndex = _openedTabs.indexWhere(
-      (t) => t.type == EditorTabType.settings && !t.isNote && t.title == chapterTitle,
+      (t) =>
+          t.type == EditorTabType.settings &&
+          t.isNote == isNote &&
+          t.title == chapterTitle,
     );
 
     if (outlineIndex == -1) return;

@@ -1359,17 +1359,16 @@ class _SettingPanelState extends State<SettingPanel>
     final childGroupCount = subtreeUuids.length - 1;
     final groupItems = _itemsOf(provider).where((i) => subtreeUuids.contains(i.groupUuid)).toList();
     final itemLabel = _isNote ? '笔记' : '设定项';
-    final removeDesc = _isNote ? '永久删除' : '移入回收站';
 
     final String description;
     if (childGroupCount > 0) {
       description = groupItems.isNotEmpty
-          ? '分组「$groupName」及其 $childGroupCount 个子分组、${groupItems.length} 个$itemLabel将被$removeDesc。'
-          : '分组「$groupName」及其 $childGroupCount 个子分组将被$removeDesc。';
+          ? '分组「$groupName」及其 $childGroupCount 个子分组、${groupItems.length} 个$itemLabel将被移入回收站。'
+          : '分组「$groupName」及其 $childGroupCount 个子分组将被移入回收站。';
     } else {
       description = groupItems.isNotEmpty
-          ? '分组「$groupName」及其中的 ${groupItems.length} 个$itemLabel将被$removeDesc。'
-          : '分组「$groupName」将被$removeDesc。';
+          ? '分组「$groupName」及其中的 ${groupItems.length} 个$itemLabel将被移入回收站。'
+          : '分组「$groupName」将被移入回收站。';
     }
 
     showConfirmDialog(
@@ -1391,10 +1390,7 @@ class _SettingPanelState extends State<SettingPanel>
           );
           if (!mounted) return;
           if (success) {
-            SnackBarService.show(
-              context,
-              _isNote ? '分组「$groupName」已删除' : '分组「$groupName」已移入回收站',
-            );
+            SnackBarService.show(context, '分组「$groupName」已移入回收站');
           }
         } finally {
           dismissLoading();
@@ -1563,9 +1559,7 @@ class _SettingPanelState extends State<SettingPanel>
           showConfirmDialog(
             context: context,
             title: _isNote ? '删除笔记' : '删除设定',
-            description: _isNote
-                ? '笔记「${item.title}」将被永久删除，无法恢复。'
-                : '设定「${item.title}」将被移入回收站，\n你可以在回收站中恢复。',
+            description: '${_isNote ? '笔记' : '设定'}「${item.title}」将被移入回收站，\n你可以在回收站中恢复。',
             type: ConfirmType.delete,
             confirmText: '删除',
             cancelText: '取消',
@@ -1578,7 +1572,7 @@ class _SettingPanelState extends State<SettingPanel>
               if (success) {
                 SnackBarService.show(
                   context,
-                  _isNote ? '笔记「${item.title}」已删除' : '设定「${item.title}」已移入回收站',
+                  _isNote ? '笔记「${item.title}」已移入回收站' : '设定「${item.title}」已移入回收站',
                 );
               }
             },
@@ -2007,9 +2001,7 @@ class _SettingPanelState extends State<SettingPanel>
     showConfirmDialog(
       context: context,
       title: _isNote ? '批量删除笔记' : '批量删除设定',
-      description: _isNote
-          ? '确定要永久删除选中的 $count 个笔记吗？\n删除后无法恢复。'
-          : '确定要删除选中的 $count 个设定项吗？\n删除后可在回收站中恢复。',
+      description: '确定要删除选中的 $count 个$itemLabel吗？\n删除后可在回收站中恢复。',
       type: ConfirmType.delete,
       confirmText: '删除',
       cancelText: '取消',
@@ -2025,7 +2017,10 @@ class _SettingPanelState extends State<SettingPanel>
           );
           if (!mounted) return;
           if (deletedCount > 0) {
-            SnackBarService.show(context, '已删除 $deletedCount 个$itemLabel');
+            SnackBarService.show(
+              context,
+              _isNote ? '已删除 $deletedCount 个笔记' : '已删除 $deletedCount 个设定项',
+            );
             _exitBatchMode();
           }
         } finally {
