@@ -101,9 +101,7 @@ class _GroupHeaderState extends State<GroupHeader> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Material(
-          color: widget.isExpanded
-                    ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5)
-                    : Colors.transparent,
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           child: InkWell(
             onTap: widget.onTap,

@@ -1731,10 +1731,6 @@ class _SettingPanelState extends State<SettingPanel>
           child: Container(
             height: 40,
             padding: EdgeInsets.only(left: 8 + depth * _groupIndentExtent, right: 8),
-            decoration: BoxDecoration(
-              color: isExpanded ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5) : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-            ),
             child: Row(
               children: [
                 // 展开/折叠图标

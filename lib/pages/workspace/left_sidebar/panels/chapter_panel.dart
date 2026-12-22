@@ -1556,12 +1556,6 @@ class _ChapterPanelState extends State<ChapterPanel>
           child: Container(
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: isExpanded
-                  ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-            ),
             child: Row(
               children: [
                 // 展开/折叠图标
