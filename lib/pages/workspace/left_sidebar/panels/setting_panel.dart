@@ -63,12 +63,6 @@ class _SettingPanelState extends State<SettingPanel>
   /// 当前标签页ID（用于检测标签页切换）
   String? _currentTabId;
 
-  /// 未分组设定项是否折叠
-  bool _isUnassignedCollapsed = false;
-
-  /// 当前书籍UUID（用于检测书籍切换）
-  String? _currentBookUuid;
-
   /// 上次点击的时间戳，用于手动检测双击
   int _lastTapTime = 0;
 
@@ -147,6 +141,9 @@ class _SettingPanelState extends State<SettingPanel>
   /// 每级分组的缩进宽度
   static const double _groupIndentExtent = 14.0;
 
+  /// 无分组设定项的缩进
+  static const double _ungroupedItemIndent = 30.0;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -174,27 +171,12 @@ class _SettingPanelState extends State<SettingPanel>
     );
   }
 
-  /// 从缓存加载分组展开状态
+  /// 从缓存加载设定排序方式
   void _loadExpandedState() {
     final provider = context.read<WorkspaceProvider>();
-    final cacheKey = _cacheKeyOf(provider);
-    if (cacheKey.isNotEmpty) {
-      _isUnassignedCollapsed = MiscCacheService.instance.isSettingUnassignedCollapsed(cacheKey);
-      _currentBookUuid = cacheKey;
-    } else {
-      _isUnassignedCollapsed = false;
-    }
-    // 加载设定排序方式（全局缓存）
     _isReversed = MiscCacheService.instance.isSettingReversed();
     // 同步初始化标签页ID，避免面板重建时误触发滚动
     _currentTabId = provider.currentTab?.id;
-  }
-
-  /// 保存未分组折叠状态到缓存
-  void _saveUnassignedCollapsedState() {
-    final bookUuid = _currentBookUuid;
-    if (bookUuid == null) return;
-    MiscCacheService.instance.saveSettingUnassignedCollapsed(bookUuid, _isUnassignedCollapsed);
   }
 
   /// 保存设定排序方式到缓存
@@ -254,17 +236,6 @@ class _SettingPanelState extends State<SettingPanel>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final provider = Provider.of<WorkspaceProvider>(context);
-
-    // 检测书籍切换，重新加载展开状态（笔记目录使用固定缓存键）
-    final bookUuid = _cacheKeyOf(provider);
-    if (bookUuid != _currentBookUuid) {
-      _currentBookUuid = bookUuid;
-      if (bookUuid.isNotEmpty) {
-        _isUnassignedCollapsed = MiscCacheService.instance.isSettingUnassignedCollapsed(bookUuid);
-      } else {
-        _isUnassignedCollapsed = false;
-      }
-    }
 
     // 检测标签页切换，自动定位到对应设定项（仅响应当前作用域的标签页）
     final tab = provider.currentTab;
@@ -415,13 +386,18 @@ class _SettingPanelState extends State<SettingPanel>
     final item = _itemByUuid[itemUuid];
     if (item == null) return const SizedBox.shrink();
 
+    // 分组内项按层级缩进，无分组项统一用 _ungroupedItemIndent
+    final leftIndent = item.groupUuid.isEmpty
+        ? _ungroupedItemIndent
+        : 44 + depth * _groupIndentExtent;
+
     return _buildSettingItemWidget(
       context,
       item,
       item.groupUuid.isEmpty ? null : item.groupUuid,
       provider.currentTab?.id,
       _itemNumberByUuid[itemUuid] ?? 0,
-      depth: depth,
+      leftIndent: leftIndent,
     );
   }
 
@@ -432,10 +408,9 @@ class _SettingPanelState extends State<SettingPanel>
     WorkspaceProvider provider, {
     int depth = 0,
   }) {
-    final isUnassigned = groupUuid.isEmpty;
     final groupItems = _subtreeItemsByUuid[groupUuid] ?? const <SettingItemModel>[];
     final isExpanded = _isGroupExpanded(groupUuid);
-    final groupName = isUnassigned ? '未分组' : _groupName(provider, groupUuid);
+    final groupName = _groupName(provider, groupUuid);
 
     if (_isBatchMode) {
       return _buildBatchGroupHeader(
@@ -457,34 +432,30 @@ class _SettingPanelState extends State<SettingPanel>
       itemCountSuffix: '项',
       leftIndent: depth * _groupIndentExtent,
       onTap: () => _toggleGroup(groupUuid),
-      onAddPressed: isUnassigned ? null : () => _showNewSettingDialog(initialGroupUuid: groupUuid),
+      onAddPressed: () => _showNewSettingDialog(initialGroupUuid: groupUuid),
       addTooltip: _isNote ? '新建笔记' : '新建设定',
-      onMenuPressed: isUnassigned
-          ? null
-          : (buttonContext) {
-              final button = buttonContext.findRenderObject() as RenderBox?;
-              if (button == null) return;
-              _showGroupMenu(
-                buttonContext,
-                groupUuid,
-                type: ContextMenuType.dropdown,
-                position: button.localToGlobal(Offset.zero),
-                anchorSize: button.size,
-              );
-            },
+      onMenuPressed: (buttonContext) {
+        final button = buttonContext.findRenderObject() as RenderBox?;
+        if (button == null) return;
+        _showGroupMenu(
+          buttonContext,
+          groupUuid,
+          type: ContextMenuType.dropdown,
+          position: button.localToGlobal(Offset.zero),
+          anchorSize: button.size,
+        );
+      },
       isMenuOpen: _menuOpenedGroupUuid == groupUuid,
       isButtonPressed: _menuOpenedGroupUuid == groupUuid && _menuOpenedByDropdown,
       menuTooltip: '更多',
-      onSecondaryTapDown: isUnassigned
-          ? null
-          : (details) {
-              _showGroupMenu(
-                context,
-                groupUuid,
-                type: ContextMenuType.contextMenu,
-                position: details.globalPosition,
-              );
-            },
+      onSecondaryTapDown: (details) {
+        _showGroupMenu(
+          context,
+          groupUuid,
+          type: ContextMenuType.contextMenu,
+          position: details.globalPosition,
+        );
+      },
     );
   }
 
@@ -685,24 +656,10 @@ class _SettingPanelState extends State<SettingPanel>
         addGroupRows(root.uuid, 0);
       }
 
-      // 未分组始终在最后
-      if (ungroupedItems.isNotEmpty) {
-        final isExpanded = !_isUnassignedCollapsed;
-        groupOffsets.add((uuid: '', startOffset: offset, isExpanded: isExpanded, depth: 0));
-        listSlots.add((startOffset: offset, id: null));
-        rowGroups.add((startOffset: offset, groupUuid: ''));
-        rows.add(ContentsRow(
-          key: 'h:',
-          groupUuid: '',
-          extent: _groupHeaderExtent,
-        ));
-        offset += _groupHeaderExtent;
-        if (isExpanded) {
-          final displayItems = _isReversed ? ungroupedItems.reversed.toList() : ungroupedItems;
-          for (final item in displayItems) {
-            addItemRow(item, '', 1);
-          }
-        }
+      // 未分组项平铺在最后，不显示分组标题
+      final displayItems = _isReversed ? ungroupedItems.reversed.toList() : ungroupedItems;
+      for (final item in displayItems) {
+        addItemRow(item, '', 0);
       }
     }
 
@@ -715,7 +672,6 @@ class _SettingPanelState extends State<SettingPanel>
 
   /// 获取指定分组的展开状态
   ///
-  /// 未分组的折叠状态由本地 [_isUnassignedCollapsed] 维护；
   /// 拖拽分组标题期间仅保留被拖拽分组的祖先链展开，使同级分组标题相邻。
   bool _isGroupExpanded(String groupUuid) {
     if (isHeaderSorting) {
@@ -723,7 +679,6 @@ class _SettingPanelState extends State<SettingPanel>
       if (draggedUuid == null || draggedUuid.isEmpty) return false;
       return _groupTree.isDescendantOf(draggedUuid, groupUuid);
     }
-    if (groupUuid.isEmpty) return !_isUnassignedCollapsed;
     return _settingGroupIndex[groupUuid]?.isExpanded ?? true;
   }
 
@@ -894,7 +849,7 @@ class _SettingPanelState extends State<SettingPanel>
     for (final root in displayRoots) {
       visitGroup(root.uuid);
     }
-    if (ungroupedItems.isNotEmpty && !_isUnassignedCollapsed) {
+    if (ungroupedItems.isNotEmpty) {
       flatItems.addAll(_isReversed ? ungroupedItems.reversed : ungroupedItems);
     }
     return flatItems;
@@ -915,17 +870,16 @@ class _SettingPanelState extends State<SettingPanel>
   /// 构建设定项
   /// [groupUuid] 所属分组 UUID，null 表示无分组
   /// [itemIndex] 组内序号（从1开始）
-  /// [depth] 所属分组深度（顶层分组为0）
+  /// [leftIndent] 左侧缩进，由调用方按分组层级计算
   Widget _buildSettingItemWidget(
     BuildContext context,
     SettingItemModel item,
     String? groupUuid,
     String? selectedId,
     int itemIndex, {
-    int depth = 0,
+    required double leftIndent,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
-    final leftIndent = 30 + depth * _groupIndentExtent;
 
     // 判断当前设定项是否被选中
     final isSelected = _isBatchMode ? _selectedItemIds.contains(item.uuid) : selectedId == item.uuid;
@@ -1583,15 +1537,11 @@ class _SettingPanelState extends State<SettingPanel>
   }
 
   /// 切换分组展开/折叠
-  /// [groupUuid] 为空字符串表示切换未分组
   void _toggleGroup(String groupUuid) {
-    final isUnassigned = groupUuid.isEmpty;
     final provider = context.read<WorkspaceProvider>();
 
     // 判断当前是否为展开状态
-    final isCurrentlyExpanded = isUnassigned
-        ? !_isUnassignedCollapsed
-        : (_groupsOf(provider).where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true);
+    final isCurrentlyExpanded = _groupsOf(provider).where((g) => g.uuid == groupUuid).firstOrNull?.isExpanded ?? true;
 
     // 折叠当前吸顶分组时，记录其起始偏移，折叠后跳转到此位置使分组标题保持可见
     if (isCurrentlyExpanded && _stickyGroupUuid == groupUuid) {
@@ -1601,16 +1551,8 @@ class _SettingPanelState extends State<SettingPanel>
       }
     }
 
-    if (groupUuid.isEmpty) {
-      // 切换未分组的折叠状态
-      setState(() {
-        _isUnassignedCollapsed = !_isUnassignedCollapsed;
-      });
-      _saveUnassignedCollapsedState();
-    } else {
-      // 切换分组的展开状态（通过 Provider 写入数据库）
-      provider.toggleSettingGroupExpanded(groupUuid: groupUuid, isNote: _isNote);
-    }
+    // 切换分组的展开状态（通过 Provider 写入数据库）
+    provider.toggleSettingGroupExpanded(groupUuid: groupUuid, isNote: _isNote);
   }
 
   /// 打开设定项
@@ -1668,14 +1610,8 @@ class _SettingPanelState extends State<SettingPanel>
     final tree = _treeOf(provider);
     final groupUuid = targetItem.groupUuid;
 
-    // 未分组（或分组已不存在）时展开未分组后滚动
+    // 未分组（或分组已不存在）时直接滚动，项始终平铺显示
     if (groupUuid.isEmpty || tree.byUuid(groupUuid) == null) {
-      if (_isUnassignedCollapsed) {
-        setState(() {
-          _isUnassignedCollapsed = false;
-        });
-        _saveUnassignedCollapsedState();
-      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _scrollToSettingItemOffset(targetItem.uuid);
       });

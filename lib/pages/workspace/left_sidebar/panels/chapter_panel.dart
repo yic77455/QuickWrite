@@ -369,7 +369,7 @@ class _ChapterPanelState extends State<ChapterPanel>
       chapter,
       _chapterNumberByUuid[chapterUuid] ?? 0,
       provider.currentTab?.id,
-      chapter.volumeUuid.isNotEmpty,
+      provider.volumes.isNotEmpty,
     );
   }
 
@@ -732,13 +732,13 @@ class _ChapterPanelState extends State<ChapterPanel>
 
   /// 构建单个章节项
   /// [volumeIndex] 卷内序号（从1开始）
-  /// [hasVolume] 表示是否属于某个分卷
+  /// [hasVolumes] 表示当前书籍是否存在分卷，无分卷时平铺不缩进
   Widget _buildChapterItem(
     BuildContext context,
     ChapterModel chapter,
     int volumeIndex,
     String? selectedChapterId,
-    bool hasVolume,
+    bool hasVolumes,
   ) {
     final colorScheme = Theme.of(context).colorScheme;
 
@@ -758,7 +758,7 @@ class _ChapterPanelState extends State<ChapterPanel>
             title: chapter.title,
             subtitle: '${chapter.wordCount}字',
             isSelected: isSelected,
-            leftIndent: hasVolume ? 16 : 8,
+            leftIndent: hasVolumes ? 16 : 8,
             onTap: () => _selectionController.onItemTap(chapter.uuid),
             trailing: _buildSelectableCheckbox(
               context: context,
@@ -776,7 +776,7 @@ class _ChapterPanelState extends State<ChapterPanel>
       subtitle: '${chapter.wordCount}字',
       isSelected: isSelected,
       isPressed: isPressed,
-      leftIndent: hasVolume ? 16 : 8,
+      leftIndent: hasVolumes ? 16 : 8,
       onTap: () => _openChapter(context, chapter),
       onSecondaryTapDown: (details) {
         _showChapterMenu(
