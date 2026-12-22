@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
@@ -35,11 +36,11 @@ class ContentsTopBar extends StatefulWidget {
   /// 收起侧边栏回调
   final VoidCallback onToggleSidebar;
 
-  /// 更多菜单选项选中回调
-  final void Function(String value) onMenuAction;
+  /// 批量操作回调
+  final VoidCallback onBatchAction;
 
-  /// 自定义菜单项（为空则使用默认的"批量操作"菜单项）
-  final List<PopupMenuEntry<String>>? menuItems;
+  /// 更多菜单的附加菜单项
+  final List<ContextMenuItem>? menuItems;
 
   const ContentsTopBar({
     required this.isBatchMode,
@@ -51,7 +52,7 @@ class ContentsTopBar extends StatefulWidget {
     required this.isReversed,
     required this.onToggleReversed,
     required this.onToggleSidebar,
-    required this.onMenuAction,
+    required this.onBatchAction,
     this.menuItems,
     super.key,
   });
@@ -158,54 +159,60 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
     );
   }
 
+  /// 当前生效的显隐项显示勾选图标
+  Widget _visibilityIcon(Color color, bool visible) {
+    return SizedBox(
+      width: ContextMenuMetrics.iconSize,
+      child: MiscCacheService.instance.isNotesVisible() == visible
+          ? Icon(Icons.check, size: 16, color: color)
+          : null,
+    );
+  }
+
   /// 显示更多操作菜单
   void _showMoreMenu(BuildContext context) {
-    // 获取更多操作按钮的位置信息
     final RenderBox? button = _moreButtonKey.currentContext?.findRenderObject() as RenderBox?;
     if (button == null) return;
 
-    final Offset offset = button.localToGlobal(Offset.zero);
-    final Size buttonSize = button.size;
-
-    // 标记菜单打开，按钮保持按下状态
     setState(() {
       _isTopMenuOpen = true;
     });
 
-    // 使用自定义菜单项或默认菜单项
-    final menuItems = widget.menuItems ?? [
-      const PopupMenuItem<String>(
-        value: 'batch',
-        height: 32,
-        padding: EdgeInsets.symmetric(horizontal: 16),
-        child: Text('批量操作'),
+    final items = <ContextMenuItem>[
+      ContextMenuItem(labelText: '批量操作', onTap: widget.onBatchAction),
+      ...?widget.menuItems,
+      const ContextMenuItem.divider(),
+      ContextMenuItem(
+        labelText: '显示笔记',
+        children: [
+          ContextMenuItem(
+            labelText: '显示',
+            iconBuilder: (color) => _visibilityIcon(color, true),
+            onTap: () => MiscCacheService.instance.saveNotesVisible(true),
+          ),
+          ContextMenuItem(
+            labelText: '隐藏',
+            iconBuilder: (color) => _visibilityIcon(color, false),
+            onTap: () => MiscCacheService.instance.saveNotesVisible(false),
+          ),
+        ],
       ),
     ];
 
-    showMenu<String>(
+    ContextMenu.showMenuAt(
       context: context,
-      position: RelativeRect.fromLTRB(
-        offset.dx + buttonSize.width - 120,
-        offset.dy + buttonSize.height + 4,
-        offset.dx + buttonSize.width,
-        offset.dy + buttonSize.height,
-      ),
-      constraints: const BoxConstraints(minWidth: 120, maxWidth: 180),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      // 设置菜单内边距以缩小选项与上下边界的间距
-      menuPadding: const EdgeInsets.symmetric(vertical: 6),
-      items: menuItems,
-    ).then((value) {
-      // 菜单关闭，清除按下状态
-      if (mounted) {
-        setState(() {
-          _isTopMenuOpen = false;
-        });
-      }
-      if (!context.mounted) return;
-      if (value != null) {
-        widget.onMenuAction(value);
-      }
-    });
+      position: button.localToGlobal(Offset.zero),
+      menuItems: items,
+      type: ContextMenuType.dropdownLeft,
+      anchorSize: button.size,
+      fontSize: 13,
+      onDismissed: () {
+        if (mounted) {
+          setState(() {
+            _isTopMenuOpen = false;
+          });
+        }
+      },
+    );
   }
 }

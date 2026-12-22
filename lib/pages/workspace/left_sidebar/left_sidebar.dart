@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
+import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'panels/chapter_panel.dart';
 import 'panels/setting_panel.dart';
@@ -55,7 +56,10 @@ class _LeftSidebarState extends State<LeftSidebar>
     // 避免打开抽屉后才发现面板不对、再从另一个面板滑动切换过来
     final provider = context.read<WorkspaceProvider>();
     _lastTabId = provider.currentTab?.id;
-    _lastProviderIndex = provider.leftSidebarSelectedIndex;
+    final providerIndex = provider.leftSidebarSelectedIndex;
+    _lastProviderIndex = !MiscCacheService.instance.isNotesVisible() && providerIndex == 2
+        ? 0
+        : providerIndex;
     if (provider.isNotesWorkspace) {
       // 笔记专属工作台只展示笔记目录，不创建多面板 PageView
       _currentPageIndex = 2;
@@ -71,6 +75,8 @@ class _LeftSidebarState extends State<LeftSidebar>
     }
     // 初始化 PageController，初始页面为上述面板
     _pageController = PageController(initialPage: _currentPageIndex);
+
+    MiscCacheService.notesVisible.addListener(_onNotesVisibilityChanged);
 
     // 初始化展开/收起动画控制器
     _expandController = AnimationController(
@@ -110,7 +116,10 @@ class _LeftSidebarState extends State<LeftSidebar>
 
     // 监听 Provider 中的选中索引变化，同步更新 PageView
     // 仅在索引被外部改动时同步，避免与初始面板、标签页联动互相覆盖
-    final providerIndex = provider.leftSidebarSelectedIndex;
+    final rawProviderIndex = provider.leftSidebarSelectedIndex;
+    final providerIndex = !MiscCacheService.instance.isNotesVisible() && rawProviderIndex == 2
+        ? 0
+        : rawProviderIndex;
     if (!_isProgrammaticPageChange &&
         providerIndex != _lastProviderIndex &&
         providerIndex != _currentPageIndex) {
@@ -147,10 +156,23 @@ class _LeftSidebarState extends State<LeftSidebar>
     }
   }
 
+  /// 笔记面板显示状态变化时，收起当前笔记页并重建面板
+  void _onNotesVisibilityChanged() {
+    if (!mounted) return;
+    if (!MiscCacheService.instance.isNotesVisible() && _currentPageIndex == 2) {
+      _currentPageIndex = 0;
+      _pageController.jumpToPage(0);
+      context.read<WorkspaceProvider>().setLeftSidebarSelectedIndex(0);
+    }
+    setState(() {});
+  }
+
   /// 标签页对应的面板索引：笔记为 2，设定与设定图谱为 1，其余为 0；备份预览与无标签页不联动面板
   int? _panelIndexForTab(EditorTab? tab) {
     if (tab == null || tab.type == EditorTabType.backupPreview) return null;
-    if (tab.isNote) return 2;
+    if (tab.isNote) {
+      return MiscCacheService.instance.isNotesVisible() ? 2 : 0;
+    }
     return tab.type == EditorTabType.settings ||
             tab.type == EditorTabType.settingGraph
         ? 1
@@ -169,6 +191,7 @@ class _LeftSidebarState extends State<LeftSidebar>
 
   @override
   void dispose() {
+    MiscCacheService.notesVisible.removeListener(_onNotesVisibilityChanged);
     _pageController.dispose();
     _expandController.dispose();
     super.dispose();
@@ -296,7 +319,9 @@ class _LeftSidebarState extends State<LeftSidebar>
   /// 构建标签切换按钮组（iOS 分段控制器风格）
   Widget _buildTabButtons(BuildContext context, WorkspaceProvider provider) {
     return SegmentedControl(
-      labels: const ['章节', '设定', '笔记'],
+      labels: MiscCacheService.instance.isNotesVisible()
+          ? const ['章节', '设定', '笔记']
+          : const ['章节', '设定'],
       selectedIndex: _currentPageIndex,
       onChanged: (index) => _onTabPressed(index, provider),
     );
@@ -351,11 +376,16 @@ class _LeftSidebarState extends State<LeftSidebar>
           provider.setLeftSidebarSelectedIndex(index);
         }
       },
-      children: const [
-        ChapterPanel(),
-        SettingPanel(),
-        SettingPanel(isNotes: true),
-      ],
+      children: MiscCacheService.instance.isNotesVisible()
+          ? const [
+              ChapterPanel(),
+              SettingPanel(),
+              SettingPanel(isNotes: true),
+            ]
+          : const [
+              ChapterPanel(),
+              SettingPanel(),
+            ],
     );
   }
 }

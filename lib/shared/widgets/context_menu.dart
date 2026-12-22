@@ -84,6 +84,12 @@ enum ContextMenuType {
   /// - 点击外部区域时，仅关闭菜单，不响应点击事件
   /// - 需要提供 anchorSize 以计算锚点区域
   dropdown,
+
+  /// 向左展开的下拉菜单
+  ///
+  /// - 定位方式与 [dropdown] 相同，但菜单右边缘对齐锚点右边缘
+  /// - 点击外部区域时，仅关闭菜单，不响应点击事件
+  dropdownLeft,
 }
 
 /// 右键菜单项配置
@@ -413,6 +419,7 @@ class ContextMenu extends StatefulWidget {
   /// 决定菜单的定位策略和点击行为：
   /// - [ContextMenuType.contextMenu]：右键菜单（默认）
   /// - [ContextMenuType.dropdown]：下拉菜单
+  /// - [ContextMenuType.dropdownLeft]：向左展开的下拉菜单
   final ContextMenuType type;
 
   /// 菜单外层内边距（可选，默认使用 [ContextMenuMetrics.menuPadding]）
@@ -1290,10 +1297,10 @@ class _MenuOverlayState extends State<_MenuOverlay>
   /// - 翻转到上方时，菜单底部对齐点击位置
   /// - 翻转到左侧时，菜单右边缘对齐点击位置
   ///
-  /// 下拉菜单（dropdown）：
+  /// 下拉菜单（dropdown / dropdownLeft）：
   /// - position 为锚点左上角，菜单默认显示在锚点下方
+  /// - dropdownLeft 的菜单右边缘对齐锚点右边缘
   /// - 翻转到上方时，菜单底部对齐锚点顶部
-  /// - 翻转到左侧时，菜单右边缘对齐锚点右边缘
   ///
   /// [screenSize] 屏幕尺寸
   /// [menuSize] 菜单实际尺寸
@@ -1302,7 +1309,8 @@ class _MenuOverlayState extends State<_MenuOverlay>
     if (_positionAdjusted) return;
     _positionAdjusted = true;
 
-    final isDropdown = widget.type == ContextMenuType.dropdown;
+    final isDropdown = widget.type != ContextMenuType.contextMenu;
+    final isLeftAligned = widget.type == ContextMenuType.dropdownLeft;
 
     // 下拉菜单：锚点矩形由 position + anchorSize 计算
     final anchorRect = isDropdown && widget.anchorSize != null
@@ -1314,7 +1322,7 @@ class _MenuOverlayState extends State<_MenuOverlay>
 
     if (isDropdown && anchorRect != null) {
       // 下拉菜单：菜单默认出现在锚点下方
-      left = anchorRect.left;
+      left = isLeftAligned ? anchorRect.right - menuSize.width : anchorRect.left;
       top = anchorRect.bottom + 4;
     } else {
       // 右键菜单：菜单左上角对齐点击位置
@@ -1333,6 +1341,7 @@ class _MenuOverlayState extends State<_MenuOverlay>
       }
       if (left < 0) left = 8;
     }
+    if (isLeftAligned && left < 0) left = 8;
 
     // 检查下边界
     if (top + menuSize.height > screenSize.height) {
@@ -1357,7 +1366,7 @@ class _MenuOverlayState extends State<_MenuOverlay>
 
     // 下拉菜单：点击外部仅关闭菜单，不响应点击事件
     // 右键菜单：点击外部关闭菜单的同时响应点击事件
-    final isDropdown = widget.type == ContextMenuType.dropdown;
+    final isDropdown = widget.type != ContextMenuType.contextMenu;
     // 是否消费菜单外部的点击事件
     // null 时自动决定：下拉菜单消费；移动端为触摸操作，菜单外点击仅关闭菜单、
     // 不触发下层组件的点击，避免误触；桌面端右键菜单保持穿透

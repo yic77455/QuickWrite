@@ -310,17 +310,17 @@ class _SettingPanelState extends State<SettingPanel>
       onToggleSidebar: () {
         context.read<WorkspaceProvider>().toggleLeftSidebar();
       },
+      onBatchAction: _enterBatchMode,
       menuItems: [
-        const PopupMenuItem<String>(value: 'batch', height: 32, child: Text('批量操作')),
-        PopupMenuItem<String>(value: 'import', height: 32, child: Text(_isNote ? '导入笔记' : '导入设定')),
+        ContextMenuItem(
+          labelText: _isNote ? '导入笔记' : '导入设定',
+          onTap: () => showImportSettingDialog(
+            context,
+            context.read<WorkspaceProvider>(),
+            isNotes: _isNote,
+          ),
+        ),
       ],
-      onMenuAction: (value) {
-        if (value == 'batch') {
-          _enterBatchMode();
-        } else if (value == 'import') {
-          showImportSettingDialog(context, context.read<WorkspaceProvider>(), isNotes: _isNote);
-        }
-      },
     );
   }
 

@@ -12,6 +12,7 @@ import 'package:quick_write/core/services/cache_services/cache_service.dart';
 /// - 每本书的未分卷组、未分组设定组折叠状态
 /// - 新建章节、设定时分卷或分组选择记忆
 /// - 章节、设定列表是否倒序排列
+/// - 目录侧边栏是否显示笔记面板
 /// - 工具面板功能区与区块显示顺序
 /// - 移动端正文关键词预览开关状态
 /// - 正文敏感词标红开关状态
@@ -20,6 +21,9 @@ class MiscCacheService extends CacheService<MiscCacheData> {
   // ================= 单例模式 =================
 
   static final MiscCacheService instance = MiscCacheService._internal();
+
+  /// 目录侧边栏笔记面板显示状态，供界面实时监听
+  static final ValueNotifier<bool> notesVisible = ValueNotifier<bool>(true);
 
   /// 私有构造函数
   MiscCacheService._internal() : super('misc');
@@ -47,6 +51,7 @@ class MiscCacheService extends CacheService<MiscCacheData> {
       } else {
         debugPrint('MiscCacheService: 使用空数据（缓存文件不存在或为空）');
       }
+      notesVisible.value = _data.showNotesInSidebar;
     } catch (e, stackTrace) {
       debugPrint('MiscCacheService 初始化失败: $e');
       debugPrint('堆栈跟踪: $stackTrace');
@@ -161,6 +166,18 @@ class MiscCacheService extends CacheService<MiscCacheData> {
   /// 保存设定列表排序方式
   Future<bool> saveSettingReversed(bool reversed) async {
     _data = _data.copyWith(isSettingReversed: reversed);
+    return await save(_data);
+  }
+
+  // ================= 目录侧边栏笔记面板 =================
+
+  /// 获取目录侧边栏是否显示笔记面板
+  bool isNotesVisible() => _data.showNotesInSidebar;
+
+  /// 保存目录侧边栏笔记面板显示状态
+  Future<bool> saveNotesVisible(bool visible) async {
+    _data = _data.copyWith(showNotesInSidebar: visible);
+    notesVisible.value = visible;
     return await save(_data);
   }
 

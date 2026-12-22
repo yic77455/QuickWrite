@@ -94,73 +94,11 @@ class CustomThemeSection extends StatelessWidget {
 
   /// 构建主题条目的操作菜单按钮
   Widget _buildThemeMenu(ThemeProvider themeProvider, CustomTheme theme) {
-    // 借助 Builder 取得按钮自身的上下文，用于定位弹出菜单
-    return Builder(
-      builder: (buttonContext) => IconButton(
-        icon: const Icon(Icons.more_horiz, size: 18),
-        tooltip: '更多操作',
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-        onPressed: () => _showThemeMenu(buttonContext, themeProvider, theme),
-      ),
+    return _ThemeMenuButton(
+      onEdit: (context) => _editTheme(context, themeProvider, theme),
+      onRename: (context) => _renameTheme(context, themeProvider, theme),
+      onDelete: (context) => _deleteTheme(context, themeProvider, theme),
     );
-  }
-
-  /// 显示主题条目的操作菜单
-  void _showThemeMenu(
-    BuildContext buttonContext,
-    ThemeProvider themeProvider,
-    CustomTheme theme,
-  ) {
-    final renderBox = buttonContext.findRenderObject() as RenderBox;
-    final offset = renderBox.localToGlobal(Offset.zero);
-    final size = renderBox.size;
-
-    showMenu<String>(
-      context: buttonContext,
-      position: RelativeRect.fromLTRB(
-        offset.dx + size.width - 120,
-        offset.dy + size.height + 4,
-        offset.dx + size.width,
-        offset.dy + size.height,
-      ),
-      constraints: const BoxConstraints(minWidth: 120, maxWidth: 180),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      menuPadding: const EdgeInsets.symmetric(vertical: 6),
-      items: const [
-        PopupMenuItem<String>(
-          value: 'edit',
-          height: 32,
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('编辑配色'),
-        ),
-        PopupMenuItem<String>(
-          value: 'rename',
-          height: 32,
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('重命名'),
-        ),
-        PopupMenuItem<String>(
-          value: 'delete',
-          height: 32,
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: Text('删除'),
-        ),
-      ],
-    ).then((value) {
-      if (!buttonContext.mounted) return;
-      switch (value) {
-        case 'edit':
-          _editTheme(buttonContext, themeProvider, theme);
-          break;
-        case 'rename':
-          _renameTheme(buttonContext, themeProvider, theme);
-          break;
-        case 'delete':
-          _deleteTheme(buttonContext, themeProvider, theme);
-          break;
-      }
-    });
   }
 
   /// 新建主题：创建后立即激活并进入配色编辑
@@ -329,6 +267,73 @@ class _ThemeEntry extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 自定义主题条目的更多菜单按钮
+class _ThemeMenuButton extends StatefulWidget {
+  final void Function(BuildContext context) onEdit;
+  final void Function(BuildContext context) onRename;
+  final void Function(BuildContext context) onDelete;
+
+  const _ThemeMenuButton({
+    required this.onEdit,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  @override
+  State<_ThemeMenuButton> createState() => _ThemeMenuButtonState();
+}
+
+class _ThemeMenuButtonState extends State<_ThemeMenuButton> {
+  final GlobalKey _buttonKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: _buttonKey,
+      icon: const Icon(Icons.more_horiz, size: 18),
+      tooltip: '更多操作',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      onPressed: _showMenu,
+    );
+  }
+
+  void _showMenu() {
+    final RenderBox? button = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (button == null) return;
+
+    ContextMenu.showMenuAt(
+      context: context,
+      position: button.localToGlobal(Offset.zero),
+      menuItems: [
+        ContextMenuItem(
+          labelText: '编辑配色',
+          onTap: () {
+            if (mounted) widget.onEdit(context);
+          },
+        ),
+        ContextMenuItem(
+          labelText: '重命名',
+          onTap: () {
+            if (mounted) widget.onRename(context);
+          },
+        ),
+        ContextMenuItem(
+          labelText: '删除',
+          labelColor: Theme.of(context).colorScheme.error,
+          onTap: () {
+            if (mounted) widget.onDelete(context);
+          },
+        ),
+      ],
+      type: ContextMenuType.dropdownLeft,
+      anchorSize: button.size,
+      showIcons: false,
+      fontSize: 13,
     );
   }
 }

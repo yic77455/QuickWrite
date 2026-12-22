@@ -295,11 +295,7 @@ class _ChapterPanelState extends State<ChapterPanel>
       onToggleSidebar: () {
         context.read<WorkspaceProvider>().toggleLeftSidebar();
       },
-      onMenuAction: (value) {
-        if (value == 'batch') {
-          _enterBatchMode();
-        }
-      },
+      onBatchAction: _enterBatchMode,
     );
   }
 

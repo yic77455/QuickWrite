@@ -515,6 +515,9 @@ class _TabBarWidgetState extends State<TabBarWidget> {
   /// 上一次选中的标签页索引，用于检测切换
   int _lastSelectedIndex = -1;
 
+  /// 更多操作按钮的 GlobalKey，用于定位下拉菜单
+  final GlobalKey _moreButtonKey = GlobalKey();
+
   /// 更多操作菜单是否打开
   bool _isMenuOpen = false;
 
@@ -772,6 +775,7 @@ class _TabBarWidgetState extends State<TabBarWidget> {
               Padding(
                 padding: const EdgeInsets.only(right: 4),
                 child: SmallToolbarButton(
+                  key: _moreButtonKey,
                   icon: Icons.more_horiz_rounded,
                   tooltip: '更多',
                   isMenuOpen: _isMenuOpen,
@@ -786,63 +790,47 @@ class _TabBarWidgetState extends State<TabBarWidget> {
 
   /// 显示更多操作菜单
   void _showMoreMenu(BuildContext context, WorkspaceProvider provider) {
-    final RenderBox button = context.findRenderObject() as RenderBox;
-    final Offset offset = button.localToGlobal(Offset.zero);
-    final Size buttonSize = button.size;
+    final RenderBox? button = _moreButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (button == null) return;
 
-    // 标记菜单打开，按钮保持按下状态
     setState(() {
       _isMenuOpen = true;
     });
 
-    showMenu<String>(
+    ContextMenu.showMenuAt(
       context: context,
-      position: RelativeRect.fromLTRB(
-        offset.dx + buttonSize.width - 120,
-        offset.dy + buttonSize.height + 4,
-        offset.dx + buttonSize.width,
-        offset.dy + buttonSize.height,
-      ),
-      constraints: const BoxConstraints(minWidth: 120, maxWidth: 180),
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      menuPadding: const EdgeInsets.symmetric(vertical: 6),
-      items: [
-        PopupMenuItem<String>(
-          value: 'close_all',
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text('全部关闭'),
+      position: button.localToGlobal(Offset.zero),
+      menuItems: [
+        ContextMenuItem(
+          labelText: '全部关闭',
+          onTap: () => _handleCloseAllTabs(context, provider),
         ),
-        PopupMenuItem<String>(
-          value: 'close_saved',
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text('关闭已保存'),
+        ContextMenuItem(
+          labelText: '关闭已保存',
+          onTap: () => provider.closeSavedTabs(),
         ),
-        PopupMenuItem<String>(
-          value: 'close_others',
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+        ContextMenuItem(
+          labelText: '关闭其他',
           enabled: provider.openedTabs.length > 1,
-          child: Text('关闭其他'),
+          onTap: () {
+            if (provider.currentTab != null) {
+              _handleCloseOtherTabs(context, provider);
+            }
+          },
         ),
       ],
-    ).then((value) {
-      // 菜单关闭，清除按下状态
-      if (mounted) {
-        setState(() {
-          _isMenuOpen = false;
-        });
-      }
-      if (!context.mounted) return;
-      if (value == 'close_all') {
-        _handleCloseAllTabs(context, provider);
-      } else if (value == 'close_others' && provider.currentTab != null) {
-        _handleCloseOtherTabs(context, provider);
-      } else if (value == 'close_saved') {
-        provider.closeSavedTabs();
-      }
-    });
+      type: ContextMenuType.dropdownLeft,
+      anchorSize: button.size,
+      showIcons: false,
+      fontSize: 13,
+      onDismissed: () {
+        if (mounted) {
+          setState(() {
+            _isMenuOpen = false;
+          });
+        }
+      },
+    );
   }
 
   /// 处理关闭所有标签页
