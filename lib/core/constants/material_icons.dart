@@ -43,4 +43,5 @@ class MaterialIcons {
   static const IconData ad = IconData(0xe65a, fontFamily: 'MaterialIconsRounded');
   static const IconData edit_square = IconData(0xf88d, fontFamily: 'MaterialIconsRounded');
   static const IconData note_stack = IconData(0xf562, fontFamily: 'MaterialIconsRoundedSemiBold');
+  static const IconData left_panel_close = IconData(0xf717, fontFamily: 'MaterialIconsRounded');
 }

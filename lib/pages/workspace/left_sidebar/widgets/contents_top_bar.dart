@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
@@ -140,7 +141,7 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
           // 收起侧边栏按钮（移动端抽屉通过遮罩或手势关闭，无需此按钮）
           if (!PlatformCapabilities.isMobile) ...[
             SmallToolbarButton(
-              icon: Icons.chevron_left_rounded,
+              icon: MaterialIcons.left_panel_close,
               tooltip: '收起侧边栏',
               onPressed: widget.onToggleSidebar,
             ),
