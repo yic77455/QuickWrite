@@ -295,6 +295,145 @@ class RecycleItemService {
     }
   }
 
+  /// 将分卷及其章节移入回收站
+  ///
+  /// 分卷自身生成一条回收项，章节作为其子项一并记录，
+  /// 恢复或彻底删除分卷时按父子关系整体处理
+  Future<bool> moveVolumeToRecycleBin({
+    required VolumeModel volume,
+    required List<ChapterModel> chapters,
+    required String bookTitle,
+    required String bookFolderPath,
+  }) async {
+    try {
+      final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
+      final itemsDir = Directory('$recycleBinPath${Platform.pathSeparator}items');
+      if (!itemsDir.existsSync()) {
+        await itemsDir.create(recursive: true);
+      }
+
+      final volumeItem = RecycleItemModel.fromVolume(
+        volume: volume,
+        bookTitle: bookTitle,
+        childCount: chapters.length,
+      );
+      final recycleItems = <RecycleItemModel>[volumeItem];
+
+      for (final chapter in chapters) {
+        final recycleFileUuid = const Uuid().v4();
+        final recycleFilePath = 'items${Platform.pathSeparator}$recycleFileUuid.txt';
+        final recycleFileFullPath = '$recycleBinPath${Platform.pathSeparator}$recycleFilePath';
+        final sourceFilePath =
+            '$bookFolderPath${Platform.pathSeparator}chapters'
+            '${Platform.pathSeparator}${relativePathToPlatform(chapter.filePath)}';
+        final sourceFile = File(sourceFilePath);
+        if (sourceFile.existsSync()) {
+          await sourceFile.rename(recycleFileFullPath);
+        }
+
+        recycleItems.add(
+          RecycleItemModel.fromChapter(
+            chapter: chapter,
+            bookTitle: bookTitle,
+            containerName: volume.name,
+            recycleFilePath: recycleFilePath,
+          )..parentRecycleUuid = volumeItem.uuid,
+        );
+      }
+
+      await _db.writeTxn(() async {
+        await _db.recycleItemModels.putAll(recycleItems);
+      });
+      return true;
+    } catch (e) {
+      debugPrint('分卷移入回收站失败: $e');
+      return false;
+    }
+  }
+
+  /// 将设定分组及其子分组、设定项移入回收站
+  ///
+  /// 根分组生成一条回收项，子分组与设定项作为其子项记录，
+  /// 恢复或彻底删除分组时按父子关系整体处理
+  Future<bool> moveSettingGroupToRecycleBin({
+    required SettingGroupModel group,
+    required List<SettingGroupModel> subtreeGroups,
+    required List<SettingItemModel> items,
+    required String bookTitle,
+    required String bookFolderPath,
+    required SettingGroupTree tree,
+  }) async {
+    try {
+      final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
+      final itemsDir = Directory('$recycleBinPath${Platform.pathSeparator}items');
+      if (!itemsDir.existsSync()) {
+        await itemsDir.create(recursive: true);
+      }
+
+      final parentNamePath = group.parentUuid.isEmpty
+          ? ''
+          : tree.pathNamesOf(group.parentUuid).join(' / ');
+      final rootItem = RecycleItemModel.fromSettingGroup(
+        group: group,
+        bookTitle: bookTitle,
+        parentNamePath: parentNamePath,
+        childCount: items.length,
+      );
+      final recycleItems = <RecycleItemModel>[rootItem];
+
+      for (final childGroup in subtreeGroups) {
+        if (childGroup.uuid == group.uuid) continue;
+        final childParentPath = childGroup.parentUuid.isEmpty
+            ? ''
+            : tree.pathNamesOf(childGroup.parentUuid).join(' / ');
+        recycleItems.add(
+          RecycleItemModel.fromSettingGroup(
+            group: childGroup,
+            bookTitle: bookTitle,
+            parentNamePath: childParentPath,
+            childCount: items.where((i) => i.groupUuid == childGroup.uuid).length,
+          )..parentRecycleUuid = rootItem.uuid,
+        );
+      }
+
+      for (final item in items) {
+        final recycleFileUuid = const Uuid().v4();
+        final recycleFilePath = 'items${Platform.pathSeparator}$recycleFileUuid.txt';
+        final recycleFileFullPath = '$recycleBinPath${Platform.pathSeparator}$recycleFilePath';
+        final sourceFilePath =
+            '$bookFolderPath${Platform.pathSeparator}settings'
+            '${Platform.pathSeparator}${relativePathToPlatform(item.filePath)}';
+        final sourceFile = File(sourceFilePath);
+        if (sourceFile.existsSync()) {
+          await sourceFile.rename(recycleFileFullPath);
+        }
+
+        await _moveSettingCompanionFilesToRecycleBin(
+          itemFilePath: sourceFilePath,
+          recycleBinPath: recycleBinPath,
+          recycleFilePath: recycleFilePath,
+        );
+
+        recycleItems.add(
+          RecycleItemModel.fromSettingItem(
+            item: item,
+            bookTitle: bookTitle,
+            containerName: tree.byUuid(item.groupUuid)?.name ?? '',
+            recycleFilePath: recycleFilePath,
+          )..parentRecycleUuid = rootItem.uuid,
+        );
+      }
+
+      await _db.writeTxn(() async {
+        await _db.recycleItemModels.putAll(recycleItems);
+      });
+      return true;
+    } catch (e) {
+      debugPrint('设定分组移入回收站失败: $e');
+      return false;
+    }
+  }
+
   // ================= 读取数据 =================
 
   /// 加载所有回收项（按删除时间降序）
@@ -529,6 +668,322 @@ class RecycleItemService {
       debugPrint('恢复设定项失败: $e');
       return null;
     }
+  }
+
+  /// 恢复分卷及其章节
+  ///
+  /// [item] 分卷回收项
+  /// [bookFolderPath] 目标书籍文件夹路径
+  /// [existingChapters] 书籍现有章节列表（可变副本由方法内部维护）
+  /// [existingVolumes] 书籍现有分卷列表
+  /// 返回恢复后的 VolumeModel，失败返回 null
+  Future<VolumeModel?> restoreVolume({
+    required RecycleItemModel item,
+    required String bookFolderPath,
+    required List<ChapterModel> existingChapters,
+    required List<VolumeModel> existingVolumes,
+  }) async {
+    try {
+      final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
+      final allItems = await _db.recycleItemModels.where().findAll();
+      final children = allItems
+          .where((c) => c.parentRecycleUuid == item.uuid && c.isChapter)
+          .toList()
+        ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+
+      final chapters = List<ChapterModel>.from(existingChapters);
+      final volumes = List<VolumeModel>.from(existingVolumes);
+
+      final bool volumeUuidOccupied = volumes.any((v) => v.uuid == item.itemUuid);
+      final String volumeUuid = volumeUuidOccupied ? const Uuid().v4() : item.itemUuid;
+      String volumeName = item.title;
+      int volumeSuffix = 1;
+      while (volumes.any((v) => v.name == volumeName)) {
+        volumeName = '${item.title} ($volumeSuffix)';
+        volumeSuffix++;
+      }
+      final int maxVolumeOrder = volumes.fold<int>(
+        0,
+        (max, v) => v.orderIndex > max ? v.orderIndex : max,
+      );
+      final restoredVolume = item.toVolumeModel(
+        uuid: volumeUuid,
+        orderIndex: maxVolumeOrder + 1,
+      )..name = volumeName;
+      volumes.add(restoredVolume);
+
+      final String sanitizedVolume = _sanitizeFileName(volumeName);
+      final String targetDirPath =
+          '$bookFolderPath${Platform.pathSeparator}chapters${Platform.pathSeparator}$sanitizedVolume';
+      final targetDir = Directory(targetDirPath);
+      if (!targetDir.existsSync()) {
+        await targetDir.create(recursive: true);
+      }
+
+      final restoredChapters = <ChapterModel>[];
+      final deleteIds = <int>[item.id];
+      final detachedChildren = <RecycleItemModel>[];
+
+      for (final child in children) {
+        try {
+          final recycleFile = File(
+            '$recycleBinPath${Platform.pathSeparator}${child.recycleFilePath}',
+          );
+          if (!recycleFile.existsSync()) {
+            detachedChildren.add(child..parentRecycleUuid = '');
+            continue;
+          }
+
+          final bool uuidOccupied = chapters.any((c) => c.uuid == child.itemUuid);
+          final String restoredUuid = uuidOccupied ? const Uuid().v4() : child.itemUuid;
+
+          String finalTitle = child.title;
+          int suffix = 1;
+          while (chapters.any((c) => c.title == finalTitle)) {
+            finalTitle = '${child.title} ($suffix)';
+            suffix++;
+          }
+
+          final String sanitizedTitle = _sanitizeFileName(finalTitle);
+          final String newRelativePath = joinRelativePath([sanitizedVolume, '$sanitizedTitle.txt']);
+          final String targetFilePath =
+              '$bookFolderPath${Platform.pathSeparator}chapters'
+              '${Platform.pathSeparator}${relativePathToPlatform(newRelativePath)}';
+          await recycleFile.rename(targetFilePath);
+
+          final sameContainerChapters =
+              chapters.where((c) => c.volumeUuid == volumeUuid).toList();
+          final restoredChapter = child.toChapterModel(
+            uuid: restoredUuid,
+            filePath: newRelativePath,
+            orderIndex: chapters.length,
+            volumeOrderIndex: sameContainerChapters.length,
+          )
+            ..title = finalTitle
+            ..volumeUuid = volumeUuid;
+
+          restoredChapters.add(restoredChapter);
+          chapters.add(restoredChapter);
+          deleteIds.add(child.id);
+        } catch (e) {
+          debugPrint('恢复分卷内章节失败: $e');
+          detachedChildren.add(child..parentRecycleUuid = '');
+        }
+      }
+
+      await _db.writeTxn(() async {
+        await _db.recycleItemModels.deleteAll(deleteIds);
+        if (detachedChildren.isNotEmpty) {
+          await _db.recycleItemModels.putAll(detachedChildren);
+        }
+        await _db.volumeModels.put(restoredVolume);
+        if (restoredChapters.isNotEmpty) {
+          await _db.chapterModels.putAll(restoredChapters);
+        }
+      });
+
+      return restoredVolume;
+    } catch (e) {
+      debugPrint('恢复分卷失败: $e');
+      return null;
+    }
+  }
+
+  /// 恢复设定分组及其子分组、设定项
+  ///
+  /// [item] 分组回收项
+  /// [bookFolderPath] 目标书籍文件夹路径
+  /// [existingItems] 书籍现有设定项列表
+  /// [existingGroups] 书籍现有分组列表
+  /// 返回恢复后的根分组，失败返回 null
+  Future<SettingGroupModel?> restoreSettingGroup({
+    required RecycleItemModel item,
+    required String bookFolderPath,
+    required List<SettingItemModel> existingItems,
+    required List<SettingGroupModel> existingGroups,
+  }) async {
+    try {
+      final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
+      final allItems = await _db.recycleItemModels.where().findAll();
+      final children = allItems.where((c) => c.parentRecycleUuid == item.uuid).toList();
+      final childGroups = children.where((c) => c.isSettingGroup).toList()
+        ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+      final childItems = children.where((c) => c.isSetting).toList()
+        ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+
+      final groups = List<SettingGroupModel>.from(existingGroups);
+      final items = List<SettingItemModel>.from(existingItems);
+
+      final bool parentExists = item.containerUuid.isNotEmpty &&
+          groups.any((g) => g.uuid == item.containerUuid);
+      final rootGroup = _createRestoredGroup(
+        recycleItem: item,
+        groups: groups,
+        parentUuid: parentExists ? item.containerUuid : '',
+      );
+      groups.add(rootGroup);
+
+      final restoredGroups = <SettingGroupModel>[rootGroup];
+      final groupUuidMap = <String, String>{item.itemUuid: rootGroup.uuid};
+
+      // 按原父分组映射逐层恢复子分组，无法解析父级的剩余分组挂到根分组
+      final pending = List<RecycleItemModel>.from(childGroups);
+      var progressed = true;
+      while (pending.isNotEmpty && progressed) {
+        progressed = false;
+        for (int i = 0; i < pending.length; i++) {
+          final child = pending[i];
+          final String mappedParent = child.containerUuid == item.itemUuid
+              ? rootGroup.uuid
+              : groupUuidMap[child.containerUuid] ?? '';
+          if (mappedParent.isEmpty && child.containerUuid.isNotEmpty) continue;
+
+          final restored = _createRestoredGroup(
+            recycleItem: child,
+            groups: groups,
+            parentUuid: mappedParent.isEmpty ? rootGroup.uuid : mappedParent,
+          );
+          groups.add(restored);
+          restoredGroups.add(restored);
+          groupUuidMap[child.itemUuid] = restored.uuid;
+          pending.removeAt(i);
+          i--;
+          progressed = true;
+        }
+      }
+      for (final child in pending) {
+        final restored = _createRestoredGroup(
+          recycleItem: child,
+          groups: groups,
+          parentUuid: rootGroup.uuid,
+        );
+        groups.add(restored);
+        restoredGroups.add(restored);
+        groupUuidMap[child.itemUuid] = restored.uuid;
+      }
+
+      final restoredItems = <SettingItemModel>[];
+      final deleteIds = <int>[item.id];
+      final detachedChildren = <RecycleItemModel>[];
+
+      for (final child in childItems) {
+        try {
+          final recycleFile = File(
+            '$recycleBinPath${Platform.pathSeparator}${child.recycleFilePath}',
+          );
+          if (!recycleFile.existsSync()) {
+            detachedChildren.add(child..parentRecycleUuid = '');
+            continue;
+          }
+
+          final bool uuidOccupied = items.any((i) => i.uuid == child.itemUuid);
+          final String restoredUuid = uuidOccupied ? const Uuid().v4() : child.itemUuid;
+
+          String finalTitle = child.title;
+          int suffix = 1;
+          while (items.any((i) => i.title == finalTitle)) {
+            finalTitle = '${child.title} ($suffix)';
+            suffix++;
+          }
+
+          final String targetGroupUuid = groupUuidMap[child.containerUuid] ?? rootGroup.uuid;
+          final tree = SettingGroupTree(groups);
+          final List<String> groupNames = tree.pathNamesOf(targetGroupUuid);
+
+          final bool isGraph = await _looksLikeGraphFile(recycleFile);
+          final String extension = isGraph
+              ? GlobalConstants.settingGraphFileExtension
+              : GlobalConstants.settingFileExtension;
+          final String sanitizedTitle = _sanitizeFileName(finalTitle);
+          final List<String> sanitizedGroupNames = groupNames.map(_sanitizeFileName).toList();
+          final String newRelativePath = sanitizedGroupNames.isNotEmpty
+              ? joinRelativePath([...sanitizedGroupNames, '$sanitizedTitle$extension'])
+              : '$sanitizedTitle$extension';
+
+          final String targetDirPath = sanitizedGroupNames.isNotEmpty
+              ? [bookFolderPath, 'settings', ...sanitizedGroupNames].join(Platform.pathSeparator)
+              : '$bookFolderPath${Platform.pathSeparator}settings';
+          final targetDir = Directory(targetDirPath);
+          if (!targetDir.existsSync()) {
+            await targetDir.create(recursive: true);
+          }
+
+          final String targetFilePath =
+              '$bookFolderPath${Platform.pathSeparator}settings'
+              '${Platform.pathSeparator}${relativePathToPlatform(newRelativePath)}';
+          await recycleFile.rename(targetFilePath);
+
+          await _restoreSettingCompanionFiles(
+            recycleBinPath: recycleBinPath,
+            recycleFilePath: child.recycleFilePath,
+            targetFilePath: targetFilePath,
+          );
+
+          final sameContainerItems =
+              items.where((i) => i.groupUuid == targetGroupUuid).toList();
+          final restoredItem = child.toSettingItemModel(
+            uuid: restoredUuid,
+            filePath: newRelativePath,
+            orderIndex: items.length,
+            groupOrderIndex: sameContainerItems.length,
+          )
+            ..title = finalTitle
+            ..groupUuid = targetGroupUuid;
+
+          restoredItems.add(restoredItem);
+          items.add(restoredItem);
+          deleteIds.add(child.id);
+        } catch (e) {
+          debugPrint('恢复分组内设定项失败: $e');
+          detachedChildren.add(child..parentRecycleUuid = '');
+        }
+      }
+
+      await _db.writeTxn(() async {
+        await _db.recycleItemModels.deleteAll(deleteIds);
+        if (detachedChildren.isNotEmpty) {
+          await _db.recycleItemModels.putAll(detachedChildren);
+        }
+        await _db.settingGroupModels.putAll(restoredGroups);
+        if (restoredItems.isNotEmpty) {
+          await _db.settingItemModels.putAll(restoredItems);
+        }
+      });
+
+      return rootGroup;
+    } catch (e) {
+      debugPrint('恢复设定分组失败: $e');
+      return null;
+    }
+  }
+
+  /// 创建恢复后的设定分组，处理 UUID 与同级重名冲突
+  SettingGroupModel _createRestoredGroup({
+    required RecycleItemModel recycleItem,
+    required List<SettingGroupModel> groups,
+    required String parentUuid,
+  }) {
+    final tree = SettingGroupTree(groups);
+    final siblings = tree.childrenOf(parentUuid);
+    final bool uuidOccupied = groups.any((g) => g.uuid == recycleItem.itemUuid);
+    final String uuid = uuidOccupied ? const Uuid().v4() : recycleItem.itemUuid;
+
+    String name = recycleItem.title;
+    int suffix = 1;
+    while (siblings.any((g) => g.name == name)) {
+      name = '${recycleItem.title} ($suffix)';
+      suffix++;
+    }
+
+    final int maxOrder = siblings.fold<int>(
+      0,
+      (max, g) => g.orderIndex > max ? g.orderIndex : max,
+    );
+    return recycleItem.toSettingGroupModel(
+      uuid: uuid,
+      parentUuid: parentUuid,
+      orderIndex: maxOrder + 1,
+    )..name = name;
   }
 
   /// 批量恢复章节
@@ -820,25 +1275,19 @@ class RecycleItemService {
 
   /// 彻底删除单个回收项
   ///
-  /// [item] 要彻底删除的回收项
+  /// 容器项（分卷/分组）会连同其子项一并彻底删除
   Future<void> deleteItemPermanently(RecycleItemModel item) async {
     try {
-      // 删除回收站中的文件
+      final allItems = await _db.recycleItemModels.where().findAll();
+      final targets = _withDescendants(item, allItems);
       final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
-      final recycleFileFullPath = '$recycleBinPath${Platform.pathSeparator}${item.recycleFilePath}';
-      final file = File(recycleFileFullPath);
-      if (file.existsSync()) {
-        await file.delete();
+
+      for (final target in targets) {
+        await _deleteRecycleFiles(target, recycleBinPath);
       }
 
-      // 设定项的伴生文件随正文一同彻底删除
-      if (item.isSetting) {
-        await _deleteSettingCompanionFiles(recycleBinPath, item.recycleFilePath);
-      }
-
-      // 删除数据库记录
       await _db.writeTxn(() async {
-        await _db.recycleItemModels.delete(item.id);
+        await _db.recycleItemModels.deleteAll(targets.map((t) => t.id).toList());
       });
     } catch (e) {
       debugPrint('彻底删除回收项失败: $e');
@@ -847,34 +1296,62 @@ class RecycleItemService {
 
   /// 批量彻底删除回收项
   ///
-  /// [items] 要彻底删除的回收项列表
+  /// [items] 要彻底删除的回收项列表，容器项会连同其子项一并删除
   Future<void> deleteItemsPermanentlyBatch(List<RecycleItemModel> items) async {
     if (items.isEmpty) return;
 
     try {
       final recycleBinPath = await AppPaths.instance.getRecycleBinPath();
-      final idsToDelete = items.map((i) => i.id).toList();
-
-      // 删除所有文件
+      final allItems = await _db.recycleItemModels.where().findAll();
+      final targetById = <int, RecycleItemModel>{};
       for (final item in items) {
-        final recycleFileFullPath = '$recycleBinPath${Platform.pathSeparator}${item.recycleFilePath}';
-        final file = File(recycleFileFullPath);
-        if (file.existsSync()) {
-          await file.delete();
-        }
-
-        // 设定项的伴生文件随正文一同彻底删除
-        if (item.isSetting) {
-          await _deleteSettingCompanionFiles(recycleBinPath, item.recycleFilePath);
+        for (final target in _withDescendants(item, allItems)) {
+          targetById[target.id] = target;
         }
       }
+      final targets = targetById.values.toList();
 
-      // 批量删除数据库记录
+      for (final target in targets) {
+        await _deleteRecycleFiles(target, recycleBinPath);
+      }
+
       await _db.writeTxn(() async {
-        await _db.recycleItemModels.deleteAll(idsToDelete);
+        await _db.recycleItemModels.deleteAll(targets.map((t) => t.id).toList());
       });
     } catch (e) {
       debugPrint('批量彻底删除回收项失败: $e');
+    }
+  }
+
+  /// 收集回收项自身及其全部后代回收项
+  List<RecycleItemModel> _withDescendants(
+    RecycleItemModel root,
+    List<RecycleItemModel> allItems,
+  ) {
+    final result = <RecycleItemModel>[];
+    final visited = <String>{};
+    final queue = <RecycleItemModel>[root];
+    while (queue.isNotEmpty) {
+      final current = queue.removeLast();
+      if (!visited.add(current.uuid)) continue;
+      result.add(current);
+      queue.addAll(allItems.where((i) => i.parentRecycleUuid == current.uuid));
+    }
+    return result;
+  }
+
+  /// 删除回收项在回收站目录中的正文与伴生文件
+  Future<void> _deleteRecycleFiles(
+    RecycleItemModel item,
+    String recycleBinPath,
+  ) async {
+    if (item.recycleFilePath.isEmpty) return;
+    final file = File('$recycleBinPath${Platform.pathSeparator}${item.recycleFilePath}');
+    if (file.existsSync()) {
+      await file.delete();
+    }
+    if (item.isSetting) {
+      await _deleteSettingCompanionFiles(recycleBinPath, item.recycleFilePath);
     }
   }
 

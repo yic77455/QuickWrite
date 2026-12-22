@@ -173,19 +173,62 @@ class MetadataSync {
     restoredKeys[kBooksCollection]!.addAll(bookKeys);
 
     final recycledItems = await isar.recycleItemModels.where().findAll();
+    final volumeItems = [
+      for (final item in recycledItems)
+        if (item.isVolume &&
+            tombstones[kVolumesCollection]?.contains(item.itemUuid) == true)
+          item,
+    ];
+    final groupItems = [
+      for (final item in recycledItems)
+        if (item.isSettingGroup &&
+            tombstones[kSettingGroupsCollection]?.contains(item.itemUuid) ==
+                true)
+          item,
+    ];
+    final restoredContainerUuids = {
+      for (final item in [...volumeItems, ...groupItems]) item.uuid,
+    };
     final chapterItems = [
       for (final item in recycledItems)
         if (item.isChapter &&
+            !restoredContainerUuids.contains(item.parentRecycleUuid) &&
             tombstones[kChaptersCollection]?.contains(item.itemUuid) == true)
           item,
     ];
     final settingItems = [
       for (final item in recycledItems)
         if (item.isSetting &&
+            !restoredContainerUuids.contains(item.parentRecycleUuid) &&
             tombstones[kSettingItemsCollection]?.contains(item.itemUuid) ==
                 true)
           item,
     ];
+    final childChapterUuids = <String>{
+      for (final item in recycledItems)
+        if (item.isChapter && restoredContainerUuids.contains(item.parentRecycleUuid))
+          item.itemUuid,
+    };
+    final childSettingUuids = <String>{
+      for (final item in recycledItems)
+        if (item.isSetting && restoredContainerUuids.contains(item.parentRecycleUuid))
+          item.itemUuid,
+    };
+    if (volumeItems.isNotEmpty || groupItems.isNotEmpty) {
+      await _restoreRecycledContainers(
+        isar: isar,
+        volumeItems: volumeItems,
+        groupItems: groupItems,
+      );
+      restoredKeys[kVolumesCollection]!.addAll(
+        volumeItems.map((item) => item.itemUuid),
+      );
+      restoredKeys[kSettingGroupsCollection]!.addAll(
+        groupItems.map((item) => item.itemUuid),
+      );
+      restoredKeys[kChaptersCollection]!.addAll(childChapterUuids);
+      restoredKeys[kSettingItemsCollection]!.addAll(childSettingUuids);
+    }
     if (chapterItems.isNotEmpty || settingItems.isNotEmpty) {
       await _restoreRecycledItems(
         isar: isar,
@@ -327,6 +370,51 @@ class MetadataSync {
         existingGroupsOf: (bookUuid) => isar.settingGroupModels
             .where()
             .bookUuidEqualTo(bookUuid)
+            .findAllSync(),
+      );
+    }
+  }
+
+  /// 从回收站恢复被删除的分卷与设定分组及其子项
+  Future<void> _restoreRecycledContainers({
+    required Isar isar,
+    required List<RecycleItemModel> volumeItems,
+    required List<RecycleItemModel> groupItems,
+  }) async {
+    final titles = {
+      for (final book in await isar.bookModels.where().findAll())
+        book.uuid: book.title,
+    };
+    final worksPath = await AppPaths.instance.getBooksPath();
+    String folderOf(String bookUuid) =>
+        _joinPath([worksPath, titles[bookUuid] ?? bookUuid]);
+
+    final service = RecycleItemService.instance..initialize(isar);
+    for (final item in volumeItems) {
+      await service.restoreVolume(
+        item: item,
+        bookFolderPath: folderOf(item.bookUuid),
+        existingChapters: isar.chapterModels
+            .where()
+            .bookUuidEqualTo(item.bookUuid)
+            .findAllSync(),
+        existingVolumes: isar.volumeModels
+            .where()
+            .bookUuidEqualTo(item.bookUuid)
+            .findAllSync(),
+      );
+    }
+    for (final item in groupItems) {
+      await service.restoreSettingGroup(
+        item: item,
+        bookFolderPath: folderOf(item.bookUuid),
+        existingItems: isar.settingItemModels
+            .where()
+            .bookUuidEqualTo(item.bookUuid)
+            .findAllSync(),
+        existingGroups: isar.settingGroupModels
+            .where()
+            .bookUuidEqualTo(item.bookUuid)
             .findAllSync(),
       );
     }

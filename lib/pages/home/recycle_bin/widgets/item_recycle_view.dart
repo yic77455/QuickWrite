@@ -45,7 +45,7 @@ class ItemRecycleView extends StatelessWidget {
       return const RecycleEmptyState(
         icon: Icons.auto_delete_outlined,
         title: '章节回收站是空的',
-        description: '删除的章节和设定项会在这里保留，你可以随时恢复',
+        description: '删除的章节、设定项、分卷和分组会在这里保留，你可以随时恢复',
       );
     }
 
@@ -184,17 +184,24 @@ class _ItemRecycleCard extends StatelessWidget {
                           color: colorScheme.onSurface.withValues(alpha: 0.6),
                         ),
                         _MetaChip(
-                          icon: item.isChapter
+                          icon: item.isChapter || item.isVolume
                               ? Icons.folder_outlined
                               : Icons.category_outlined,
                           text: item.displayContainerName,
                           color: colorScheme.onSurface.withValues(alpha: 0.6),
                         ),
-                        _MetaChip(
-                          icon: Icons.text_fields_rounded,
-                          text: item.displayWordCount,
-                          color: colorScheme.onSurface.withValues(alpha: 0.6),
-                        ),
+                        if (item.isContainer)
+                          _MetaChip(
+                            icon: Icons.format_list_numbered_rounded,
+                            text: item.displayChildCount,
+                            color: colorScheme.onSurface.withValues(alpha: 0.6),
+                          )
+                        else
+                          _MetaChip(
+                            icon: Icons.text_fields_rounded,
+                            text: item.displayWordCount,
+                            color: colorScheme.onSurface.withValues(alpha: 0.6),
+                          ),
                         _MetaChip(
                           icon: Icons.delete_outline_rounded,
                           text: item.displayDeletedDate,
@@ -238,16 +245,28 @@ class _ItemRecycleCard extends StatelessWidget {
 
   /// 构建类型图标
   ///
-  /// 章节显示文章图标，设定项显示标签图标
+  /// 章节、设定项、分卷、分组分别使用不同图标与配色
   Widget _buildTypeIcon(ColorScheme colorScheme) {
-    final isChapter = item.isChapter;
-    final icon = isChapter ? Icons.description_outlined : Icons.account_tree_outlined;
-    final bgColor = isChapter
-        ? colorScheme.primaryContainer.withValues(alpha: 0.6)
-        : colorScheme.secondaryContainer.withValues(alpha: 0.6);
-    final iconColor = isChapter
-        ? colorScheme.onPrimaryContainer
-        : colorScheme.onSecondaryContainer;
+    final IconData icon;
+    final Color bgColor;
+    final Color iconColor;
+    if (item.isChapter) {
+      icon = Icons.description_outlined;
+      bgColor = colorScheme.primaryContainer.withValues(alpha: 0.6);
+      iconColor = colorScheme.onPrimaryContainer;
+    } else if (item.isSetting) {
+      icon = Icons.account_tree_outlined;
+      bgColor = colorScheme.secondaryContainer.withValues(alpha: 0.6);
+      iconColor = colorScheme.onSecondaryContainer;
+    } else if (item.isVolume) {
+      icon = Icons.collections_bookmark_outlined;
+      bgColor = colorScheme.tertiaryContainer.withValues(alpha: 0.6);
+      iconColor = colorScheme.onTertiaryContainer;
+    } else {
+      icon = Icons.folder_copy_outlined;
+      bgColor = colorScheme.tertiaryContainer.withValues(alpha: 0.6);
+      iconColor = colorScheme.onTertiaryContainer;
+    }
 
     return Container(
       width: 40,

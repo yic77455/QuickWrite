@@ -27,58 +27,73 @@ const RecycleItemModelSchema = CollectionSchema(
       name: r'bookUuid',
       type: IsarType.string,
     ),
-    r'containerName': PropertySchema(
+    r'childCount': PropertySchema(
       id: 2,
+      name: r'childCount',
+      type: IsarType.long,
+    ),
+    r'containerName': PropertySchema(
+      id: 3,
       name: r'containerName',
       type: IsarType.string,
     ),
     r'containerUuid': PropertySchema(
-      id: 3,
+      id: 4,
       name: r'containerUuid',
       type: IsarType.string,
     ),
     r'createdAt': PropertySchema(
-      id: 4,
+      id: 5,
       name: r'createdAt',
       type: IsarType.dateTime,
     ),
     r'deletedAt': PropertySchema(
-      id: 5,
+      id: 6,
       name: r'deletedAt',
       type: IsarType.dateTime,
     ),
     r'itemType': PropertySchema(
-      id: 6,
+      id: 7,
       name: r'itemType',
       type: IsarType.string,
     ),
     r'itemUuid': PropertySchema(
-      id: 7,
+      id: 8,
       name: r'itemUuid',
       type: IsarType.string,
     ),
+    r'orderIndex': PropertySchema(
+      id: 9,
+      name: r'orderIndex',
+      type: IsarType.long,
+    ),
+    r'parentRecycleUuid': PropertySchema(
+      id: 10,
+      name: r'parentRecycleUuid',
+      type: IsarType.string,
+    ),
     r'recycleFilePath': PropertySchema(
-      id: 8,
+      id: 11,
       name: r'recycleFilePath',
       type: IsarType.string,
     ),
     r'title': PropertySchema(
-      id: 9,
+      id: 12,
       name: r'title',
       type: IsarType.string,
     ),
     r'updatedAt': PropertySchema(
-      id: 10,
+      id: 13,
       name: r'updatedAt',
       type: IsarType.dateTime,
     ),
     r'uuid': PropertySchema(
-      id: 11,
+      id: 14,
       name: r'uuid',
       type: IsarType.string,
     ),
     r'wordCount': PropertySchema(
-      id: 12,
+      id: 15,
       name: r'wordCount',
       type: IsarType.long,
     )
@@ -127,6 +142,19 @@ const RecycleItemModelSchema = CollectionSchema(
           caseSensitive: true,
         )
       ],
+    ),
+    r'parentRecycleUuid': IndexSchema(
+      id: 7941357446676787229,
+      name: r'parentRecycleUuid',
+      unique: false,
+      replace: false,
+      properties: [
+        IndexPropertySchema(
+          name: r'parentRecycleUuid',
+          type: IndexType.hash,
+          caseSensitive: true,
+        )
+      ],
     )
   },
   links: {},
@@ -149,6 +177,7 @@ int _recycleItemModelEstimateSize(
   bytesCount += 3 + object.containerUuid.length * 3;
   bytesCount += 3 + object.itemType.length * 3;
   bytesCount += 3 + object.itemUuid.length * 3;
+  bytesCount += 3 + object.parentRecycleUuid.length * 3;
   bytesCount += 3 + object.recycleFilePath.length * 3;
   bytesCount += 3 + object.title.length * 3;
   bytesCount += 3 + object.uuid.length * 3;
@@ -163,17 +192,20 @@ void _recycleItemModelSerialize(
 ) {
   writer.writeString(offsets[0], object.bookTitle);
   writer.writeString(offsets[1], object.bookUuid);
-  writer.writeString(offsets[2], object.containerName);
-  writer.writeString(offsets[3], object.containerUuid);
-  writer.writeDateTime(offsets[4], object.createdAt);
-  writer.writeDateTime(offsets[5], object.deletedAt);
-  writer.writeString(offsets[6], object.itemType);
-  writer.writeString(offsets[7], object.itemUuid);
-  writer.writeString(offsets[8], object.recycleFilePath);
-  writer.writeString(offsets[9], object.title);
-  writer.writeDateTime(offsets[10], object.updatedAt);
-  writer.writeString(offsets[11], object.uuid);
-  writer.writeLong(offsets[12], object.wordCount);
+  writer.writeLong(offsets[2], object.childCount);
+  writer.writeString(offsets[3], object.containerName);
+  writer.writeString(offsets[4], object.containerUuid);
+  writer.writeDateTime(offsets[5], object.createdAt);
+  writer.writeDateTime(offsets[6], object.deletedAt);
+  writer.writeString(offsets[7], object.itemType);
+  writer.writeString(offsets[8], object.itemUuid);
+  writer.writeLong(offsets[9], object.orderIndex);
+  writer.writeString(offsets[10], object.parentRecycleUuid);
+  writer.writeString(offsets[11], object.recycleFilePath);
+  writer.writeString(offsets[12], object.title);
+  writer.writeDateTime(offsets[13], object.updatedAt);
+  writer.writeString(offsets[14], object.uuid);
+  writer.writeLong(offsets[15], object.wordCount);
 }
 
 RecycleItemModel _recycleItemModelDeserialize(
@@ -185,18 +217,21 @@ RecycleItemModel _recycleItemModelDeserialize(
   final object = RecycleItemModel();
   object.bookTitle = reader.readString(offsets[0]);
   object.bookUuid = reader.readString(offsets[1]);
-  object.containerName = reader.readString(offsets[2]);
-  object.containerUuid = reader.readString(offsets[3]);
-  object.createdAt = reader.readDateTime(offsets[4]);
-  object.deletedAt = reader.readDateTime(offsets[5]);
+  object.childCount = reader.readLong(offsets[2]);
+  object.containerName = reader.readString(offsets[3]);
+  object.containerUuid = reader.readString(offsets[4]);
+  object.createdAt = reader.readDateTime(offsets[5]);
+  object.deletedAt = reader.readDateTime(offsets[6]);
   object.id = id;
-  object.itemType = reader.readString(offsets[6]);
-  object.itemUuid = reader.readString(offsets[7]);
-  object.recycleFilePath = reader.readString(offsets[8]);
-  object.title = reader.readString(offsets[9]);
-  object.updatedAt = reader.readDateTime(offsets[10]);
-  object.uuid = reader.readString(offsets[11]);
-  object.wordCount = reader.readLong(offsets[12]);
+  object.itemType = reader.readString(offsets[7]);
+  object.itemUuid = reader.readString(offsets[8]);
+  object.orderIndex = reader.readLong(offsets[9]);
+  object.parentRecycleUuid = reader.readString(offsets[10]);
+  object.recycleFilePath = reader.readString(offsets[11]);
+  object.title = reader.readString(offsets[12]);
+  object.updatedAt = reader.readDateTime(offsets[13]);
+  object.uuid = reader.readString(offsets[14]);
+  object.wordCount = reader.readLong(offsets[15]);
   return object;
 }
 
@@ -212,26 +247,32 @@ P _recycleItemModelDeserializeProp<P>(
     case 1:
       return (reader.readString(offset)) as P;
     case 2:
-      return (reader.readString(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 3:
       return (reader.readString(offset)) as P;
     case 4:
-      return (reader.readDateTime(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 5:
       return (reader.readDateTime(offset)) as P;
     case 6:
-      return (reader.readString(offset)) as P;
+      return (reader.readDateTime(offset)) as P;
     case 7:
       return (reader.readString(offset)) as P;
     case 8:
       return (reader.readString(offset)) as P;
     case 9:
-      return (reader.readString(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 10:
-      return (reader.readDateTime(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 11:
       return (reader.readString(offset)) as P;
     case 12:
+      return (reader.readString(offset)) as P;
+    case 13:
+      return (reader.readDateTime(offset)) as P;
+    case 14:
+      return (reader.readString(offset)) as P;
+    case 15:
       return (reader.readLong(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -518,6 +559,51 @@ extension RecycleItemModelQueryWhere
       }
     });
   }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterWhereClause>
+      parentRecycleUuidEqualTo(String parentRecycleUuid) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addWhereClause(IndexWhereClause.equalTo(
+        indexName: r'parentRecycleUuid',
+        value: [parentRecycleUuid],
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterWhereClause>
+      parentRecycleUuidNotEqualTo(String parentRecycleUuid) {
+    return QueryBuilder.apply(this, (query) {
+      if (query.whereSort == Sort.asc) {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentRecycleUuid',
+              lower: [],
+              upper: [parentRecycleUuid],
+              includeUpper: false,
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentRecycleUuid',
+              lower: [parentRecycleUuid],
+              includeLower: false,
+              upper: [],
+            ));
+      } else {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentRecycleUuid',
+              lower: [parentRecycleUuid],
+              includeLower: false,
+              upper: [],
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'parentRecycleUuid',
+              lower: [],
+              upper: [parentRecycleUuid],
+              includeUpper: false,
+            ));
+      }
+    });
+  }
 }
 
 extension RecycleItemModelQueryFilter
@@ -790,6 +876,62 @@ extension RecycleItemModelQueryFilter
       return query.addFilterCondition(FilterCondition.greaterThan(
         property: r'bookUuid',
         value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      childCountEqualTo(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'childCount',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      childCountGreaterThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'childCount',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      childCountLessThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'childCount',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      childCountBetween(
+    int lower,
+    int upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'childCount',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
       ));
     });
   }
@@ -1507,6 +1649,198 @@ extension RecycleItemModelQueryFilter
   }
 
   QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      orderIndexEqualTo(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'orderIndex',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      orderIndexGreaterThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'orderIndex',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      orderIndexLessThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'orderIndex',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      orderIndexBetween(
+    int lower,
+    int upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'orderIndex',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidEqualTo(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'parentRecycleUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidGreaterThan(
+    String value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'parentRecycleUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidLessThan(
+    String value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'parentRecycleUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidBetween(
+    String lower,
+    String upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'parentRecycleUuid',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidStartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'parentRecycleUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidEndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'parentRecycleUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'parentRecycleUuid',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'parentRecycleUuid',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'parentRecycleUuid',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
+      parentRecycleUuidIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'parentRecycleUuid',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterFilterCondition>
       recycleFilePathEqualTo(
     String value, {
     bool caseSensitive = true,
@@ -2064,6 +2398,20 @@ extension RecycleItemModelQuerySortBy
   }
 
   QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      sortByChildCount() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'childCount', Sort.asc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      sortByChildCountDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'childCount', Sort.desc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
       sortByContainerName() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'containerName', Sort.asc);
@@ -2144,6 +2492,34 @@ extension RecycleItemModelQuerySortBy
       sortByItemUuidDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'itemUuid', Sort.desc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      sortByOrderIndex() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'orderIndex', Sort.asc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      sortByOrderIndexDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'orderIndex', Sort.desc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      sortByParentRecycleUuid() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentRecycleUuid', Sort.asc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      sortByParentRecycleUuidDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentRecycleUuid', Sort.desc);
     });
   }
 
@@ -2247,6 +2623,20 @@ extension RecycleItemModelQuerySortThenBy
   }
 
   QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      thenByChildCount() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'childCount', Sort.asc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      thenByChildCountDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'childCount', Sort.desc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
       thenByContainerName() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'containerName', Sort.asc);
@@ -2344,6 +2734,34 @@ extension RecycleItemModelQuerySortThenBy
   }
 
   QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      thenByOrderIndex() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'orderIndex', Sort.asc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      thenByOrderIndexDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'orderIndex', Sort.desc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      thenByParentRecycleUuid() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentRecycleUuid', Sort.asc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
+      thenByParentRecycleUuidDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'parentRecycleUuid', Sort.desc);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QAfterSortBy>
       thenByRecycleFilePath() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'recycleFilePath', Sort.asc);
@@ -2429,6 +2847,13 @@ extension RecycleItemModelQueryWhereDistinct
   }
 
   QueryBuilder<RecycleItemModel, RecycleItemModel, QDistinct>
+      distinctByChildCount() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'childCount');
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QDistinct>
       distinctByContainerName({bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'containerName',
@@ -2469,6 +2894,21 @@ extension RecycleItemModelQueryWhereDistinct
       distinctByItemUuid({bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'itemUuid', caseSensitive: caseSensitive);
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QDistinct>
+      distinctByOrderIndex() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'orderIndex');
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, RecycleItemModel, QDistinct>
+      distinctByParentRecycleUuid({bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'parentRecycleUuid',
+          caseSensitive: caseSensitive);
     });
   }
 
@@ -2529,6 +2969,12 @@ extension RecycleItemModelQueryProperty
     });
   }
 
+  QueryBuilder<RecycleItemModel, int, QQueryOperations> childCountProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'childCount');
+    });
+  }
+
   QueryBuilder<RecycleItemModel, String, QQueryOperations>
       containerNameProperty() {
     return QueryBuilder.apply(this, (query) {
@@ -2566,6 +3012,19 @@ extension RecycleItemModelQueryProperty
   QueryBuilder<RecycleItemModel, String, QQueryOperations> itemUuidProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'itemUuid');
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, int, QQueryOperations> orderIndexProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'orderIndex');
+    });
+  }
+
+  QueryBuilder<RecycleItemModel, String, QQueryOperations>
+      parentRecycleUuidProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'parentRecycleUuid');
     });
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/models/book.dart';
+import 'package:quick_write/core/models/recycle_item.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/models/setting_group.dart';
 import 'package:quick_write/core/models/setting_item.dart';
@@ -9,6 +10,7 @@ import 'package:quick_write/core/providers/bookshelf_provider.dart';
 import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/providers/recycle_bin_provider.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'widgets/widgets.dart';
@@ -72,7 +74,7 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
   /// 获取当前 Tab 的说明文字
   String get _currentDescription => _currentTab == 0
       ? '删除的作品会在这里保留，可随时恢复'
-      : '删除的章节和设定项会在这里保留，可随时恢复';
+      : '删除的章节、设定项、分卷和分组会在这里保留，可随时恢复';
 
   // ================= 选中状态管理 =================
 
@@ -210,6 +212,7 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
           // 按类型分组
           final chapterItems = restorableItems.where((i) => i.isChapter).toList();
           final settingItems = restorableItems.where((i) => i.isSetting).toList();
+          final containerItems = restorableItems.where((i) => i.isContainer).toList();
 
           // 按书籍收集现有数据（每个 bookUuid 只查询一次）
           final existingChaptersByBook = <String, List<ChapterModel>>{};
@@ -259,6 +262,36 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
             );
             successCount += result.success;
             failCount += result.fail;
+          }
+
+          // 恢复分卷与设定分组（连同其子项整体恢复）
+          for (final item in containerItems) {
+            final book = existingBooks[item.bookUuid]!;
+            bool restored = false;
+            if (item.isVolume) {
+              final chapters = await recycleBinProvider.getBookChapters(item.bookUuid);
+              final volumes = await recycleBinProvider.getBookVolumes(item.bookUuid);
+              restored = await recycleBinProvider.restoreVolumeFromRecycle(
+                item: item,
+                book: book,
+                existingChapters: chapters,
+                volumes: volumes,
+              ) != null;
+            } else {
+              final items = await recycleBinProvider.getBookSettingItems(item.bookUuid);
+              final groups = await recycleBinProvider.getBookSettingGroups(item.bookUuid);
+              restored = await recycleBinProvider.restoreSettingGroupFromRecycle(
+                item: item,
+                book: book,
+                existingItems: items,
+                groups: groups,
+              ) != null;
+            }
+            if (restored) {
+              successCount++;
+            } else {
+              failCount++;
+            }
           }
 
           await recycleBinProvider.refreshItems();
@@ -477,7 +510,59 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
     );
   }
 
-  /// 恢复单个章节/设定项
+  /// 获取回收项类型名称
+  String _typeTextOf(RecycleItemModel item) {
+    if (item.isChapter) return '章节';
+    if (item.isSetting) return '设定';
+    if (item.isVolume) return '分卷';
+    return '分组';
+  }
+
+  /// 生成恢复目标路径说明文案
+  Future<String> _restorePathTextOf(
+    RecycleItemModel item,
+    String bookTitle,
+    RecycleBinProvider provider,
+  ) async {
+    if (item.isVolume) {
+      return '将恢复到「$bookTitle」的分卷列表末尾，并恢复其中的 ${item.childCount} 个章节。';
+    }
+    if (item.isSettingGroup) {
+      if (item.containerUuid.isNotEmpty) {
+        final groups = await provider.getBookSettingGroups(item.bookUuid);
+        final tree = SettingGroupTree(groups);
+        final parent = tree.byUuid(item.containerUuid);
+        if (parent != null) {
+          return '将恢复到「$bookTitle」的「${tree.fullNameOf(parent.uuid)}」分组下，并恢复其中的 ${item.childCount} 个设定项。';
+        }
+        return '原分组「${item.containerName}」已不存在，将恢复到「$bookTitle」末尾，并恢复其中的 ${item.childCount} 个设定项。';
+      }
+      return '将恢复到「$bookTitle」的末尾，并恢复其中的 ${item.childCount} 个设定项。';
+    }
+    if (item.isChapter) {
+      if (item.containerUuid.isNotEmpty) {
+        final volumes = await provider.getBookVolumes(item.bookUuid);
+        final volume = volumes.where((v) => v.uuid == item.containerUuid).firstOrNull;
+        if (volume != null) {
+          return '将恢复到「$bookTitle」的「${volume.name}」分卷末尾。';
+        }
+        return '原分卷「${item.containerName}」已不存在，将恢复到「$bookTitle」的未分卷末尾。';
+      }
+      return '将恢复到「$bookTitle」的未分卷末尾。';
+    }
+    if (item.containerUuid.isNotEmpty) {
+      final groups = await provider.getBookSettingGroups(item.bookUuid);
+      final tree = SettingGroupTree(groups);
+      final group = tree.byUuid(item.containerUuid);
+      if (group != null) {
+        return '将恢复到「$bookTitle」的「${tree.fullNameOf(group.uuid)}」分组末尾。';
+      }
+      return '原分组「${item.containerName}」已不存在，将恢复到「$bookTitle」的未分组末尾。';
+    }
+    return '将恢复到「$bookTitle」的未分组末尾。';
+  }
+
+  /// 恢复单个章节/设定项/分卷/分组
   Future<void> _restoreSingleItem(String uuid) async {
     final recycleBinProvider = context.read<RecycleBinProvider>();
     final bookshelfProvider = context.read<BookshelfProvider>();
@@ -491,11 +576,13 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
       return;
     }
 
-    final typeText = item.isChapter ? '章节' : '设定';
+    final typeText = _typeTextOf(item);
+    final pathText = await _restorePathTextOf(item, item.bookTitle, recycleBinProvider);
+    if (!mounted) return;
     showConfirmDialog(
       context: context,
       title: '恢复$typeText',
-      description: '确定要恢复$typeText「${item.title}」吗？\n将恢复到「${item.bookTitle}」末尾。',
+      description: '确定要恢复$typeText「${item.title}」吗？\n$pathText',
       type: ConfirmType.info,
       confirmText: '恢复',
       cancelText: '取消',
@@ -512,10 +599,30 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
             volumes: volumes,
           );
           success = restored != null;
-        } else {
+        } else if (item.isSetting) {
           final items = await recycleBinProvider.getBookSettingItems(item.bookUuid);
           final groups = await recycleBinProvider.getBookSettingGroups(item.bookUuid);
           final restored = await recycleBinProvider.restoreSettingItemFromRecycle(
+            item: item,
+            book: book,
+            existingItems: items,
+            groups: groups,
+          );
+          success = restored != null;
+        } else if (item.isVolume) {
+          final chapters = await recycleBinProvider.getBookChapters(item.bookUuid);
+          final volumes = await recycleBinProvider.getBookVolumes(item.bookUuid);
+          final restored = await recycleBinProvider.restoreVolumeFromRecycle(
+            item: item,
+            book: book,
+            existingChapters: chapters,
+            volumes: volumes,
+          );
+          success = restored != null;
+        } else {
+          final items = await recycleBinProvider.getBookSettingItems(item.bookUuid);
+          final groups = await recycleBinProvider.getBookSettingGroups(item.bookUuid);
+          final restored = await recycleBinProvider.restoreSettingGroupFromRecycle(
             item: item,
             book: book,
             existingItems: items,
@@ -536,17 +643,20 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
     );
   }
 
-  /// 彻底删除单个章节/设定项
+  /// 彻底删除单个章节/设定项/分卷/分组
   Future<void> _deleteSingleItemPermanently(String uuid) async {
     final recycleBinProvider = context.read<RecycleBinProvider>();
     final item = recycleBinProvider.getRecycledItemByUuid(uuid);
     if (item == null) return;
 
-    final typeText = item.isChapter ? '章节' : '设定';
+    final typeText = _typeTextOf(item);
+    final detail = item.isContainer
+        ? '将一并彻底删除其中的 ${item.childCount} 个子项，且无法撤销。'
+        : '此操作无法撤销，文件将被永久删除。';
     showConfirmDialog(
       context: context,
       title: '彻底删除',
-      description: '确定要彻底删除$typeText「${item.title}」吗？\n此操作无法撤销，文件将被永久删除。',
+      description: '确定要彻底删除$typeText「${item.title}」吗？\n$detail',
       type: ConfirmType.delete,
       confirmText: '删除',
       cancelText: '取消',
@@ -663,7 +773,7 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
           ),
         ),
         subtitle: Text(
-          '删除的作品、章节和设定项会在这里保留，可随时恢复',
+          '删除的作品、章节、设定项、分卷和分组会在这里保留，可随时恢复',
           style: context.bodyMedium?.copyWith(
             color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
           ),

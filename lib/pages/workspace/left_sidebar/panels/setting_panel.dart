@@ -1310,12 +1310,12 @@ class _SettingPanelState extends State<SettingPanel>
     final String description;
     if (childGroupCount > 0) {
       description = groupItems.isNotEmpty
-          ? '分组「$groupName」及其 $childGroupCount 个子分组将被永久删除，其中的 ${groupItems.length} 个设定项将被移入回收站。'
-          : '分组「$groupName」及其 $childGroupCount 个子分组将被永久删除，\n此操作无法撤销。';
+          ? '分组「$groupName」及其 $childGroupCount 个子分组、${groupItems.length} 个设定项将被移入回收站。'
+          : '分组「$groupName」及其 $childGroupCount 个子分组将被移入回收站。';
     } else {
       description = groupItems.isNotEmpty
-          ? '分组「$groupName」将被永久删除，其中的 ${groupItems.length} 个设定项将被移入回收站。'
-          : '空分组「$groupName」将被永久删除，\n此操作无法撤销。';
+          ? '分组「$groupName」及其中的 ${groupItems.length} 个设定项将被移入回收站。'
+          : '分组「$groupName」将被移入回收站。';
     }
 
     showConfirmDialog(
@@ -1336,9 +1336,7 @@ class _SettingPanelState extends State<SettingPanel>
           if (success) {
             SnackBarService.show(
               context,
-              groupItems.isEmpty
-                  ? '分组「$groupName」已删除'
-                  : '分组「$groupName」已删除，${groupItems.length} 个设定项已移入回收站',
+              '分组「$groupName」已移入回收站',
             );
           }
         } finally {

@@ -1077,7 +1077,9 @@ class _ChapterPanelState extends State<ChapterPanel>
         showConfirmDialog(
           context: context,
           title: '删除分卷',
-          description: '分卷「$volumeName」将被永久删除，其中的 ${volumeChapters.length} 个章节将被移入回收站。',
+          description: volumeChapters.isEmpty
+              ? '分卷「$volumeName」将被移入回收站。'
+              : '分卷「$volumeName」及其中的 ${volumeChapters.length} 个章节将被移入回收站。',
           type: ConfirmType.delete,
           confirmText: '删除',
           cancelText: '取消',
@@ -1092,9 +1094,7 @@ class _ChapterPanelState extends State<ChapterPanel>
               if (success) {
                 SnackBarService.show(
                   context,
-                  volumeChapters.isEmpty
-                      ? '分卷「$volumeName」已删除'
-                      : '分卷「$volumeName」已删除，${volumeChapters.length} 个章节已移入回收站',
+                  '分卷「$volumeName」已移入回收站',
                 );
               }
             } finally {

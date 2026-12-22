@@ -2,20 +2,26 @@ import 'package:isar/isar.dart';
 import 'package:uuid/uuid.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
 import 'chapter.dart';
+import 'setting_group.dart';
 import 'setting_item.dart';
+import 'volume.dart';
 
 // 这行代码表示 Isar 会自动生成一个叫 recycle_item.g.dart 的文件
 part 'recycle_item.g.dart';
 
 /// 回收站项类型枚举
 ///
-/// 区分回收项是章节还是设定项
+/// 区分回收项是章节、设定项，还是被整体删除的分卷/设定分组
 /// 使用字符串存储以兼容 Isar 索引
 enum RecycleItemType {
   /// 章节类型
   chapter('chapter'),
   /// 设定项类型
-  setting('setting');
+  setting('setting'),
+  /// 分卷类型
+  volume('volume'),
+  /// 设定分组类型
+  settingGroup('settingGroup');
 
   final String value;
   const RecycleItemType(this.value);
@@ -71,6 +77,16 @@ class RecycleItemModel {
   /// 字数
   int wordCount = 0;
 
+  /// 子项数量（分卷为章节数，设定分组为设定项数）
+  int childCount = 0;
+
+  /// 原排序索引（恢复时用于保持原有顺序）
+  int orderIndex = 0;
+
+  /// 父回收项 UUID（分卷/分组的子项指向其容器回收项，空表示独立回收项）
+  @Index()
+  String parentRecycleUuid = '';
+
   /// 创建时间
   DateTime createdAt = DateTime.now();
 
@@ -104,9 +120,25 @@ class RecycleItemModel {
   @ignore
   bool get isSetting => itemType == RecycleItemType.setting.value;
 
+  /// 是否为分卷
+  @ignore
+  bool get isVolume => itemType == RecycleItemType.volume.value;
+
+  /// 是否为设定分组
+  @ignore
+  bool get isSettingGroup => itemType == RecycleItemType.settingGroup.value;
+
+  /// 是否为容器项（分卷或设定分组）
+  @ignore
+  bool get isContainer => isVolume || isSettingGroup;
+
   /// 格式化字数显示 (例如：125000 -> "12.5万字")
   @ignore
   String get displayWordCount => WordCountUtils.formatWordCount(wordCount);
+
+  /// 格式化子项数量显示
+  @ignore
+  String get displayChildCount => '$childCount 个子项';
 
   /// 格式化删除日期 (例如："2023-10-21")
   @ignore
@@ -133,6 +165,10 @@ class RecycleItemModel {
   /// 容器显示名称（用于 UI 展示，未分卷/未分组时返回"未分卷"/"未分组"）
   @ignore
   String get displayContainerName {
+    if (isVolume) return '分卷';
+    if (isSettingGroup) {
+      return containerName.isEmpty ? '未分组' : '位于「$containerName」';
+    }
     if (containerName.isEmpty) {
       return isChapter ? '未分卷' : '未分组';
     }
@@ -165,6 +201,7 @@ class RecycleItemModel {
       ..containerName = containerName
       ..containerUuid = chapter.volumeUuid
       ..wordCount = chapter.wordCount
+      ..orderIndex = chapter.orderIndex
       ..createdAt = chapter.createdAt
       ..updatedAt = chapter.updatedAt
       ..recycleFilePath = recycleFilePath
@@ -193,9 +230,55 @@ class RecycleItemModel {
       ..containerName = containerName
       ..containerUuid = item.groupUuid
       ..wordCount = item.wordCount
+      ..orderIndex = item.orderIndex
       ..createdAt = item.createdAt
       ..updatedAt = item.updatedAt
       ..recycleFilePath = recycleFilePath
+      ..deletedAt = DateTime.now();
+  }
+
+  /// 从 VolumeModel 创建回收站记录
+  factory RecycleItemModel.fromVolume({
+    required VolumeModel volume,
+    required String bookTitle,
+    required int childCount,
+  }) {
+    return RecycleItemModel()
+      ..uuid = const Uuid().v4()
+      ..itemType = RecycleItemType.volume.value
+      ..itemUuid = volume.uuid
+      ..bookUuid = volume.bookUuid
+      ..bookTitle = bookTitle
+      ..title = volume.name
+      ..childCount = childCount
+      ..orderIndex = volume.orderIndex
+      ..createdAt = volume.createdAt
+      ..updatedAt = volume.updatedAt
+      ..recycleFilePath = ''
+      ..deletedAt = DateTime.now();
+  }
+
+  /// 从 SettingGroupModel 创建回收站记录
+  factory RecycleItemModel.fromSettingGroup({
+    required SettingGroupModel group,
+    required String bookTitle,
+    required String parentNamePath,
+    required int childCount,
+  }) {
+    return RecycleItemModel()
+      ..uuid = const Uuid().v4()
+      ..itemType = RecycleItemType.settingGroup.value
+      ..itemUuid = group.uuid
+      ..bookUuid = group.bookUuid
+      ..bookTitle = bookTitle
+      ..title = group.name
+      ..containerName = parentNamePath
+      ..containerUuid = group.parentUuid
+      ..childCount = childCount
+      ..orderIndex = group.orderIndex
+      ..createdAt = group.createdAt
+      ..updatedAt = group.updatedAt
+      ..recycleFilePath = ''
       ..deletedAt = DateTime.now();
   }
 
@@ -257,6 +340,35 @@ class RecycleItemModel {
       ..updatedAt = DateTime.now();
   }
 
+  /// 转换为 VolumeModel（用于恢复）
+  VolumeModel toVolumeModel({required String uuid, required int orderIndex}) {
+    return VolumeModel()
+      ..uuid = uuid
+      ..bookUuid = bookUuid
+      ..name = title
+      ..orderIndex = orderIndex
+      ..isExpanded = true
+      ..createdAt = createdAt
+      ..updatedAt = DateTime.now();
+  }
+
+  /// 转换为 SettingGroupModel（用于恢复）
+  SettingGroupModel toSettingGroupModel({
+    required String uuid,
+    required String parentUuid,
+    required int orderIndex,
+  }) {
+    return SettingGroupModel()
+      ..uuid = uuid
+      ..bookUuid = bookUuid
+      ..parentUuid = parentUuid
+      ..name = title
+      ..orderIndex = orderIndex
+      ..isExpanded = true
+      ..createdAt = createdAt
+      ..updatedAt = DateTime.now();
+  }
+
   // ==========================================
   // 数据库序列化 (JSON 互转)
   // ==========================================
@@ -271,6 +383,9 @@ class RecycleItemModel {
       'containerName': containerName,
       'containerUuid': containerUuid,
       'wordCount': wordCount,
+      'childCount': childCount,
+      'orderIndex': orderIndex,
+      'parentRecycleUuid': parentRecycleUuid,
       'createdAt': createdAt.toIso8601String(),
       'updatedAt': updatedAt.toIso8601String(),
       'recycleFilePath': recycleFilePath,
@@ -289,6 +404,9 @@ class RecycleItemModel {
       ..containerName = json['containerName'] as String? ?? ''
       ..containerUuid = json['containerUuid'] as String? ?? ''
       ..wordCount = json['wordCount'] as int? ?? 0
+      ..childCount = json['childCount'] as int? ?? 0
+      ..orderIndex = json['orderIndex'] as int? ?? 0
+      ..parentRecycleUuid = json['parentRecycleUuid'] as String? ?? ''
       ..createdAt = json['createdAt'] != null
           ? DateTime.parse(json['createdAt'] as String)
           : DateTime.now()

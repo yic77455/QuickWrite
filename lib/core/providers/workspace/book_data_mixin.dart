@@ -1244,6 +1244,14 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 获取该分卷下的所有章节
     final volumeChapters = _chapters.where((c) => c.volumeUuid == volumeUuid).toList();
 
+    // 将分卷及其中章节整体移入回收站
+    await RecycleItemService.instance.moveVolumeToRecycleBin(
+      volume: volume,
+      chapters: volumeChapters,
+      bookTitle: _currentBook!.title,
+      bookFolderPath: bookFolderPath,
+    );
+
     if (volumeChapters.isNotEmpty) {
       // 集中关闭已打开的章节标签页
       for (final chapter in volumeChapters) {
@@ -1251,14 +1259,6 @@ mixin BookDataMixin on WorkspaceStateBase {
           closeTab(chapter.uuid);
         }
       }
-
-      // 批量将章节移入回收站
-      await RecycleItemService.instance.moveChaptersToRecycleBinBatch(
-        chapters: volumeChapters,
-        bookTitle: _currentBook!.title,
-        bookFolderPath: bookFolderPath,
-        volumeNameOf: getVolumeName,
-      );
 
       // 集中删除章节备份目录（同分卷下的章节共享分卷备份子目录）
       final backupPath = await AppPaths.instance.getBackupPath();
@@ -1891,6 +1891,16 @@ mixin BookDataMixin on WorkspaceStateBase {
     // 获取该分组及所有子分组下的设定项
     final groupItems = _settingItems.where((i) => subtreeSet.contains(i.groupUuid)).toList();
 
+    // 将分组及其子分组、设定项整体移入回收站
+    await RecycleItemService.instance.moveSettingGroupToRecycleBin(
+      group: group,
+      subtreeGroups: tree.subtreePreorderOf(groupUuid),
+      items: groupItems,
+      bookTitle: _currentBook!.title,
+      bookFolderPath: bookFolderPath,
+      tree: tree,
+    );
+
     if (groupItems.isNotEmpty) {
       // 集中关闭已打开的设定项标签页
       for (final item in groupItems) {
@@ -1898,14 +1908,6 @@ mixin BookDataMixin on WorkspaceStateBase {
           closeTab(item.uuid);
         }
       }
-
-      // 批量将设定项移入回收站
-      await RecycleItemService.instance.moveSettingItemsToRecycleBinBatch(
-        items: groupItems,
-        bookTitle: _currentBook!.title,
-        bookFolderPath: bookFolderPath,
-        groupNameOf: getSettingGroupName,
-      );
 
       // 集中删除设定项备份目录
       for (final item in groupItems) {

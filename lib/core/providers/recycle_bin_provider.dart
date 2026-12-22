@@ -57,16 +57,19 @@ class RecycleBinProvider extends ChangeNotifier {
   bool get isBooksEmpty => _allRecycledBooks.isEmpty;
 
   /// 获取回收站中的所有章节/设定项（按删除时间降序排列）
+  ///
+  /// 容器项（分卷/分组）的子项不单独展示，随容器一并显示和操作
   List<RecycleItemModel> get recycledItems {
-    return _allRecycledItems.toList()
+    return _allRecycledItems.where((i) => i.parentRecycleUuid.isEmpty).toList()
       ..sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
   }
 
-  /// 获取回收站中的章节/设定项数量
-  int get recycledItemsCount => _allRecycledItems.length;
+  /// 获取回收站中的章节/设定项数量（仅统计列表可见项）
+  int get recycledItemsCount =>
+      _allRecycledItems.where((i) => i.parentRecycleUuid.isEmpty).length;
 
   /// 章节回收站是否为空
-  bool get isItemsEmpty => _allRecycledItems.isEmpty;
+  bool get isItemsEmpty => recycledItemsCount == 0;
 
   /// 回收站是否整体为空（书籍和章节都为空）
   bool get isEmpty => isBooksEmpty && isItemsEmpty;
@@ -533,6 +536,70 @@ class RecycleBinProvider extends ChangeNotifier {
     return restoredItem;
   }
 
+  /// 恢复分卷到原书籍
+  ///
+  /// [item] 分卷回收项
+  /// [book] 目标书籍
+  /// [existingChapters] 书籍现有章节列表
+  /// [volumes] 书籍现有分卷列表
+  /// 返回恢复后的 VolumeModel，失败返回 null
+  Future<VolumeModel?> restoreVolumeFromRecycle({
+    required RecycleItemModel item,
+    required BookModel book,
+    required List<ChapterModel> existingChapters,
+    required List<VolumeModel> volumes,
+  }) async {
+    final worksPath = await AppPaths.instance.getBooksPath();
+    final bookFolderPath = '$worksPath${Platform.pathSeparator}${book.title}';
+
+    final restoredVolume = await RecycleItemService.instance.restoreVolume(
+      item: item,
+      bookFolderPath: bookFolderPath,
+      existingChapters: existingChapters,
+      existingVolumes: volumes,
+    );
+
+    if (restoredVolume != null) {
+      await _loadRecycledItems();
+      notifyListeners();
+      CloudSyncService.instance.notifyLocalChange();
+    }
+
+    return restoredVolume;
+  }
+
+  /// 恢复设定分组到原书籍
+  ///
+  /// [item] 分组回收项
+  /// [book] 目标书籍
+  /// [existingItems] 书籍现有设定项列表
+  /// [groups] 书籍现有分组列表
+  /// 返回恢复后的根分组，失败返回 null
+  Future<SettingGroupModel?> restoreSettingGroupFromRecycle({
+    required RecycleItemModel item,
+    required BookModel book,
+    required List<SettingItemModel> existingItems,
+    required List<SettingGroupModel> groups,
+  }) async {
+    final worksPath = await AppPaths.instance.getBooksPath();
+    final bookFolderPath = '$worksPath${Platform.pathSeparator}${book.title}';
+
+    final restoredGroup = await RecycleItemService.instance.restoreSettingGroup(
+      item: item,
+      bookFolderPath: bookFolderPath,
+      existingItems: existingItems,
+      existingGroups: groups,
+    );
+
+    if (restoredGroup != null) {
+      await _loadRecycledItems();
+      notifyListeners();
+      CloudSyncService.instance.notifyLocalChange();
+    }
+
+    return restoredGroup;
+  }
+
   /// 批量恢复章节
   ///
   /// [items] 要恢复的回收项列表
@@ -603,11 +670,12 @@ class RecycleBinProvider extends ChangeNotifier {
 
   /// 彻底删除单个回收项
   ///
-  /// [item] 要彻底删除的回收项
+  /// [item] 要彻底删除的回收项，容器项会连同其子项一并删除
   Future<void> deleteItemPermanently(RecycleItemModel item) async {
-    await _enqueueRemoteDeletes([item]);
+    final targets = _withDescendants([item]);
+    await _enqueueRemoteDeletes(targets);
     await RecycleItemService.instance.deleteItemPermanently(item);
-    _allRecycledItems.removeWhere((i) => i.uuid == item.uuid);
+    await _loadRecycledItems();
     notifyListeners();
   }
 
@@ -615,11 +683,27 @@ class RecycleBinProvider extends ChangeNotifier {
   ///
   /// [items] 要彻底删除的回收项列表
   Future<void> deleteItemsPermanentlyBatch(List<RecycleItemModel> items) async {
-    await _enqueueRemoteDeletes(items);
+    final targets = _withDescendants(items);
+    await _enqueueRemoteDeletes(targets);
     await RecycleItemService.instance.deleteItemsPermanentlyBatch(items);
-    final uuidsToDelete = items.map((i) => i.uuid).toSet();
-    _allRecycledItems.removeWhere((i) => uuidsToDelete.contains(i.uuid));
+    await _loadRecycledItems();
     notifyListeners();
+  }
+
+  /// 收集回收项自身及其全部后代回收项
+  List<RecycleItemModel> _withDescendants(List<RecycleItemModel> roots) {
+    final result = <RecycleItemModel>[];
+    final visited = <String>{};
+    final queue = <RecycleItemModel>[...roots];
+    while (queue.isNotEmpty) {
+      final current = queue.removeLast();
+      if (!visited.add(current.uuid)) continue;
+      result.add(current);
+      queue.addAll(
+        _allRecycledItems.where((i) => i.parentRecycleUuid == current.uuid),
+      );
+    }
+    return result;
   }
 
   /// 清空章节回收站
@@ -643,11 +727,12 @@ class RecycleBinProvider extends ChangeNotifier {
 
     store.enqueueRemoteDeletes([
       for (final item in items)
-        ...recycleItemRemoteKeysOf(
-          isChapter: item.isChapter,
-          bookUuid: item.bookUuid,
-          itemUuid: item.itemUuid,
-        ),
+        if (item.isChapter || item.isSetting)
+          ...recycleItemRemoteKeysOf(
+            isChapter: item.isChapter,
+            bookUuid: item.bookUuid,
+            itemUuid: item.itemUuid,
+          ),
     ]);
     await store.save();
     CloudSyncService.instance.notifyLocalChange();

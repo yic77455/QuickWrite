@@ -452,6 +452,7 @@ class SyncEngine {
       keys.add(key);
     }
     for (final item in recycleItems) {
+      if (!item.isChapter && !item.isSetting) continue;
       final bool alive = item.isChapter
           ? chapterUuids.contains(item.itemUuid)
           : settingItemUuids.contains(item.itemUuid);
