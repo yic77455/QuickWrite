@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:quick_write/core/utils/find_match_highlighter.dart';
+import 'markdown_network_image.dart';
 import 'markdown_parser.dart';
 import 'markdown_source.dart';
 import 'markdown_style.dart';
@@ -56,8 +57,15 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
   String? _cachedGroupsKeyword;
   double? _cachedGroupsWidth;
   int _cachedGroupsRunCount = -1;
+  int _reloadVersion = 0;
 
   List<MarkdownTextRun> get _runs => _result?.runs ?? const <MarkdownTextRun>[];
+
+  @override
+  void didUpdateWidget(covariant QwMarkdownView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.source != oldWidget.source) _reloadVersion++;
+  }
 
   @override
   void dispose() {
@@ -185,6 +193,7 @@ class QwMarkdownViewState extends State<QwMarkdownView> {
       source: widget.source,
       onTapLink: widget.onTapLink,
       recognizerFactory: widget.onTapLink == null ? null : _createRecognizer,
+      reloadVersion: _reloadVersion,
     );
     final Widget content = renderer.build(_nodes!);
     _resultSource = widget.source;
@@ -363,6 +372,7 @@ class _MarkdownRenderer {
     required this.source,
     required this.onTapLink,
     required this.recognizerFactory,
+    this.reloadVersion = 0,
   });
 
   final QwMarkdownStyle style;
@@ -370,6 +380,7 @@ class _MarkdownRenderer {
   final String source;
   final ValueChanged<String>? onTapLink;
   final TapGestureRecognizer? Function(String href)? recognizerFactory;
+  final int reloadVersion;
   final List<MarkdownTextRun> runs = <MarkdownTextRun>[];
   List<({int level, String text})> _headings =
       const <({int level, String text})>[];
@@ -1159,7 +1170,7 @@ class _MarkdownRenderer {
 
   /// 行内图片；无法展示时返回 null，由调用方退化为 alt 文本
   Widget? buildInlineImage(md.Element node) {
-    final String src = node.attributes['destination'] ?? '';
+    final String src = (node.attributes['destination'] ?? '').trim();
     final String alt = node.attributes['description'] ?? '';
     if (src.startsWith('data:image/')) {
       final int commaIndex = src.indexOf(',');
@@ -1186,20 +1197,11 @@ class _MarkdownRenderer {
       }
     }
     if (src.startsWith('http://') || src.startsWith('https://')) {
-      return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320, maxHeight: 240),
-        child: Image.network(
-          src,
-          fit: BoxFit.contain,
-          cacheWidth: 640,
-          errorBuilder:
-              (BuildContext context, Object error, StackTrace? stack) {
-                return Text(
-                  alt.isEmpty ? '[图片]' : alt,
-                  style: style.paragraph.copyWith(color: style.bullet.color),
-                );
-              },
-        ),
+      return MarkdownNetworkImage(
+        src: src,
+        alt: alt,
+        fallbackStyle: style.paragraph.copyWith(color: style.bullet.color),
+        reloadVersion: reloadVersion,
       );
     }
     return null;
