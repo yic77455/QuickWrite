@@ -26,6 +26,15 @@ class MiscCacheData {
   /// 切换标签页时目录列表是否自动定位到当前标签页
   final bool locateCurrentTabInSidebar;
 
+  /// 章节目录是否使用紧凑布局
+  final bool isChapterCompactLayout;
+
+  /// 设定目录是否使用紧凑布局
+  final bool isSettingCompactLayout;
+
+  /// 笔记目录是否使用紧凑布局
+  final bool isNoteCompactLayout;
+
   /// 工具面板功能区显示顺序
   ///
   /// 列表按显示顺序存储"可见"的功能工具 ID（仅包含开启显示的工具）：
@@ -68,6 +77,9 @@ class MiscCacheData {
     this.isSettingReversed = false,
     this.showNotesInSidebar = true,
     this.locateCurrentTabInSidebar = true,
+    this.isChapterCompactLayout = false,
+    this.isSettingCompactLayout = false,
+    this.isNoteCompactLayout = false,
     this.toolsFunctionOrder = const ['nameGen', 'sensitiveWord'],
     this.toolsSectionOrder = const ['bookInfo', 'stats'],
     this.keywordHighlightEnabled = false,
@@ -92,6 +104,9 @@ class MiscCacheData {
       isSettingReversed: json['isSettingReversed'] as bool? ?? false,
       showNotesInSidebar: json['showNotesInSidebar'] as bool? ?? true,
       locateCurrentTabInSidebar: json['locateCurrentTabInSidebar'] as bool? ?? true,
+      isChapterCompactLayout: (json['isChapterCompactLayout'] ?? json['isCompactLayout']) as bool? ?? false,
+      isSettingCompactLayout: json['isSettingCompactLayout'] as bool? ?? false,
+      isNoteCompactLayout: json['isNoteCompactLayout'] as bool? ?? false,
       toolsFunctionOrder: (json['toolsFunctionOrder'] as List<dynamic>?)
               ?.map((e) => e as String)
               .toList() ??
@@ -119,6 +134,9 @@ class MiscCacheData {
       'isSettingReversed': isSettingReversed,
       'showNotesInSidebar': showNotesInSidebar,
       'locateCurrentTabInSidebar': locateCurrentTabInSidebar,
+      'isChapterCompactLayout': isChapterCompactLayout,
+      'isSettingCompactLayout': isSettingCompactLayout,
+      'isNoteCompactLayout': isNoteCompactLayout,
       'toolsFunctionOrder': toolsFunctionOrder,
       'toolsSectionOrder': toolsSectionOrder,
       'keywordHighlightEnabled': keywordHighlightEnabled,
@@ -135,6 +153,9 @@ class MiscCacheData {
     bool? isSettingReversed,
     bool? showNotesInSidebar,
     bool? locateCurrentTabInSidebar,
+    bool? isChapterCompactLayout,
+    bool? isSettingCompactLayout,
+    bool? isNoteCompactLayout,
     List<String>? toolsFunctionOrder,
     List<String>? toolsSectionOrder,
     bool? keywordHighlightEnabled,
@@ -148,6 +169,9 @@ class MiscCacheData {
       isSettingReversed: isSettingReversed ?? this.isSettingReversed,
       showNotesInSidebar: showNotesInSidebar ?? this.showNotesInSidebar,
       locateCurrentTabInSidebar: locateCurrentTabInSidebar ?? this.locateCurrentTabInSidebar,
+      isChapterCompactLayout: isChapterCompactLayout ?? this.isChapterCompactLayout,
+      isSettingCompactLayout: isSettingCompactLayout ?? this.isSettingCompactLayout,
+      isNoteCompactLayout: isNoteCompactLayout ?? this.isNoteCompactLayout,
       toolsFunctionOrder: toolsFunctionOrder ?? this.toolsFunctionOrder,
       toolsSectionOrder: toolsSectionOrder ?? this.toolsSectionOrder,
       keywordHighlightEnabled: keywordHighlightEnabled ?? this.keywordHighlightEnabled,

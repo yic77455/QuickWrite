@@ -3,6 +3,9 @@ import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_tooltip.dart';
 
+/// 紧凑布局下目录项相对父级的缩进
+const double kCompactItemIndent = 40;
+
 /// 分组标题组件
 ///
 /// 用于章节分卷、设定分类等可展开/折叠的分组标题
@@ -54,6 +57,9 @@ class GroupHeader extends StatefulWidget {
   /// 内容左侧额外缩进（用于多级分组）
   final double leftIndent;
 
+  /// 是否使用紧凑布局
+  final bool isCompact;
+
   const GroupHeader({
     required this.title,
     this.icon,
@@ -70,6 +76,7 @@ class GroupHeader extends StatefulWidget {
     this.menuTooltip,
     this.onSecondaryTapDown,
     this.leftIndent = 0,
+    this.isCompact = false,
     super.key,
   });
 
@@ -99,7 +106,12 @@ class _GroupHeaderState extends State<GroupHeader> {
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        padding: EdgeInsets.only(
+          left: 4,
+          right: 4,
+          top: widget.isCompact ? 4 : 2,
+          bottom: 2,
+        ),
         child: Material(
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(6),
@@ -110,7 +122,7 @@ class _GroupHeaderState extends State<GroupHeader> {
             child: AnimatedContainer(
             duration: const Duration(milliseconds: 280),
             curve: Curves.easeInOut,
-              height: 40,
+              height: widget.isCompact ? 32 : 40,
               padding: EdgeInsets.only(left: 8 + widget.leftIndent, right: 8),
               decoration: BoxDecoration(
                 color: widget.isMenuOpen
@@ -126,7 +138,7 @@ class _GroupHeaderState extends State<GroupHeader> {
                     duration: const Duration(milliseconds: 200),
                     child: Icon(
                       Icons.chevron_right_rounded,
-                      size: 18,
+                      size: widget.isCompact ? 16 : 18,
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
@@ -135,10 +147,10 @@ class _GroupHeaderState extends State<GroupHeader> {
                   if (widget.icon != null) ...[
                     Icon(
                       widget.icon,
-                      size: 18,
+                      size: widget.isCompact ? 16 : 18,
                       color: colorScheme.onSurfaceVariant,
                     ),
-                    const SizedBox(width: 8),
+                    SizedBox(width: widget.isCompact ? 6 : 8),
                   ],
                   // 分组名称
                   Expanded(
@@ -156,8 +168,8 @@ class _GroupHeaderState extends State<GroupHeader> {
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
                         child: SizedBox(
-                          width: 28,
-                          height: 28,
+                          width: widget.isCompact ? 24 : 28,
+                          height: widget.isCompact ? 24 : 28,
                           child: CursorTooltipTarget(
                             tooltipContent: Text(widget.addTooltip ?? ''),
                             child: Material(
@@ -178,7 +190,7 @@ class _GroupHeaderState extends State<GroupHeader> {
                                 child: Center(
                                   child: Icon(
                                     Icons.add_rounded,
-                                    size: 16,
+                                    size: widget.isCompact ? 14 : 16,
                                     color: colorScheme.onSurfaceVariant
                                         .withValues(alpha: 0.7),
                                   ),
@@ -193,8 +205,8 @@ class _GroupHeaderState extends State<GroupHeader> {
                       Padding(
                         padding: const EdgeInsets.only(right: 4),
                         child: SizedBox(
-                          width: 28,
-                          height: 28,
+                          width: widget.isCompact ? 24 : 28,
+                          height: widget.isCompact ? 24 : 28,
                           child: Builder(
                             builder: (buttonContext) {
                               return CursorTooltipTarget(
@@ -224,7 +236,7 @@ class _GroupHeaderState extends State<GroupHeader> {
                                     child: Center(
                                       child: Icon(
                                         Icons.more_vert_rounded,
-                                        size: 16,
+                                        size: widget.isCompact ? 14 : 16,
                                         color: colorScheme.onSurfaceVariant
                                             .withValues(alpha: 0.7),
                                       ),
@@ -345,7 +357,7 @@ class IndexBadge extends StatelessWidget {
 /// 列表项组件
 ///
 /// 通用的列表项，支持序号、标题、副标题、操作按钮等
-class ListItem extends StatelessWidget {
+class ListItem extends StatefulWidget {
   /// 序号文本
   final String? indexText;
 
@@ -376,6 +388,15 @@ class ListItem extends StatelessWidget {
   /// 左侧图标（替代序号）
   final Widget? leading;
 
+  /// 右侧菜单按钮左侧的附加文字
+  final String? trailingText;
+
+  /// 是否使用紧凑布局
+  final bool isCompact;
+
+  /// 紧凑布局下右侧不悬停时显示附加文字、悬停或菜单打开时切换为操作按钮
+  final bool hoverRevealTrailing;
+
   const ListItem({
     this.indexText,
     required this.title,
@@ -387,79 +408,225 @@ class ListItem extends StatelessWidget {
     this.onSecondaryTapDown,
     this.trailing,
     this.leading,
+    this.trailingText,
+    this.isCompact = false,
+    this.hoverRevealTrailing = false,
+    super.key,
+  });
+
+  @override
+  State<ListItem> createState() => _ListItemState();
+}
+
+class _ListItemState extends State<ListItem> {
+  bool _isHovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    const borderRadius = BorderRadius.all(Radius.circular(6));
+
+    return MouseRegion(
+      onEnter: widget.hoverRevealTrailing ? (_) => setState(() => _isHovered = true) : null,
+      onExit: widget.hoverRevealTrailing ? (_) => setState(() => _isHovered = false) : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            onSecondaryTapDown: widget.onSecondaryTapDown,
+            borderRadius: borderRadius,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeInOut,
+              padding: EdgeInsets.only(left: widget.leftIndent, right: 8),
+              decoration: BoxDecoration(
+                color: widget.isSelected
+                    ? colorScheme.primary.withValues(alpha: 0.12)
+                    : widget.isPressed
+                    ? colorScheme.onSurfaceVariant.withValues(alpha: 0.12)
+                    : Colors.transparent,
+                borderRadius: borderRadius,
+              ),
+              child: Row(
+                children: [
+                  // 左侧：序号或图标
+                  if (widget.leading != null)
+                    widget.leading!
+                  else if (widget.indexText != null)
+                    IndexBadge(text: widget.indexText!, isSelected: widget.isSelected),
+                  SizedBox(width: widget.isCompact ? 6 : 8),
+                  // 中间：标题和副标题
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        OverflowTooltipText(
+                          text: widget.title,
+                          style: context.titleSmall?.copyWith(
+                            fontSize: widget.isCompact ? 14 : null,
+                            height: widget.isCompact ? 1.2 : null,
+                            fontWeight: widget.isSelected ? FontWeight.w600 : FontWeight.w400,
+                            color: widget.isSelected
+                                ? colorScheme.primary
+                                : colorScheme.onSurface,
+                          ),
+                        ),
+                        if (widget.subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.subtitle!,
+                            style: context.labelSmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant.withValues(
+                                alpha: 0.7,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (widget.hoverRevealTrailing) ...[
+                    const SizedBox(width: 12),
+                    _buildHoverSwapTrailing(context),
+                  ] else ...[
+                    if (widget.trailingText != null) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        widget.trailingText!,
+                        style: context.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w400,
+                          color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+                        ),
+                      ),
+                    ],
+                    if (widget.trailing != null) ...[
+                      const SizedBox(width: 4),
+                      widget.trailing!,
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 固定宽度插槽内的文字与按钮互换，切换时标题宽度保持不变
+  Widget _buildHoverSwapTrailing(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final showButton = _isHovered ||
+        widget.isPressed ||
+        !PlatformCapabilities.supportsHover;
+    final slotWidth = widget.trailingText != null ? 48.0 : 24.0;
+
+    return SizedBox(
+      width: slotWidth,
+      height: 24,
+      child: Stack(
+        children: [
+          if (widget.trailingText != null)
+            Positioned.fill(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: showButton ? 0 : 1,
+                    duration: const Duration(milliseconds: 120),
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Text(
+                        widget.trailingText!,
+                        maxLines: 1,
+                        style: context.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w400,
+                          color: colorScheme.onSurfaceVariant.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (widget.trailing != null)
+            Positioned.fill(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: IgnorePointer(
+                  ignoring: !showButton,
+                  child: AnimatedOpacity(
+                    opacity: showButton ? 1 : 0,
+                    duration: const Duration(milliseconds: 120),
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: widget.trailing!,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 列表项右侧的下拉菜单按钮
+class RowMenuButton extends StatelessWidget {
+  /// 菜单是否处于打开状态
+  final bool isMenuOpen;
+
+  /// 是否使用紧凑布局
+  final bool isCompact;
+
+  /// 图标尺寸（缺省按布局取 16/14）
+  final double? iconSize;
+
+  /// 点击回调，参数为按钮的 BuildContext
+  final ValueChanged<BuildContext> onTap;
+
+  const RowMenuButton({
+    required this.isMenuOpen,
+    required this.isCompact,
+    required this.onTap,
+    this.iconSize,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final size = isCompact ? 24.0 : 28.0;
 
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, right: 4, top: 1, bottom: 1),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          onSecondaryTapDown: onSecondaryTapDown,
-          borderRadius: BorderRadius.circular(6),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-            padding: EdgeInsets.only(left: leftIndent, right: 8),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? colorScheme.primary.withValues(alpha: 0.12)
-                  : isPressed
-                  ? colorScheme.onSurfaceVariant.withValues(alpha: 0.12)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Row(
-              children: [
-                // 左侧：序号或图标
-                if (leading != null)
-                  leading!
-                else if (indexText != null)
-                  IndexBadge(text: indexText!, isSelected: isSelected),
-                const SizedBox(width: 8),
-                // 中间：标题和副标题
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      OverflowTooltipText(
-                        text: title,
-                        style: context.titleSmall?.copyWith(
-                          fontWeight: isSelected
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          color: isSelected
-                              ? colorScheme.primary
-                              : colorScheme.onSurface,
-                        ),
-                      ),
-                      if (subtitle != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle!,
-                          style: context.labelSmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant.withValues(
-                              alpha: 0.7,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Builder(
+        builder: (buttonContext) {
+          return Material(
+            color: isMenuOpen ? colorScheme.onSurfaceVariant.withValues(alpha: 0.12) : Colors.transparent,
+            borderRadius: BorderRadius.circular(size),
+            animationDuration: Duration.zero,
+            child: InkWell(
+              onTap: () => onTap(buttonContext),
+              hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
+              highlightColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.12),
+              splashColor: Colors.transparent,
+              borderRadius: BorderRadius.circular(size),
+              child: Center(
+                child: Icon(
+                  Icons.more_vert_rounded,
+                  size: iconSize ?? (isCompact ? 14 : 16),
+                  color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
                 ),
-                const SizedBox(width: 4),
-                // 右侧：操作按钮
-                ?trailing,
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

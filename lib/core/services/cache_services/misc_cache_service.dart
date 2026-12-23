@@ -14,6 +14,7 @@ import 'package:quick_write/core/services/cache_services/cache_service.dart';
 /// - 章节、设定列表是否倒序排列
 /// - 目录侧边栏是否显示笔记面板
 /// - 切换标签页时目录列表是否自动定位到当前标签页
+/// - 章节、设定、笔记目录是否各自使用紧凑布局
 /// - 工具面板功能区与区块显示顺序
 /// - 移动端正文关键词预览开关状态
 /// - 正文敏感词标红开关状态
@@ -28,6 +29,11 @@ class MiscCacheService extends CacheService<MiscCacheData> {
 
   /// 切换标签页时目录列表自动定位开关状态，供界面实时监听
   static final ValueNotifier<bool> locateCurrentTab = ValueNotifier<bool>(true);
+
+  /// 章节、设定、笔记目录紧凑布局开关状态，供界面各自独立监听
+  static final ValueNotifier<bool> chapterCompactLayout = ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> settingCompactLayout = ValueNotifier<bool>(false);
+  static final ValueNotifier<bool> noteCompactLayout = ValueNotifier<bool>(false);
 
   /// 私有构造函数
   MiscCacheService._internal() : super('misc');
@@ -57,6 +63,9 @@ class MiscCacheService extends CacheService<MiscCacheData> {
       }
       notesVisible.value = _data.showNotesInSidebar;
       locateCurrentTab.value = _data.locateCurrentTabInSidebar;
+      chapterCompactLayout.value = _data.isChapterCompactLayout;
+      settingCompactLayout.value = _data.isSettingCompactLayout;
+      noteCompactLayout.value = _data.isNoteCompactLayout;
     } catch (e, stackTrace) {
       debugPrint('MiscCacheService 初始化失败: $e');
       debugPrint('堆栈跟踪: $stackTrace');
@@ -195,6 +204,29 @@ class MiscCacheService extends CacheService<MiscCacheData> {
   Future<bool> saveLocateCurrentTab(bool enabled) async {
     _data = _data.copyWith(locateCurrentTabInSidebar: enabled);
     locateCurrentTab.value = enabled;
+    return await save(_data);
+  }
+
+  // ================= 目录紧凑布局 =================
+
+  /// 保存章节目录紧凑布局状态
+  Future<bool> saveChapterCompactLayout(bool compact) async {
+    _data = _data.copyWith(isChapterCompactLayout: compact);
+    chapterCompactLayout.value = compact;
+    return await save(_data);
+  }
+
+  /// 保存设定目录紧凑布局状态
+  Future<bool> saveSettingCompactLayout(bool compact) async {
+    _data = _data.copyWith(isSettingCompactLayout: compact);
+    settingCompactLayout.value = compact;
+    return await save(_data);
+  }
+
+  /// 保存笔记目录紧凑布局状态
+  Future<bool> saveNoteCompactLayout(bool compact) async {
+    _data = _data.copyWith(isNoteCompactLayout: compact);
+    noteCompactLayout.value = compact;
     return await save(_data);
   }
 

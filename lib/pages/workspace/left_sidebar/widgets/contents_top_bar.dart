@@ -47,6 +47,12 @@ class ContentsTopBar extends StatefulWidget {
   /// 更多菜单是否显示“显示笔记”选项
   final bool showNotesVisibility;
 
+  /// 当前面板紧凑布局开关状态
+  final ValueListenable<bool> compactLayoutListenable;
+
+  /// 切换当前面板紧凑布局回调
+  final ValueChanged<bool> onCompactLayoutChanged;
+
   const ContentsTopBar({
     required this.isBatchMode,
     required this.isAllSelected,
@@ -58,6 +64,8 @@ class ContentsTopBar extends StatefulWidget {
     required this.onToggleReversed,
     required this.onToggleSidebar,
     required this.onBatchAction,
+    required this.compactLayoutListenable,
+    required this.onCompactLayoutChanged,
     this.menuItems,
     this.showNotesVisibility = true,
     super.key,
@@ -198,6 +206,11 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
       ContextMenuItem(labelText: '批量操作', onTap: widget.onBatchAction),
       ...?widget.menuItems,
       const ContextMenuItem.divider(),
+      _buildSwitchMenuItem(
+        label: '紧凑布局',
+        listenable: widget.compactLayoutListenable,
+        onChanged: widget.onCompactLayoutChanged,
+      ),
       _buildSwitchMenuItem(
         label: '定位到当前标签页',
         listenable: MiscCacheService.locateCurrentTab,

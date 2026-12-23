@@ -107,11 +107,14 @@ class _ChapterPanelState extends State<ChapterPanel>
   /// 章节列表滚动视图的 GlobalKey，用于触摸拖拽时按全局坐标换算列表内容坐标
   final GlobalKey _listKey = GlobalKey();
 
-  /// 章节项固定高度
-  static const double _chapterItemExtent = 56.0;
+  /// 是否使用紧凑布局
+  bool get _isCompact => MiscCacheService.chapterCompactLayout.value;
 
-  /// 分组标题高度（Container height 40 + vertical margin 4）
-  static const double _groupHeaderExtent = 44.0;
+  /// 章节项行高（含上下外边距）
+  double get _chapterItemExtent => _isCompact ? 36.0 : 56.0;
+
+  /// 分组标题行高（含上下外边距）
+  double get _groupHeaderExtent => _isCompact ? 38.0 : 44.0;
 
   @override
   bool get wantKeepAlive => true;
@@ -138,12 +141,19 @@ class _ChapterPanelState extends State<ChapterPanel>
       // 触摸端无悬停事件，长按拖拽时按指针位置命中章节
       hitTestId: _hitTestChapterAt,
     );
+    MiscCacheService.chapterCompactLayout.addListener(_onCompactLayoutChanged);
   }
 
   @override
   void dispose() {
+    MiscCacheService.chapterCompactLayout.removeListener(_onCompactLayoutChanged);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// 紧凑布局切换时刷新列表行高与布局
+  void _onCompactLayoutChanged() {
+    if (mounted) setState(() {});
   }
 
   /// 滚动回调，更新当前吸顶的分卷
@@ -298,6 +308,8 @@ class _ChapterPanelState extends State<ChapterPanel>
         context.read<WorkspaceProvider>().toggleLeftSidebar();
       },
       onBatchAction: _enterBatchMode,
+      compactLayoutListenable: MiscCacheService.chapterCompactLayout,
+      onCompactLayoutChanged: (v) => MiscCacheService.instance.saveChapterCompactLayout(v),
     );
   }
 
@@ -395,6 +407,7 @@ class _ChapterPanelState extends State<ChapterPanel>
       itemCount: volumeChapters.length,
       isExpanded: isExpanded,
       itemCountSuffix: ' 章',
+      isCompact: _isCompact,
       onTap: () => _toggleVolume(volumeUuid),
       onAddPressed: isUnassigned ? null : () => _showAddChapterToVolumeDialog(volumeUuid),
       addTooltip: '新建章节',
@@ -743,6 +756,19 @@ class _ChapterPanelState extends State<ChapterPanel>
     // 判断当前章节是否被选中
     final isSelected = _isBatchMode ? _selectedChapterIds.contains(chapter.uuid) : selectedChapterId == chapter.uuid;
     final isPressed = _menuOpenedChapterId == chapter.uuid;
+    final isCompact = _isCompact;
+    final wordCountText = '${chapter.wordCount}字';
+    final compactWordCount = '${chapter.wordCount}';
+    final itemLeftIndent = isCompact
+        ? (hasVolumes ? kCompactItemIndent : 12.0)
+        : (hasVolumes ? 16.0 : 8.0);
+    final leadingIcon = isCompact
+        ? Icon(
+            Icons.description_outlined,
+            size: 16,
+            color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
+          )
+        : null;
 
     // 批量模式下：右侧用复选框替换"更多操作"按钮
     // 外层 Listener + MouseRegion 用于支持鼠标拖拽多选
@@ -752,11 +778,14 @@ class _ChapterPanelState extends State<ChapterPanel>
         child: MouseRegion(
           onEnter: (_) => _selectionController.onItemPointerEnter(chapter.uuid),
           child: ListItem(
-            indexText: '$volumeIndex',
+            indexText: isCompact ? null : '$volumeIndex',
+            leading: leadingIcon,
             title: chapter.title,
-            subtitle: '${chapter.wordCount}字',
+            subtitle: isCompact ? null : wordCountText,
+            trailingText: isCompact ? compactWordCount : null,
+            isCompact: isCompact,
             isSelected: isSelected,
-            leftIndent: hasVolumes ? 16 : 8,
+            leftIndent: itemLeftIndent,
             onTap: () => _selectionController.onItemTap(chapter.uuid),
             trailing: _buildSelectableCheckbox(
               context: context,
@@ -769,12 +798,16 @@ class _ChapterPanelState extends State<ChapterPanel>
     }
 
     return ListItem(
-      indexText: '$volumeIndex',
+      indexText: isCompact ? null : '$volumeIndex',
+      leading: leadingIcon,
       title: chapter.title,
-      subtitle: '${chapter.wordCount}字',
+      subtitle: isCompact ? null : wordCountText,
+      trailingText: isCompact ? compactWordCount : null,
+      isCompact: isCompact,
+      hoverRevealTrailing: isCompact,
       isSelected: isSelected,
       isPressed: isPressed,
-      leftIndent: hasVolumes ? 16 : 8,
+      leftIndent: itemLeftIndent,
       onTap: () => _openChapter(context, chapter),
       onSecondaryTapDown: (details) {
         _showChapterMenu(
@@ -784,44 +817,20 @@ class _ChapterPanelState extends State<ChapterPanel>
           position: details.globalPosition,
         );
       },
-      trailing: SizedBox(
-        width: 28,
-        height: 28,
-        child: Builder(
-          builder: (buttonContext) {
-            // 菜单通过按钮打开时，按钮保持按下状态
-            final isMenuOpen = _menuOpenedChapterId == chapter.uuid && _menuOpenedByDropdown;
-            return Material(
-              color: isMenuOpen ? colorScheme.onSurfaceVariant.withValues(alpha: 0.12) : Colors.transparent,
-              borderRadius: BorderRadius.circular(28),
-              animationDuration: Duration.zero,
-              child: InkWell(
-                onTap: () {
-                  final button = buttonContext.findRenderObject() as RenderBox?;
-                  if (button == null) return;
-                  _showChapterMenu(
-                    buttonContext,
-                    chapter,
-                    type: ContextMenuType.dropdown,
-                    position: button.localToGlobal(Offset.zero),
-                    anchorSize: button.size,
-                  );
-                },
-                hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
-                highlightColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.12),
-                splashColor: Colors.transparent,
-                borderRadius: BorderRadius.circular(28),
-                child: Center(
-                  child: Icon(
-                    Icons.more_vert_rounded,
-                    size: 16,
-                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
+      trailing: RowMenuButton(
+        isCompact: isCompact,
+        isMenuOpen: _menuOpenedChapterId == chapter.uuid && _menuOpenedByDropdown,
+        onTap: (buttonContext) {
+          final button = buttonContext.findRenderObject() as RenderBox?;
+          if (button == null) return;
+          _showChapterMenu(
+            buttonContext,
+            chapter,
+            type: ContextMenuType.dropdown,
+            position: button.localToGlobal(Offset.zero),
+            anchorSize: button.size,
+          );
+        },
       ),
     );
   }
@@ -1541,18 +1550,19 @@ class _ChapterPanelState extends State<ChapterPanel>
     required VoidCallback onToggleExpand,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
+    final isCompact = _isCompact;
     final volumeUuids = volumeChapters.map((c) => c.uuid).toSet();
     final allSelected = volumeUuids.isNotEmpty && volumeUuids.every((id) => _selectedChapterIds.contains(id));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      padding: EdgeInsets.only(left: 4, right: 4, top: isCompact ? 4 : 2, bottom: 2),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onToggleExpand,
           borderRadius: BorderRadius.circular(6),
           child: Container(
-            height: 40,
+            height: isCompact ? 32 : 40,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: [
@@ -1562,7 +1572,7 @@ class _ChapterPanelState extends State<ChapterPanel>
                   duration: const Duration(milliseconds: 200),
                   child: Icon(
                     Icons.chevron_right_rounded,
-                    size: 18,
+                    size: isCompact ? 16 : 18,
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -1570,10 +1580,10 @@ class _ChapterPanelState extends State<ChapterPanel>
                 // 分卷图标
                 Icon(
                   icon,
-                  size: 18,
+                  size: isCompact ? 16 : 18,
                   color: colorScheme.onSurfaceVariant,
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: isCompact ? 6 : 8),
                 // 分卷名称
                 Expanded(
                   child: OverflowTooltipText(

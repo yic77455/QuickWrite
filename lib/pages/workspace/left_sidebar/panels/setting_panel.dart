@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -132,11 +133,18 @@ class _SettingPanelState extends State<SettingPanel>
   /// 设定列表是否倒序排列
   bool _isReversed = false;
 
-  /// 设定项固定高度
-  static const double _settingItemExtent = 48.0;
+  /// 当前面板紧凑布局监听对象（设定与笔记各自独立）
+  ValueListenable<bool> get _compactListenable =>
+      _isNote ? MiscCacheService.noteCompactLayout : MiscCacheService.settingCompactLayout;
 
-  /// 分组标题高度（Container height 40 + vertical margin 4）
-  static const double _groupHeaderExtent = 44.0;
+  /// 是否使用紧凑布局
+  bool get _isCompact => _compactListenable.value;
+
+  /// 设定项行高（含上下外边距）
+  double get _settingItemExtent => _isCompact ? 36.0 : 48.0;
+
+  /// 分组标题行高（含上下外边距）
+  double get _groupHeaderExtent => _isCompact ? 38.0 : 44.0;
 
   /// 每级分组的缩进宽度
   static const double _groupIndentExtent = 14.0;
@@ -169,6 +177,12 @@ class _SettingPanelState extends State<SettingPanel>
       // 触摸端无悬停事件，长按拖拽时按指针位置命中设定项
       hitTestId: _hitTestSettingItemAt,
     );
+    _compactListenable.addListener(_onCompactLayoutChanged);
+  }
+
+  /// 紧凑布局切换时刷新列表行高与布局
+  void _onCompactLayoutChanged() {
+    if (mounted) setState(() {});
   }
 
   /// 从缓存加载设定排序方式
@@ -186,6 +200,7 @@ class _SettingPanelState extends State<SettingPanel>
 
   @override
   void dispose() {
+    _compactListenable.removeListener(_onCompactLayoutChanged);
     _scrollController.dispose();
     super.dispose();
   }
@@ -313,6 +328,10 @@ class _SettingPanelState extends State<SettingPanel>
         context.read<WorkspaceProvider>().toggleLeftSidebar();
       },
       onBatchAction: _enterBatchMode,
+      compactLayoutListenable: _compactListenable,
+      onCompactLayoutChanged: (v) => _isNote
+          ? MiscCacheService.instance.saveNoteCompactLayout(v)
+          : MiscCacheService.instance.saveSettingCompactLayout(v),
       showNotesVisibility: !context.read<WorkspaceProvider>().isNotesWorkspace,
       menuItems: [
         ContextMenuItem(
@@ -392,7 +411,7 @@ class _SettingPanelState extends State<SettingPanel>
     // 分组内项按层级缩进，无分组项统一用 _ungroupedItemIndent
     final leftIndent = item.groupUuid.isEmpty
         ? _ungroupedItemIndent
-        : 44 + depth * _groupIndentExtent;
+        : kCompactItemIndent + depth * _groupIndentExtent;
 
     return _buildSettingItemWidget(
       context,
@@ -434,6 +453,7 @@ class _SettingPanelState extends State<SettingPanel>
       isExpanded: isExpanded,
       itemCountSuffix: '项',
       leftIndent: depth * _groupIndentExtent,
+      isCompact: _isCompact,
       onTap: () => _toggleGroup(groupUuid),
       onAddPressed: () => _showNewSettingDialog(initialGroupUuid: groupUuid),
       addTooltip: _isNote ? '新建笔记' : '新建设定',
@@ -887,6 +907,12 @@ class _SettingPanelState extends State<SettingPanel>
     // 判断当前设定项是否被选中
     final isSelected = _isBatchMode ? _selectedItemIds.contains(item.uuid) : selectedId == item.uuid;
     final isPressed = _menuOpenedItemId == item.uuid;
+    final isCompact = _isCompact;
+    final leadingIcon = Icon(
+      item.isGraph ? MaterialIcons.scatter_plot : Icons.summarize_outlined,
+      size: isCompact ? 16 : 18,
+      color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
+    );
 
     // 批量模式下：右侧用复选框替换"更多操作"按钮，并包裹指针监听以支持拖拽多选
     if (_isBatchMode) {
@@ -896,11 +922,8 @@ class _SettingPanelState extends State<SettingPanel>
           onEnter: (_) => _selectionController.onItemPointerEnter(item.uuid),
           child: ListItem(
             leftIndent: leftIndent,
-            leading: Icon(
-              item.isGraph ? MaterialIcons.scatter_plot : Icons.summarize_outlined,
-              size: 18,
-              color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
-            ),
+            leading: leadingIcon,
+            isCompact: isCompact,
             title: item.title,
             isSelected: isSelected,
             onTap: () => _selectionController.onItemTap(item.uuid),
@@ -916,55 +939,30 @@ class _SettingPanelState extends State<SettingPanel>
 
     return ListItem(
       leftIndent: leftIndent,
-      leading: Icon(
-        item.isGraph ? MaterialIcons.scatter_plot : Icons.summarize_outlined,
-        size: 18,
-        color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
-      ),
+      leading: leadingIcon,
+      isCompact: isCompact,
       title: item.title,
       isSelected: isSelected,
       isPressed: isPressed,
+      hoverRevealTrailing: isCompact,
       onTap: () => _openSetting(context, item),
       onSecondaryTapDown: (details) {
         _showItemMenu(this.context, item, type: ContextMenuType.contextMenu, position: details.globalPosition);
       },
-      trailing: SizedBox(
-        width: 28,
-        height: 28,
-        child: Builder(
-          builder: (buttonContext) {
-            // 菜单打开时按钮保持按下状态
-            final isMenuOpen = _menuOpenedItemId == item.uuid;
-            return Material(
-              color: isMenuOpen ? colorScheme.onSurfaceVariant.withValues(alpha: 0.12) : Colors.transparent,
-              borderRadius: BorderRadius.circular(28),
-              animationDuration: Duration.zero,
-              child: InkWell(
-                onTap: () => _showItemMenu(
-                  buttonContext,
-                  item,
-                  type: ContextMenuType.dropdown,
-                  position: buttonContext.findRenderObject() != null
-                      ? (buttonContext.findRenderObject() as RenderBox).localToGlobal(Offset.zero)
-                      : Offset.zero,
-                  anchorSize: buttonContext.findRenderObject() != null
-                      ? (buttonContext.findRenderObject() as RenderBox).size
-                      : Size.zero,
-                ),
-                hoverColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.08),
-                highlightColor: colorScheme.onSurfaceVariant.withValues(alpha: 0.12),
-                splashColor: Colors.transparent,
-                borderRadius: BorderRadius.circular(28),
-                child: Center(
-                  child: Icon(
-                    Icons.more_vert_rounded,
-                    size: 14,
-                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-                  ),
-                ),
-              ),
-            );
-          },
+      trailing: RowMenuButton(
+        isCompact: isCompact,
+        isMenuOpen: _menuOpenedItemId == item.uuid,
+        iconSize: 14,
+        onTap: (buttonContext) => _showItemMenu(
+          buttonContext,
+          item,
+          type: ContextMenuType.dropdown,
+          position: buttonContext.findRenderObject() != null
+              ? (buttonContext.findRenderObject() as RenderBox).localToGlobal(Offset.zero)
+              : Offset.zero,
+          anchorSize: buttonContext.findRenderObject() != null
+              ? (buttonContext.findRenderObject() as RenderBox).size
+              : Size.zero,
         ),
       ),
     );
@@ -1725,18 +1723,19 @@ class _SettingPanelState extends State<SettingPanel>
     int depth = 0,
   }) {
     final colorScheme = Theme.of(context).colorScheme;
+    final isCompact = _isCompact;
     final groupUuids = groupItems.map((i) => i.uuid).toSet();
     final allSelected = groupUuids.isNotEmpty && groupUuids.every((id) => _selectedItemIds.contains(id));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      padding: EdgeInsets.only(left: 4, right: 4, top: isCompact ? 4 : 2, bottom: 2),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onToggleExpand,
           borderRadius: BorderRadius.circular(6),
           child: Container(
-            height: 40,
+            height: isCompact ? 32 : 40,
             padding: EdgeInsets.only(left: 8 + depth * _groupIndentExtent, right: 8),
             child: Row(
               children: [
@@ -1744,12 +1743,16 @@ class _SettingPanelState extends State<SettingPanel>
                 AnimatedRotation(
                   turns: isExpanded ? 0.25 : 0,
                   duration: const Duration(milliseconds: 200),
-                  child: Icon(Icons.chevron_right_rounded, size: 18, color: colorScheme.onSurfaceVariant),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: isCompact ? 16 : 18,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(width: 4),
                 // 分组图标
-                Icon(icon, size: 18, color: colorScheme.onSurfaceVariant),
-                const SizedBox(width: 8),
+                Icon(icon, size: isCompact ? 16 : 18, color: colorScheme.onSurfaceVariant),
+                SizedBox(width: isCompact ? 6 : 8),
                 // 分组名称
                 Expanded(
                   child: OverflowTooltipText(
