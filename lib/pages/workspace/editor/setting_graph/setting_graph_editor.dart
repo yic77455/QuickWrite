@@ -115,6 +115,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 载入图谱期间抑制「已修改」标记
   bool _suppressDirty = true;
+
+  /// 是否正在拖动卡片，期间合并内容变更通知
+  bool _isDraggingCard = false;
+  bool _cardContentDirty = false;
   bool _needInitialFit = false;
 
   /// 新建节点的错位序号，避免连续添加时完全重叠
@@ -247,6 +251,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _flushCardContentDirty();
     if (state == AppLifecycleState.resumed && mounted) {
       unawaited(_refreshCanPaste());
     }
@@ -267,6 +272,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   @override
   void dispose() {
+    _flushCardContentDirty();
     WidgetsBinding.instance.removeObserver(this);
     for (final GuideHandle handle in _guideHandles) {
       handle.dismiss();
@@ -457,6 +463,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   /// 立即保存图谱，返回是否成功
   Future<bool> saveNow() async {
+    _flushCardContentDirty();
     if (_isLoading) {
       _saveError = '图谱尚未载入完成';
       return false;
@@ -633,7 +640,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   void _handleGraphChanged() {
     _syncSelectionState();
     _notifyNodeCount();
-    _trackedImageFileNames.addAll(_referencedImageFileNames(_controller.graph));
     // 折叠过渡逐帧改写高度，结束后再统一通知内容变化
     if (_collapseAnimation.isAnimating) return;
     // 相机平移、缩放与选中态变化不改变修订号，不属于内容变化；
@@ -641,7 +647,29 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final int revision = _controller.revision;
     if (revision == _lastContentRevision) return;
     _lastContentRevision = revision;
+    _trackedImageFileNames.addAll(_referencedImageFileNames(_controller.graph));
     _scheduleGuidesIfNeeded();
+    if (_suppressDirty || _isLoading) return;
+    if (_isDraggingCard) {
+      _cardContentDirty = true;
+      return;
+    }
+    if (_controller.project.isDirty) widget.onContentChanged?.call();
+  }
+
+  void _handleCardDragStart() {
+    _isDraggingCard = true;
+  }
+
+  void _handleCardDragEnd() {
+    if (!_isDraggingCard) return;
+    _isDraggingCard = false;
+    _flushCardContentDirty();
+  }
+
+  void _flushCardContentDirty() {
+    if (!_cardContentDirty) return;
+    _cardContentDirty = false;
     if (_suppressDirty || _isLoading) return;
     if (_controller.project.isDirty) widget.onContentChanged?.call();
   }
@@ -857,11 +885,13 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     widget.onNodeCountChanged?.call(count);
   }
 
-  /// 选区变化时同时通知快捷栏与工作台
+  /// 选区变化时本地通知移动端快捷栏，不触发整个工作台重建
   void _notifySelectionChanged() {
     _selectionChange.value++;
-    _provider.notifySettingGraphSelectionChanged();
   }
+
+  /// 是否正在拖动卡片
+  bool get isDraggingCard => _isDraggingCard;
 
   /// 是否正在编辑卡片或注释文本
   bool get isEditingTextCard => _nodeEditActive || _commentEditing;
@@ -880,6 +910,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (_commentEditing) return;
     _commentEditing = true;
     _notifySelectionChanged();
+    _provider.notifySettingGraphSelectionChanged();
   }
 
   void _endCommentEdit() {
@@ -899,6 +930,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _commentEditing = false;
     _commentEditingId = null;
     _notifySelectionChanged();
+    _provider.notifySettingGraphSelectionChanged();
   }
 
   /// 打开文本卡片的弹窗编辑，关闭后统一提交为一条历史记录
@@ -1518,6 +1550,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _nodeEditActive = true;
     _controller.history.beginTransaction();
     _notifySelectionChanged();
+    _provider.notifySettingGraphSelectionChanged();
   }
 
   void _endNodeEdit() {
@@ -1525,6 +1558,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _nodeEditActive = false;
     _controller.history.commitTransaction();
     _notifySelectionChanged();
+    _provider.notifySettingGraphSelectionChanged();
   }
 
   /// 使用项目右键菜单展示图谱的全部菜单项
@@ -2946,6 +2980,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               portHitRadius: PlatformCapabilities.isMobile ? 22 : null,
               // 移动端靠选中卡片展开未连线的锚点
               revealPortsOnSelection: PlatformCapabilities.isMobile,
+              onNodeDragStart: _handleCardDragStart,
+              onNodeDragEnd: _handleCardDragEnd,
               // 触摸长按锚点进入移动的等待时间
               portLongPressDuration: const Duration(milliseconds: 300),
               // 右下角留给缩放控件，导航面板移到右上角

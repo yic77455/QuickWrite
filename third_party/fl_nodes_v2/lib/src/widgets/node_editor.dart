@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show FragmentShader;
 
-import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding, Ticker;
@@ -18,6 +19,7 @@ import '../model/node_comment.dart';
 import '../model/node_connection.dart';
 import '../model/node_group.dart';
 import '../model/port_ref.dart';
+import '../model/payload_equality.dart';
 import '../painting/connection_appearance.dart';
 import '../painting/connection_label.dart';
 import '../painting/connection_layout.dart';
@@ -123,9 +125,15 @@ class NodeEditor extends StatefulWidget {
     this.onGroupColorMenu,
     this.onMinimapSettingsMenu,
     this.sketches,
+    this.onNodeDragStart,
+    this.onNodeDragEnd,
   });
 
   final NodeEditorController controller;
+
+  /// 节点拖动开始与结束时回调，供宿主合并拖动期间的内容变更通知。
+  final VoidCallback? onNodeDragStart;
+  final VoidCallback? onNodeDragEnd;
 
   /// Builds the body of each node.
   final NodeWidgetBuilder nodeBuilder;
@@ -1283,7 +1291,11 @@ class NodeEditorState extends State<NodeEditor>
 
   void _handleHover(PointerHoverEvent event) {
     _hoverPosition = event.localPosition;
-    if (_pendingSource != null || _canvasGesture != _CanvasGesture.none) return;
+    if (_pendingSource != null ||
+        _canvasGesture != _CanvasGesture.none ||
+        _nodeDragOrigin != null) {
+      return;
+    }
     // Otherwise moving across the panel highlights ports and wires beneath it,
     // and changes the cursor over a panel that is not showing them.
     if (_overMinimap(event.localPosition)) return;
@@ -1406,6 +1418,7 @@ class NodeEditorState extends State<NodeEditor>
         for (final id in ids) id: _controller.graph.nodes[id]!.position,
       };
     });
+    widget.onNodeDragStart?.call();
   }
 
   // -------------------------------------------------------- group gestures
@@ -1505,6 +1518,7 @@ class NodeEditorState extends State<NodeEditor>
       _nodeDragOrigin = null;
       _nodeDragStartPositions = const <String, Offset>{};
     });
+    widget.onNodeDragEnd?.call();
   }
 
   /// Adopts dragged, ungrouped nodes whose centre lands inside a group frame,
@@ -1955,6 +1969,7 @@ class NodeEditorState extends State<NodeEditor>
         _nodeDragOrigin = null;
         _nodeDragStartPositions = const <String, Offset>{};
       });
+      widget.onNodeDragEnd?.call();
     }
     if (_draggingWaypoint != null) {
       _controller.history.cancelTransaction();
@@ -3352,6 +3367,20 @@ class _NodeSlot {
     if (node != null) _editor._handleNodeResizeStart(node, globalPosition);
   }
 
+  /// 除场景坐标外其余属性一致，位置由外层 Positioned 负责更新。
+  static bool _sameBody(GraphNode a, GraphNode b) =>
+      identical(a, b) ||
+      (a.id == b.id &&
+          a.type == b.type &&
+          a.width == b.width &&
+          a.height == b.height &&
+          a.minHeight == b.minHeight &&
+          listEquals(a.ports, b.ports) &&
+          payloadEquals(a.data, b.data) &&
+          payloadEquals(a.metadata, b.metadata) &&
+          a.draggable == b.draggable &&
+          a.selectable == b.selectable);
+
   Widget build(GraphNode node, NodeEditorTheme theme, Set<String> connected) {
     final editor = _editor;
     final selected = editor._controller.selection.containsNode(nodeId);
@@ -3379,8 +3408,10 @@ class _NodeSlot {
         (editor.widget.unselectedNodeTranslucent && !selected);
 
     final cached = _view;
+    final previousNode = _node;
     if (cached != null &&
-        identical(_node, node) &&
+        previousNode != null &&
+        _sameBody(previousNode, node) &&
         identical(_theme, theme) &&
         identical(_builder, builder) &&
         _selected == selected &&
@@ -3398,6 +3429,7 @@ class _NodeSlot {
         _resizeGripHitSize == resizeGripHitSize &&
         _translucent == translucent &&
         _useHostDragHandles == editor.widget.useHostDragHandles) {
+      _node = node;
       return cached;
     }
 

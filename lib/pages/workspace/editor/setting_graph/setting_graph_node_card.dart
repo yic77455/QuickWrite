@@ -452,9 +452,7 @@ class _SettingGraphNodeCardState extends State<SettingGraphNodeCard> {
                         settingGraphCardDividerHeight;
 
             // 背景单独成层：未选中或锁定时忽略命中，避免挡住画布手势
-            final Widget surface = AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOut,
+            final Widget surface = Container(
               decoration: BoxDecoration(
                 color: cardColor,
                 borderRadius: BorderRadius.circular(12),

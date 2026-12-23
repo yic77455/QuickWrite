@@ -2635,7 +2635,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     }
   }
 
-  /// 通知图谱选区变化，供移动端快捷栏刷新
+  /// 通知图谱选区或文本编辑态变化，供移动端快捷输入栏刷新
   void notifySettingGraphSelectionChanged() => notifyListeners();
 
   /// 通知字数统计更新
@@ -3063,6 +3063,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
         .toList();
     if (modifiedTabs.isEmpty) return;
 
+    bool savedAny = false;
     for (final tab in modifiedTabs) {
       // 章节类型自动保存
       if (tab.textController != null && tab.type == EditorTabType.chapter) {
@@ -3073,6 +3074,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
           final success = await saveChapterContent(chapter, content);
           if (success) {
             tab.isModified = false;
+            savedAny = true;
           }
         } catch (e) {
           debugPrint('自动保存失败: ${tab.title}, 错误: $e');
@@ -3082,7 +3084,13 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 设定图谱/笔记图谱自动保存
       if (tab.type == EditorTabType.settingGraph) {
         try {
-          await _saveGraphTab(tab);
+          final state = tab.editorKey.currentState;
+          // 拖动中不做主线程序列化与全局刷新，延后一秒重试
+          if (state is SettingGraphEditorState && state.isDraggingCard) {
+            triggerAutoSave(recordActivity: false);
+            continue;
+          }
+          if (await _saveGraphTab(tab)) savedAny = true;
         } catch (e) {
           debugPrint('自动保存图谱失败: ${tab.title}, 错误: $e');
         }
@@ -3091,14 +3099,14 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
       // 大纲/笔记类型自动保存
       if (tab.type == EditorTabType.settings) {
         try {
-          await _saveOutlineTab(tab);
+          if (await _saveOutlineTab(tab)) savedAny = true;
         } catch (e) {
           debugPrint('自动保存大纲失败: ${tab.title}, 错误: $e');
         }
       }
     }
 
-    notifyListeners();
+    if (savedAny) notifyListeners();
   }
 
   /// 立即执行自动保存（用于窗口关闭前等场景）
