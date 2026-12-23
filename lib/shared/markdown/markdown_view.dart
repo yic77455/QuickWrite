@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dart_markdown/dart_markdown.dart' as md;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -1160,9 +1161,31 @@ class _MarkdownRenderer {
   Widget? buildInlineImage(md.Element node) {
     final String src = node.attributes['destination'] ?? '';
     final String alt = node.attributes['description'] ?? '';
-    if (src.startsWith('http://') ||
-        src.startsWith('https://') ||
-        src.startsWith('data:image/')) {
+    if (src.startsWith('data:image/')) {
+      final int commaIndex = src.indexOf(',');
+      if (commaIndex <= 0) return null;
+      try {
+        final Uint8List bytes = base64Decode(src.substring(commaIndex + 1));
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320, maxHeight: 240),
+          child: Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            cacheWidth: 640,
+            errorBuilder:
+                (BuildContext context, Object error, StackTrace? stack) {
+                  return Text(
+                    alt.isEmpty ? '[图片]' : alt,
+                    style: style.paragraph.copyWith(color: style.bullet.color),
+                  );
+                },
+          ),
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+    if (src.startsWith('http://') || src.startsWith('https://')) {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 320, maxHeight: 240),
         child: Image.network(

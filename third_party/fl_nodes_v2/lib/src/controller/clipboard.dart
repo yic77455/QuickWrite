@@ -63,10 +63,17 @@ class NodeEditorClipboard {
   /// 剪贴板内容变化通知，供宿主展示粘贴入口
   final ValueNotifier<int> changes = ValueNotifier<int>(0);
 
+  /// 复制/剪切成功后回调，供宿主把片段写入外部剪贴板
+  void Function(GraphFragment fragment)? onFragmentCopied;
+
+  /// 宿主自定义的可粘贴判断，设置后替代 [_buffer] 判断
+  bool Function()? externalCanPaste;
+
   /// What was last copied, or null if nothing has been.
   GraphFragment? get buffer => _buffer;
 
-  bool get canPaste => _buffer?.isNotEmpty ?? false;
+  bool get canPaste =>
+      externalCanPaste?.call() ?? (_buffer?.isNotEmpty ?? false);
 
   /// Whether copies also reach the system clipboard.
   bool get mirrorsToSystem => _codec != null;
@@ -98,6 +105,7 @@ class NodeEditorClipboard {
     _pasteCount = 0;
     changes.value++;
     _writeSystem(fragment);
+    onFragmentCopied?.call(fragment);
     return true;
   }
 
@@ -136,6 +144,21 @@ class NodeEditorClipboard {
   Set<String> paste({Offset? scenePosition}) {
     final fragment = _buffer;
     if (fragment == null || fragment.isEmpty) return const <String>{};
+    return _paste(fragment, scenePosition: scenePosition, step: ++_pasteCount);
+  }
+
+  /// 粘贴宿主提供的片段（如系统剪贴板私有格式或纯文本构造的片段）
+  Set<String> pasteFragment(
+    GraphFragment fragment, {
+    Offset? scenePosition,
+    bool remember = true,
+  }) {
+    if (fragment.isEmpty) return const <String>{};
+    if (remember) {
+      _buffer = fragment;
+      _pasteCount = 0;
+      changes.value++;
+    }
     return _paste(fragment, scenePosition: scenePosition, step: ++_pasteCount);
   }
 

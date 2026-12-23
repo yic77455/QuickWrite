@@ -52,6 +52,48 @@ class AndroidNative {
     return await _invoke<bool>('writeClipboardHtml', {'text': text, 'html': html}) ?? false;
   }
 
+  /// 同时以纯文本与自定义 MIME 写入系统剪贴板
+  static Future<bool> writeClipboardCustom({
+    required String text,
+    required String customType,
+    required String customData,
+  }) async {
+    if (!PlatformCapabilities.isAndroid) return false;
+    return await _invoke<bool>('writeClipboardCustom', {
+      'text': text,
+      'customType': customType,
+      'customData': customData,
+    }) ?? false;
+  }
+
+  /// 读取系统剪贴板中的纯文本与指定自定义 MIME 内容
+  static Future<Map<String, Object?>> readClipboardCustom(String customType) async {
+    if (!PlatformCapabilities.isAndroid) {
+      return const <String, Object?>{
+        'text': null,
+        'custom': null,
+        'html': null,
+        'hasImage': false,
+      };
+    }
+    final data = await _invoke<Map<dynamic, dynamic>>('readClipboardCustom', {
+      'customType': customType,
+    });
+    return {
+      'text': data?['text'] as String?,
+      'custom': data?['custom'] as String?,
+      'html': data?['html'] as String?,
+      'hasImage': data?['hasImage'] == true,
+    };
+  }
+
+  /// 读取系统剪贴板中图片内容（URI 字节流），无图片时返回 null
+  static Future<Uint8List?> readClipboardImage() async {
+    if (!PlatformCapabilities.isAndroid) return null;
+    final data = await _invoke<dynamic>('readClipboardImage');
+    return data is Uint8List ? data : null;
+  }
+
   /// 拉起系统文件夹选择器，返回授权目录；用户取消时返回 null
   static Future<SafFolderPick?> pickBookFolder() async {
     if (!PlatformCapabilities.isAndroid) return null;

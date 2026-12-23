@@ -114,6 +114,7 @@ class NodeEditor extends StatefulWidget {
     this.descriptionBuilder,
     this.onConnectionSecondaryTap,
     this.onContextMenu,
+    this.onPasteRequest,
     this.overlay,
     this.contextMenus = const NodeEditorMenus(),
     this.edgeScroll = const EdgeScrollConfig(),
@@ -272,6 +273,9 @@ class NodeEditor extends StatefulWidget {
   /// 接管全部右键菜单，并给出完整的菜单目标
   final void Function(NodeMenuTarget target, Offset globalPosition)?
   onContextMenu;
+
+  /// 宿主接管 Ctrl/Cmd+V 粘贴时调用，参数为指针所在的场景坐标
+  final void Function(Offset scenePosition)? onPasteRequest;
 
   /// 覆盖在画布之上、导航面板与菜单之下的宿主浮层
   final Widget? overlay;
@@ -2419,7 +2423,12 @@ class NodeEditorState extends State<NodeEditor>
       return KeyEventResult.handled;
     }
     if (command && key == LogicalKeyboardKey.keyV) {
-      _pasteFromClipboard();
+      final onPaste = widget.onPasteRequest;
+      if (onPaste != null) {
+        onPaste(_pasteTargetScenePosition());
+      } else {
+        _pasteFromClipboard();
+      }
       return KeyEventResult.handled;
     }
     if (command && key == LogicalKeyboardKey.keyD) {
@@ -2466,12 +2475,14 @@ class NodeEditorState extends State<NodeEditor>
   /// read. Reporting it puts the reason in the console and in front of any
   /// error handler the app installed. A host that wants to *show* the failure
   /// calls [NodeEditorClipboard.pasteFromSystem] itself and catches it.
+  Offset _pasteTargetScenePosition() => _viewport.toScene(
+        _hoverPosition ??
+            _pointerDownPosition ??
+            Offset(_viewportSize.width / 2, _viewportSize.height / 2),
+      );
+
   Future<void> _pasteFromClipboard() async {
-    final scene = _viewport.toScene(
-      _hoverPosition ??
-          _pointerDownPosition ??
-          Offset(_viewportSize.width / 2, _viewportSize.height / 2),
-    );
+    final scene = _pasteTargetScenePosition();
     try {
       await _controller.clipboard.pasteFromSystem(scenePosition: scene);
     } catch (error, stack) {

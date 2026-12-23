@@ -231,6 +231,12 @@ class AppDelegate: FlutterAppDelegate {
         result(AppDelegate.writeHtmlClipboard(call.arguments))
       case "readHtml":
         result(AppDelegate.readHtmlClipboard())
+      case "writeCustom":
+        result(AppDelegate.writeCustomClipboard(call.arguments))
+      case "readCustom":
+        result(AppDelegate.readCustomClipboard(call.arguments))
+      case "readImage":
+        result(AppDelegate.readImageClipboard())
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -261,5 +267,63 @@ class AppDelegate: FlutterAppDelegate {
       return text
     }
     return String(data: data, encoding: .isoLatin1)
+  }
+
+  /// 同时写入纯文本与自定义类型
+  private static func writeCustomClipboard(_ arguments: Any?) -> Bool {
+    guard let arguments = arguments as? [String: Any],
+          let text = arguments["text"] as? String,
+          let type = arguments["type"] as? String,
+          let custom = arguments["custom"] as? String else {
+      return false
+    }
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+    return pasteboard.setString(custom, forType: NSPasteboard.PasteboardType(type))
+  }
+
+  /// 读取纯文本、自定义类型与图片可用状态
+  private static func readCustomClipboard(_ arguments: Any?) -> [String: Any] {
+    guard let arguments = arguments as? [String: Any],
+          let type = arguments["type"] as? String else {
+      return [:]
+    }
+    let pasteboard = NSPasteboard.general
+    var result: [String: Any] = [:]
+    if let text = pasteboard.string(forType: .string) {
+      result["text"] = text
+    }
+    if let custom = pasteboard.string(forType: NSPasteboard.PasteboardType(type)) {
+      result["custom"] = custom
+    }
+    if let html = readHtmlClipboard(), !html.isEmpty {
+      result["html"] = html
+    }
+    let hasBitmap = pasteboard.data(forType: .png) != nil || pasteboard.data(forType: .tiff) != nil
+    result["hasImage"] = hasBitmap
+
+    let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
+    let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+    let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: options) ?? []
+    let imagePaths = objects
+      .compactMap { ($0 as? NSURL)?.path ?? ($0 as? URL)?.path }
+      .filter { imageExts.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
+    result["imageFiles"] = imagePaths
+    return result
+  }
+
+  /// 读取剪贴板位图并统一转为 PNG 字节
+  private static func readImageClipboard() -> Data? {
+    let pasteboard = NSPasteboard.general
+    if let png = pasteboard.data(forType: .png), !png.isEmpty {
+      return png
+    }
+    if let tiff = pasteboard.data(forType: .tiff),
+       let rep = NSBitmapImageRep(data: tiff),
+       let png = rep.representation(using: .png, properties: [:]) {
+      return png
+    }
+    return nil
   }
 }

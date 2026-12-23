@@ -19,8 +19,11 @@ import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/services/workspace/book_folder_service.dart';
 import 'package:quick_write/core/services/workspace/setting_graph_store.dart';
 import 'package:quick_write/core/services/workspace/setting_image_service.dart';
+import 'package:quick_write/core/utils/clipboard_state_cache.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/core/utils/html_to_markdown.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
+import 'package:quick_write/core/utils/rich_clipboard.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/editor/utils/drag_cursor.dart';
 import 'package:quick_write/pages/workspace/editor/utils/shortcut_catalog.dart';
@@ -31,6 +34,7 @@ import 'package:quick_write/pages/workspace/editor/widgets/outline_color_swatch_
 import 'package:quick_write/pages/workspace/editor/widgets/outline_editor_widgets.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'setting_graph_auto_size.dart';
+import 'setting_graph_clipboard.dart';
 import 'setting_graph_collapse_animation.dart';
 import 'setting_graph_comment_view.dart';
 import 'setting_graph_edit_dialog.dart';
@@ -88,9 +92,13 @@ class SettingGraphEditor extends StatefulWidget {
 
 /// 图谱编辑器状态，对外提供保存与撤销重做入口
 class SettingGraphEditorState extends State<SettingGraphEditor>
-    with TickerProviderStateMixin
+    with TickerProviderStateMixin, WidgetsBindingObserver
     implements SettingGraphSearchHost {
   late final NodeEditorController _controller;
+
+  /// 剪贴板是否有可粘贴内容的缓存，供右键菜单与移动端按钮同步读取
+  bool _canPasteNow = true;
+  bool _isCheckingPaste = false;
 
   /// 卡片折叠与展开时的高度过渡
   late final SettingGraphCollapseAnimation _collapseAnimation;
@@ -222,6 +230,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _controller.layout.onMeasured = _handleLayoutMeasured;
     _controller.history.onJump = _handleHistoryJump;
     _controller.addListener(_handleGraphChanged);
+    _controller.clipboard.onFragmentCopied = _handleFragmentCopied;
+    _controller.clipboard.externalCanPaste = () => _canPasteNow;
+    WidgetsBinding.instance.addObserver(this);
     _provider = context.read<WorkspaceProvider>();
     _provider.addListener(_syncSearchHitVisibility);
     SettingsService.instance.addListener(_handleSettingsChanged);
@@ -229,6 +240,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     unawaited(DragCursor.load());
     _configureProject();
     _loadGraph();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshCanPaste());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_refreshCanPaste());
+    }
   }
 
   @override
@@ -246,6 +267,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final GuideHandle handle in _guideHandles) {
       handle.dismiss();
     }
@@ -1106,16 +1128,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   /// 剪贴板内容的整体尺寸，多张卡片按其包围盒计算
-  Size _clipboardContentSize() {
-    final GraphFragment? fragment = _controller.clipboard.buffer;
-    if (fragment == null || fragment.graph.nodes.isEmpty) {
+  Size _clipboardContentSize([GraphFragment? fragment]) {
+    final GraphFragment? target = fragment ?? _controller.clipboard.buffer;
+    if (target == null || target.graph.nodes.isEmpty) {
       return const Size(settingGraphDefaultWidth, settingGraphDefaultHeight);
     }
     double left = double.infinity;
     double top = double.infinity;
     double right = -double.infinity;
     double bottom = -double.infinity;
-    for (final GraphNode node in fragment.graph.nodes.values) {
+    for (final GraphNode node in target.graph.nodes.values) {
       final Size size = _controller.layout.sizeOf(node);
       left = math.min(left, node.position.dx);
       top = math.min(top, node.position.dy);
@@ -1506,11 +1528,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   /// 使用项目右键菜单展示图谱的全部菜单项
-  void _showContextMenu(NodeMenuTarget target, Offset position) {
+  Future<void> _showContextMenu(
+    NodeMenuTarget target,
+    Offset position,
+  ) async {
     // 锁定卡片不弹出节点菜单
     if (target is NodeMenuNodeTarget && settingGraphNodeLocked(target.node)) {
       return;
     }
+    await _refreshCanPaste();
+    if (!mounted) return;
     // 在编组框内部右键时使用编组菜单，画布右键取消选择
     NodeMenuTarget effectiveTarget = target;
     if (target is NodeMenuCanvasTarget) {
@@ -2046,7 +2073,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       if (byId[NodeMenuEntryId.addComment] != null)
         byId[NodeMenuEntryId.addComment]!,
       const NodeMenuEntry.separator(),
-      if (byId[NodeMenuEntryId.paste] != null) byId[NodeMenuEntryId.paste]!,
+      NodeMenuEntry(
+        id: NodeMenuEntryId.paste,
+        label: byId[NodeMenuEntryId.paste]?.label ?? '粘贴',
+        icon: byId[NodeMenuEntryId.paste]?.icon ?? Icons.paste_outlined,
+        shortcut: byId[NodeMenuEntryId.paste]?.shortcut ??
+            const SingleActivator(LogicalKeyboardKey.keyV, control: true),
+        onSelected: _canPasteNow
+            ? () =>
+                unawaited(_pasteFromSystemClipboard(scenePosition: scenePosition))
+            : null,
+      ),
       const NodeMenuEntry.separator(),
       ?undo,
       ?redo,
@@ -2926,6 +2963,9 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               onMinimapSettingsMenu: _showMinimapSettingsMenu,
               contextMenus: null,
               onContextMenu: _showContextMenu,
+              onPasteRequest: (scenePosition) => unawaited(
+                _pasteFromSystemClipboard(scenePosition: scenePosition),
+              ),
               // 移动端点按卡片后立即刷新底部快捷栏；批量模式下切换卡片选区
               onNodeTap: PlatformCapabilities.isMobile
                   ? (node) {
@@ -3304,12 +3344,461 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   void _pasteFromClipboard() {
-    _controller.clipboard.paste(
-      scenePosition: PlatformCapabilities.isMobile
-          ? _nextPlacement(contentSize: _clipboardContentSize())
-          : null,
+    unawaited(_pasteFromSystemClipboard());
+  }
+
+  void _handleFragmentCopied(GraphFragment fragment) {
+    _canPasteNow = true;
+    ClipboardStateCache.markHasContent();
+    SettingGraphClipboardBridge.writeCopied(
+      fragment: fragment,
+      sourceFilePath: widget.filePath,
+      bookUuid: widget.isNote ? null : _provider.currentBook?.uuid,
+      isNote: widget.isNote,
     );
-    _notifySelectionChanged();
+  }
+
+  Future<void> _refreshCanPaste() async {
+    if (_isCheckingPaste) return;
+    _isCheckingPaste = true;
+    try {
+      final bool value = await SettingGraphClipboardBridge.canPaste();
+      if (!mounted) return;
+      if (_canPasteNow != value) {
+        _canPasteNow = value;
+        _controller.clipboard.changes.value++;
+      }
+    } finally {
+      _isCheckingPaste = false;
+    }
+  }
+
+  Future<void> _pasteFromSystemClipboard({Offset? scenePosition}) async {
+    try {
+      final SettingGraphClipboardRead read =
+          await SettingGraphClipboardBridge.read();
+      if (!mounted) return;
+
+      final SettingGraphClipboardPayload? payload = read.payload;
+      if (payload != null && payload.fragment.isNotEmpty) {
+        GraphFragment fragment = _sanitizeClipboardSources(
+          payload.fragment,
+          sourceBookUuid: payload.bookUuid,
+          sourceIsNote: payload.isNote,
+        );
+        fragment = await _copyClipboardImages(fragment, payload.sourceFilePath);
+        if (!mounted || fragment.isEmpty) return;
+        final Offset base = scenePosition ??
+            _nextPlacement(contentSize: _clipboardContentSize(fragment));
+        final Set<String> ids = _controller.clipboard.pasteFragment(
+          fragment,
+          scenePosition: base,
+          remember: true,
+        );
+        if (ids.isNotEmpty) _notifySelectionChanged();
+        return;
+      }
+
+      // 剪贴板已不属于当前私有片段，立即丢弃本实例残留的内部缓冲，防止旧卡片回放
+      if (_controller.clipboard.buffer != null) {
+        _controller.clipboard.clear();
+      }
+
+      // 带实质文字的 HTML 富文本（网页/Word 图文选区）优先转换为 Markdown 卡片
+      final String? html = read.html;
+      if (html != null && html.trim().isNotEmpty) {
+        final HtmlMarkdownResult htmlResult = HtmlToMarkdown.convert(
+          html,
+          sourceUrl: read.sourceUrl,
+        );
+        if (htmlResult.hasTextOutsideImages &&
+            htmlResult.markdown.isNotEmpty) {
+          final GraphFragment htmlFragment =
+              SettingGraphClipboardBridge.fragmentFromMarkdown(htmlResult.markdown);
+          final Offset base = scenePosition ??
+              _nextPlacement(contentSize: _clipboardContentSize(htmlFragment));
+          final Set<String> ids = _controller.clipboard.pasteFragment(
+            htmlFragment,
+            scenePosition: base,
+            remember: false,
+          );
+          if (ids.isNotEmpty) {
+            _notifySelectionChanged();
+            return;
+          }
+        }
+      }
+
+      // 文件列表中的原图优先于位图缩略图，保证清晰度与原格式
+      if (read.imageFilePaths.isNotEmpty) {
+        final bool pasted = await _pasteImageFilesFromClipboard(
+          read.imageFilePaths,
+          scenePosition: scenePosition,
+        );
+        if (pasted || !mounted) return;
+      }
+
+      if (read.hasImage) {
+        final bool pasted = await _pasteBitmapImageFromClipboard(
+          scenePosition: scenePosition,
+        );
+        if (pasted || !mounted) return;
+      }
+
+      final String? plainText = read.plainText;
+      if (plainText != null && plainText.trim().isNotEmpty) {
+        final GraphFragment textFragment =
+            SettingGraphClipboardBridge.fragmentFromPlainText(plainText);
+        final Offset base = scenePosition ??
+            _nextPlacement(contentSize: _clipboardContentSize(textFragment));
+        final Set<String> ids = _controller.clipboard.pasteFragment(
+          textFragment,
+          scenePosition: base,
+          remember: false,
+        );
+        if (ids.isNotEmpty) _notifySelectionChanged();
+      }
+    } catch (error, stack) {
+      FlutterError.reportError(FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        context: ErrorDescription('pasting setting graph clipboard'),
+      ));
+    }
+  }
+
+  Future<bool> _pasteImageFilesFromClipboard(
+    List<String> paths, {
+    Offset? scenePosition,
+  }) async {
+    final List<GraphNode> nodes = <GraphNode>[];
+    for (final path in paths) {
+      final File file = File(path);
+      if (!await file.exists()) continue;
+      final Uint8List bytes = await file.readAsBytes();
+      final Size? size = await _imagePixelSize(bytes);
+      if (size == null || size.width <= 0 || size.height <= 0) continue;
+      final String ext = p.extension(path).isEmpty
+          ? _imageExtensionOf(bytes)
+          : p.extension(path);
+      final String? fileName = await _writeImageToTargetDir(
+        bytes,
+        extension: ext,
+        sourceFilePath: file.path,
+      );
+      if (fileName == null) continue;
+      final String title = p.basenameWithoutExtension(path).trim();
+      nodes.add(_buildClipboardImageNode(
+        title: title.isEmpty ? '图片' : title,
+        imageFileName: fileName,
+        aspectRatio: size.width / size.height,
+      ));
+    }
+    if (nodes.isEmpty || !mounted) return false;
+    return _insertImageNodes(nodes, scenePosition: scenePosition);
+  }
+
+  Future<bool> _pasteBitmapImageFromClipboard({Offset? scenePosition}) async {
+    Uint8List? bytes;
+    try {
+      bytes = await RichClipboard.readImageBytes();
+    } catch (_) {
+      return false;
+    }
+    if (bytes == null || bytes.isEmpty || !mounted) return false;
+    final Size? size = await _imagePixelSize(bytes);
+    if (size == null || size.width <= 0 || size.height <= 0 || !mounted) {
+      return false;
+    }
+    final String? fileName = await _writeImageToTargetDir(
+      bytes,
+      extension: _imageExtensionOf(bytes),
+    );
+    if (fileName == null || !mounted) return false;
+    final GraphNode node = _buildClipboardImageNode(
+      title: '图片',
+      imageFileName: fileName,
+      aspectRatio: size.width / size.height,
+    );
+    return _insertImageNodes(<GraphNode>[node], scenePosition: scenePosition);
+  }
+
+  static GraphNode _buildClipboardImageNode({
+    required String title,
+    required String imageFileName,
+    required double aspectRatio,
+  }) {
+    const double width = settingGraphDefaultWidth;
+    final double height = settingGraphImageCardHeight(
+      width: width,
+      aspectRatio: aspectRatio,
+      hasSource: false,
+    );
+    return createSettingGraphNode(
+      id: 'clipboard_image_${const Uuid().v4()}',
+      type: SettingGraphNodeType.image,
+      position: Offset.zero,
+      title: title,
+      imageFileName: imageFileName,
+      imageAspectRatio: aspectRatio,
+      width: width,
+      height: math.min(height, settingGraphNodeMaxHeight),
+    );
+  }
+
+  bool _insertImageNodes(List<GraphNode> nodes, {Offset? scenePosition}) {
+    final List<GraphNode> positioned = <GraphNode>[
+      for (int i = 0; i < nodes.length; i++)
+        nodes[i].copyWith(position: Offset(i * 28.0, i * 28.0)),
+    ];
+    final GraphFragment fragment = GraphFragment(
+      graph: NodeGraph(nodes: positioned),
+      origin: Offset.zero,
+    );
+    final Offset base =
+        scenePosition ?? _nextPlacement(contentSize: _clipboardContentSize(fragment));
+    final Set<String> ids = _controller.clipboard.pasteFragment(
+      fragment,
+      scenePosition: base,
+      remember: false,
+    );
+    if (ids.isNotEmpty) _notifySelectionChanged();
+    return ids.isNotEmpty;
+  }
+
+  static Future<Size?> _imagePixelSize(Uint8List bytes) async {
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    try {
+      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      if (descriptor.width <= 0 || descriptor.height <= 0) return null;
+      return Size(descriptor.width.toDouble(), descriptor.height.toDouble());
+    } catch (_) {
+      return null;
+    } finally {
+      descriptor?.dispose();
+      buffer?.dispose();
+    }
+  }
+
+  static String _imageExtensionOf(Uint8List bytes) {
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return '.png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return '.jpg';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return '.gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45) {
+      return '.webp';
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+      return '.bmp';
+    }
+    return '.png';
+  }
+
+  Future<String?> _writeImageToTargetDir(
+    Uint8List bytes, {
+    required String extension,
+    String? sourceFilePath,
+  }) async {
+    final String? targetImageDir = BookFolderService.settingImageDirectory(
+      widget.filePath,
+    );
+    if (targetImageDir == null) return null;
+
+    if (sourceFilePath != null && sourceFilePath.isNotEmpty) {
+      final String normalizedDir = p.normalize(targetImageDir);
+      final String normalizedSourceDir = p.normalize(
+        File(sourceFilePath).parent.path,
+      );
+      if (normalizedDir == normalizedSourceDir) {
+        final String existingName = p.basename(sourceFilePath);
+        _trackedImageFileNames.add(existingName);
+        return existingName;
+      }
+    }
+
+    await Directory(targetImageDir).create(recursive: true);
+    final String fileName = 'graph_${const Uuid().v4()}$extension';
+    await File(p.join(targetImageDir, fileName)).writeAsBytes(bytes);
+    _trackedImageFileNames.add(fileName);
+    return fileName;
+  }
+
+  /// 跨书或来源已不存在时清空卡片的来源定位信息，同书且来源存在则保留
+  GraphFragment _sanitizeClipboardSources(
+    GraphFragment fragment, {
+    required String? sourceBookUuid,
+    required bool sourceIsNote,
+  }) {
+    final String? currentBookUuid =
+        widget.isNote ? null : _provider.currentBook?.uuid;
+    final bool sameLibrary = sourceIsNote == widget.isNote &&
+        (sourceIsNote ||
+            (sourceBookUuid != null &&
+                currentBookUuid != null &&
+                sourceBookUuid == currentBookUuid));
+
+    bool sourceExists(GraphNode node, String sourceId) {
+      final SettingGraphNodeType type = SettingGraphNodeType.fromValue(node.type);
+      if (type == SettingGraphNodeType.chapter) {
+        return !widget.isNote &&
+            _provider.chapters.any((chapter) => chapter.uuid == sourceId);
+      }
+      if (widget.isNote) {
+        return _provider.noteItems.any((item) => item.uuid == sourceId);
+      }
+      return _provider.settingItems.any((item) => item.uuid == sourceId);
+    }
+
+    bool changed = false;
+    final List<GraphNode> nextNodes = <GraphNode>[
+      for (final node in fragment.graph.nodes.values)
+        _sanitizeNodeSource(node, sameLibrary, sourceExists, onChanged: () {
+          changed = true;
+        }),
+    ];
+    if (!changed) return fragment;
+    return GraphFragment(
+      graph: fragment.graph.putNodes(nextNodes),
+      origin: fragment.origin,
+    );
+  }
+
+  static GraphNode _sanitizeNodeSource(
+    GraphNode node,
+    bool sameLibrary,
+    bool Function(GraphNode, String) sourceExists, {
+    required VoidCallback onChanged,
+  }) {
+    final String sourceId = settingGraphNodeSourceId(node);
+    if (sourceId.isEmpty) return node;
+    if (sameLibrary && sourceExists(node, sourceId)) return node;
+    onChanged();
+    final Map<String, Object?> data = Map<String, Object?>.of(node.data)
+      ..['sourceId'] = ''
+      ..['sourceLabel'] = ''
+      ..['sourceNodeId'] = ''
+      ..['sourceNodePath'] = ''
+      ..remove('sourceParagraphIndex')
+      ..remove('sourceParagraphCount');
+    return node.copyWith(data: data);
+  }
+
+  /// 跨目录粘贴时把引用的图片复制到当前图谱的 image 目录并改写引用名
+  Future<GraphFragment> _copyClipboardImages(
+    GraphFragment fragment,
+    String sourceFilePath,
+  ) async {
+    final String? targetImageDir = BookFolderService.settingImageDirectory(
+      widget.filePath,
+    );
+    if (targetImageDir == null) return fragment;
+    final String? sourceImageDir = BookFolderService.settingImageDirectory(
+      sourceFilePath,
+    );
+    final bool sameDir = sourceImageDir != null &&
+        p.normalize(sourceImageDir) == p.normalize(targetImageDir);
+
+    final Set<String> names = <String>{
+      for (final node in fragment.graph.nodes.values)
+        if (settingGraphNodeImageFileName(node).isNotEmpty)
+          settingGraphNodeImageFileName(node),
+    };
+    if (names.isEmpty) return fragment;
+
+    final Map<String, String> mappedNames = <String, String>{};
+    for (final rawName in names) {
+      final String safeName = rawName.split(RegExp(r'[\\/]')).last.trim();
+      if (safeName.isEmpty) continue;
+      if (sameDir) {
+        _trackedImageFileNames.add(safeName);
+        mappedNames[rawName] = safeName;
+        continue;
+      }
+
+      final File? sourceFile = sourceImageDir == null
+          ? null
+          : File(p.join(sourceImageDir, safeName));
+      if (sourceFile == null || !await sourceFile.exists()) continue;
+
+      await Directory(targetImageDir).create(recursive: true);
+      String targetName = safeName;
+      File targetFile = File(p.join(targetImageDir, targetName));
+      if (await targetFile.exists() &&
+          !await _filesHaveSameBytes(sourceFile, targetFile)) {
+        final String hash = _shortHashOfBytes(await sourceFile.readAsBytes());
+        final String stem = p.basenameWithoutExtension(safeName);
+        targetName = '${stem}_$hash${p.extension(safeName)}';
+        targetFile = File(p.join(targetImageDir, targetName));
+      }
+      if (!await targetFile.exists()) {
+        await sourceFile.copy(targetFile.path);
+      }
+      mappedNames[rawName] = targetName;
+      _trackedImageFileNames.add(targetName);
+    }
+
+    final List<GraphNode> nextNodes = <GraphNode>[
+      for (final node in fragment.graph.nodes.values)
+        _replaceNodeImageName(node, mappedNames),
+    ];
+    return GraphFragment(
+      graph: fragment.graph.putNodes(nextNodes),
+      origin: fragment.origin,
+    );
+  }
+
+  static GraphNode _replaceNodeImageName(
+    GraphNode node,
+    Map<String, String> mappedNames,
+  ) {
+    final String name = settingGraphNodeImageFileName(node);
+    final String? mapped = mappedNames[name];
+    if (name.isEmpty || mapped == null || mapped == name) return node;
+    final Map<String, Object?> data = Map<String, Object?>.of(node.data)
+      ..['imageFileName'] = mapped;
+    return node.copyWith(data: data);
+  }
+
+  static Future<bool> _filesHaveSameBytes(File a, File b) async {
+    final List<int> first = await a.readAsBytes();
+    final List<int> second = await b.readAsBytes();
+    if (first.length != second.length) return false;
+    for (int i = 0; i < first.length; i++) {
+      if (first[i] != second[i]) return false;
+    }
+    return true;
+  }
+
+  static String _shortHashOfBytes(List<int> bytes) {
+    int hash = 0xcbf29ce484222325;
+    for (final byte in bytes) {
+      hash ^= byte;
+      hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return hash.toRadixString(16);
   }
 
   void _zoomBy(double factor) {

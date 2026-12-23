@@ -62,6 +62,20 @@ class MainActivity : FlutterActivity() {
                             call.argument("html"),
                         )
                     )
+                    // 读取纯文本与自定义 MIME 内容
+                    "readClipboardCustom" -> result.success(
+                        readClipboardCustom(call.argument("customType"))
+                    )
+                    // 读取剪贴板中的图片字节
+                    "readClipboardImage" -> result.success(readClipboardImage())
+                    // 同时写入纯文本与自定义 MIME
+                    "writeClipboardCustom" -> result.success(
+                        writeClipboardCustom(
+                            call.argument("text"),
+                            call.argument("customType"),
+                            call.argument("customData"),
+                        )
+                    )
                     // 选择书籍文件夹，返回目录树 URI
                     "pickBookFolder" -> pickBookFolder(result)
                     // 列出授权目录下的章节文件
@@ -398,6 +412,91 @@ class MainActivity : FlutterActivity() {
                 val item = readBack.getItemAt(i)
                 item.text?.toString() == plainText || item.coerceToText(this).toString() == plainText
             }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 读取剪贴板中的纯文本与自定义 MIME 内容。
+     */
+    private fun readClipboardCustom(customType: String?): Map<String, Any?> {
+        fun isPrivatePayload(value: String): Boolean =
+            value.contains("\"kind\"") && value.contains("quick_write/setting-graph-fragment")
+
+        var text: String? = null
+        var custom: String? = null
+        var html: String? = null
+        var hasImage = false
+        val clip = clipboardManager().primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            val desc = clip.description
+            for (i in 0 until clip.itemCount) {
+                val mime = desc.getMimeType(if (i < desc.mimeTypeCount) i else 0)
+                val item = clip.getItemAt(i)
+                if (item.uri != null) hasImage = true
+                val value = item.text?.toString()
+                val isPrivate = value != null && isPrivatePayload(value)
+                if (customType != null && mime == customType) {
+                    custom = value
+                    continue
+                }
+                if (html == null && !isPrivate) {
+                    val itemHtml = item.htmlText
+                    if (!itemHtml.isNullOrEmpty()) {
+                        html = itemHtml
+                    } else {
+                        val rawText = item.text
+                        if (rawText is Spanned && rawText.isNotEmpty()) {
+                            html = Html.toHtml(rawText, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
+                        }
+                    }
+                }
+                if (value == null) continue
+                if (mime == "text/plain" && !isPrivate) {
+                    text = value
+                } else if (text == null && !isPrivate) {
+                    text = value
+                }
+            }
+            if (custom == null) {
+                for (i in 0 until clip.itemCount) {
+                    val value = clip.getItemAt(i).text?.toString() ?: continue
+                    if (isPrivatePayload(value)) {
+                        custom = value
+                        break
+                    }
+                }
+            }
+        }
+        return mapOf("text" to text, "custom" to custom, "html" to html, "hasImage" to hasImage)
+    }
+
+    /** 读取剪贴板中第一个 URI 图片的字节流 */
+    private fun readClipboardImage(): ByteArray? {
+        val clip = clipboardManager().primaryClip ?: return null
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes != null && bytes.isNotEmpty()) return bytes
+            } catch (e: Exception) {
+                // 当前 URI 不可读时尝试下一个
+            }
+        }
+        return null
+    }
+
+    /**
+     * 同时写入纯文本与自定义 MIME，纯文本在前供外部应用读取。
+     */
+    private fun writeClipboardCustom(text: String?, customType: String?, customData: String?): Boolean {
+        if (text.isNullOrEmpty() || customType.isNullOrEmpty() || customData.isNullOrEmpty()) return false
+        return try {
+            val clip = ClipData("quick_write", arrayOf("text/plain", customType), ClipData.Item(text))
+            clip.addItem(ClipData.Item(customData))
+            clipboardManager().setPrimaryClip(clip)
+            true
         } catch (e: Exception) {
             false
         }
