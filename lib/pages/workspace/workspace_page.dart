@@ -324,8 +324,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
       (provider) => provider.isEditorFullscreen,
     );
 
-    // 桌面端在工作台外层统一响应全局快捷键，焦点位于正文或大纲编辑器时均可触发
-    // ESC 退出全屏由提前拦截回调处理，编辑器会消费该按键，此处不再重复绑定
+    // 桌面端在工作台外层统一响应全局快捷键，编辑器失焦时同样可触发
+    // 保存与 ESC 退出全屏由提前拦截回调处理，编辑器会消费这些按键，此处不再重复绑定
     return CallbackShortcuts(
       bindings: {
         // F11 切换编辑区全屏
@@ -361,13 +361,25 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
 
   /// 在焦点分发前拦截按键
   ///
-  /// 仅处理全屏模式下的 ESC，用于退出编辑区全屏；其余按键交回正常分发流程
+  /// 保存与全屏退出需在编辑器内部快捷键消费前处理，保证失焦时也能触发
   KeyEventResult _handleEarlyKeyEvent(KeyEvent event) {
     if (!mounted) return KeyEventResult.ignored;
-    // 只响应按下与长按重复，抬起事件不影响退出逻辑
+    // 只响应按下与长按重复，抬起事件不影响处理
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+
+    // Ctrl/Cmd+S：保存当前文档，绕过编辑器内部快捷键拦截
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.keyS &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed) &&
+        !HardwareKeyboard.instance.isShiftPressed &&
+        !HardwareKeyboard.instance.isAltPressed) {
+      _saveCurrentTab();
+      return KeyEventResult.handled;
+    }
+
     if (event.logicalKey != LogicalKeyboardKey.escape) {
       return KeyEventResult.ignored;
     }
@@ -377,6 +389,11 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
 
     _toggleEditorFullscreen();
     return KeyEventResult.handled;
+  }
+
+  /// 保存当前标签页
+  void _saveCurrentTab() {
+    context.read<WorkspaceProvider>().saveCurrentTab();
   }
 
   /// 呼出全文搜索面板并聚焦输入框

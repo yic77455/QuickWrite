@@ -1652,11 +1652,6 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     if (!_focusNode.hasFocus) _focusEditor();
   }
 
-  /// 处理保存快捷键（Ctrl+S / Cmd+S）
-  void _handleSave() {
-    widget.onSave?.call();
-  }
-
   @override
   Widget build(BuildContext context) {
     // 编辑器内容不随应用界面字号缩放，保留编辑器自身的字体大小设置
@@ -1713,8 +1708,6 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
         // 标题焦点下按 Tab 切换到正文编辑器
         if (!widget.readOnly) const SingleActivator(LogicalKeyboardKey.tab): _handleGlobalTab,
         // 以下为全局快捷键，无论焦点在标题还是正文都生效
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true): _handleSave,
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _handleSave,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
           workspaceProvider.openFindReplace();
         },

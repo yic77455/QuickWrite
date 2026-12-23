@@ -727,7 +727,6 @@ class _EditorContainerState extends State<EditorContainer> {
                     : (provider.sessionTracker?.includeSettingWords ?? true),
               );
             },
-            onSave: () => provider.saveCurrentTab(),
             onStatsChanged: (topicCount, wordCount) {
               tab.topicCount = topicCount;
               tab.wordCount = wordCount;

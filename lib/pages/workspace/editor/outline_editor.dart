@@ -101,9 +101,6 @@ class OutlineEditor extends StatefulWidget {
   /// 内容变化回调（用于触发自动保存和备份）
   final VoidCallback? onContentChanged;
 
-  /// 保存回调（Ctrl/Cmd+S 触发）
-  final VoidCallback? onSave;
-
   /// 是否只读（备份预览时为 true）
   final bool readOnly;
 
@@ -167,7 +164,6 @@ class OutlineEditor extends StatefulWidget {
     this.title = '',
     this.onTitleChanged,
     this.onContentChanged,
-    this.onSave,
     this.readOnly = false,
     this.onStatsChanged,
     this.extraTopPadding = 0.0,
@@ -5861,12 +5857,26 @@ class OutlineEditorState extends State<OutlineEditor>
       return;
     }
 
-    controller.selection = TextSelection.collapsed(
-      offset: renderEditable.getPositionForPoint(globalPosition).offset,
+    _applyClickCaretSelection(
+      renderEditable,
+      renderEditable.getPositionForPoint(globalPosition).offset,
     );
     if (!focusNode.hasFocus) {
       focusNode.requestFocus();
     }
+  }
+
+  /// 应用点击产生的折叠光标并通过选区代理下发，使框架同步重置光标闪烁计时。
+  /// 直接改 controller.selection 不会重启闪烁，光标可能停留在隐藏相位。
+  void _applyClickCaretSelection(RenderEditable renderEditable, int offset) {
+    final TextEditingValue value = renderEditable.textSelectionDelegate.textEditingValue;
+    final int clampedOffset = offset.clamp(0, value.text.length);
+    final TextSelection nextSelection = TextSelection.collapsed(offset: clampedOffset);
+    if (nextSelection == value.selection) return;
+    renderEditable.textSelectionDelegate.userUpdateTextEditingValue(
+      value.copyWith(selection: nextSelection),
+      SelectionChangedCause.tap,
+    );
   }
 
   /// 批量选择模式下的指针移动
@@ -7522,7 +7532,7 @@ class OutlineEditorState extends State<OutlineEditor>
       nodeId,
       renderEditable.getPositionForPoint(event.position).offset,
     );
-    controller.selection = TextSelection.collapsed(offset: offset);
+    _applyClickCaretSelection(renderEditable, offset);
 
     // 请求目标节点焦点，覆盖 _handleContextMenuDismissed 对旧节点的焦点请求
     if (!focusNode.hasFocus) {
@@ -8114,12 +8124,6 @@ class OutlineEditorState extends State<OutlineEditor>
       return KeyEventResult.handled;
     }
 
-    // Ctrl/Cmd+S：保存
-    if (isCommand && event.logicalKey == LogicalKeyboardKey.keyS) {
-      widget.onSave?.call();
-      return KeyEventResult.handled;
-    }
-
     // Ctrl+F / Cmd+F：打开查找
     if (isCommand && !isAlt && event.logicalKey == LogicalKeyboardKey.keyF) {
       context.read<WorkspaceProvider>().openFindReplace();
@@ -8385,12 +8389,6 @@ class OutlineEditorState extends State<OutlineEditor>
 
     if (_isToggleViewModeShortcut(event, isCommand: isCommand, isAlt: isAlt)) {
       _toggleViewMode();
-      return KeyEventResult.handled;
-    }
-
-    // Ctrl+S / Cmd+S：保存
-    if (isCommand && event.logicalKey == LogicalKeyboardKey.keyS) {
-      widget.onSave?.call();
       return KeyEventResult.handled;
     }
 

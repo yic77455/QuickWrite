@@ -2685,9 +2685,6 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyS, control: true):
-            _handleSave,
-        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): _handleSave,
         const SingleActivator(LogicalKeyboardKey.keyL, control: true):
             _handleLockShortcut,
         const SingleActivator(LogicalKeyboardKey.keyL, meta: true):
