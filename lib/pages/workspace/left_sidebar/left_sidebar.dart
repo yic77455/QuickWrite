@@ -127,11 +127,13 @@ class _LeftSidebarState extends State<LeftSidebar>
     }
     _lastProviderIndex = providerIndex;
 
-    // 根据当前标签页类型自动切换左侧边栏面板
+    // 根据当前标签页类型自动切换左侧边栏面板（关闭自动定位时不联动）
     final currentTab = provider.currentTab;
     if (currentTab != null && currentTab.id != _lastTabId) {
       _lastTabId = currentTab.id;
-      final targetIndex = _panelIndexForTab(currentTab);
+      final targetIndex = MiscCacheService.instance.isLocateCurrentTab()
+          ? _panelIndexForTab(currentTab)
+          : null;
       if (targetIndex != null &&
           targetIndex != _currentPageIndex &&
           !_isProgrammaticPageChange) {

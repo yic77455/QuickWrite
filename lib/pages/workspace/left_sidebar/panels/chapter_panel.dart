@@ -210,15 +210,17 @@ class _ChapterPanelState extends State<ChapterPanel>
       }
     }
 
-    // 检测标签页切换，自动定位到对应章节
+    // 检测标签页切换，开启自动定位时定位到对应章节
     final tab = provider.currentTab;
     if (tab?.id != _currentTabId) {
       _currentTabId = tab?.id;
-      // 延迟一帧确保列表重建完成
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _scrollToCurrentChapter();
-      });
+      if (MiscCacheService.instance.isLocateCurrentTab()) {
+        // 延迟一帧确保列表重建完成
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !MiscCacheService.instance.isLocateCurrentTab()) return;
+          _scrollToCurrentChapter();
+        });
+      }
     }
   }
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
@@ -164,13 +165,23 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
     );
   }
 
-  /// 当前生效的显隐项显示勾选图标
-  Widget _visibilityIcon(Color color, bool visible) {
-    return SizedBox(
-      width: ContextMenuMetrics.iconSize,
-      child: MiscCacheService.instance.isNotesVisible() == visible
-          ? Icon(Icons.check, size: 16, color: color)
-          : null,
+  /// 构建开关设置菜单项（切换时不关闭菜单）
+  ContextMenuItem _buildSwitchMenuItem({
+    required String label,
+    required ValueListenable<bool> listenable,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return ContextMenuItem(
+      label: _SwitchMenuRow(label: label, listenable: listenable, onChanged: onChanged),
+      // 右侧扣除开关自带 5px 内边距以对齐 16px 右边距，上下补 2.5px 使行高与普通菜单项一致（37px）
+      labelPadding: const EdgeInsets.only(
+        left: ContextMenuMetrics.itemPaddingHorizontal,
+        right: ContextMenuMetrics.itemPaddingHorizontal - 5,
+        top: 2.5,
+        bottom: 2.5,
+      ),
+      highlightOnHover: false,
+      enabled: false,
     );
   }
 
@@ -186,24 +197,18 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
     final items = <ContextMenuItem>[
       ContextMenuItem(labelText: '批量操作', onTap: widget.onBatchAction),
       ...?widget.menuItems,
-      if (widget.showNotesVisibility) ...[
-        const ContextMenuItem.divider(),
-        ContextMenuItem(
-          labelText: '显示笔记',
-          children: [
-            ContextMenuItem(
-              labelText: '显示',
-              iconBuilder: (color) => _visibilityIcon(color, true),
-              onTap: () => MiscCacheService.instance.saveNotesVisible(true),
-            ),
-            ContextMenuItem(
-              labelText: '隐藏',
-              iconBuilder: (color) => _visibilityIcon(color, false),
-              onTap: () => MiscCacheService.instance.saveNotesVisible(false),
-            ),
-          ],
+      const ContextMenuItem.divider(),
+      _buildSwitchMenuItem(
+        label: '定位到当前标签页',
+        listenable: MiscCacheService.locateCurrentTab,
+        onChanged: (v) => MiscCacheService.instance.saveLocateCurrentTab(v),
+      ),
+      if (widget.showNotesVisibility)
+        _buildSwitchMenuItem(
+          label: '显示笔记',
+          listenable: MiscCacheService.notesVisible,
+          onChanged: (v) => MiscCacheService.instance.saveNotesVisible(v),
         ),
-      ],
     ];
 
     ContextMenu.showMenuAt(
@@ -219,6 +224,51 @@ class _ContentsTopBarState extends State<ContentsTopBar> {
             _isTopMenuOpen = false;
           });
         }
+      },
+    );
+  }
+}
+
+/// 更多菜单中的开关行，文字区域与开关各自响应点击
+class _SwitchMenuRow extends StatelessWidget {
+  final String label;
+  final ValueListenable<bool> listenable;
+  final ValueChanged<bool> onChanged;
+
+  const _SwitchMenuRow({
+    required this.label,
+    required this.listenable,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: listenable,
+      builder: (context, value, _) {
+        return Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(!value),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    label,
+                    style: (theme.textTheme.bodyLarge ?? const TextStyle()).copyWith(
+                      color: theme.colorScheme.onSurface,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            QwSwitch(value: value, onChanged: onChanged),
+          ],
+        );
       },
     );
   }

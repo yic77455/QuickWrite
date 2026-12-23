@@ -13,6 +13,7 @@ import 'package:quick_write/core/services/cache_services/cache_service.dart';
 /// - 新建章节、设定时分卷或分组选择记忆
 /// - 章节、设定列表是否倒序排列
 /// - 目录侧边栏是否显示笔记面板
+/// - 切换标签页时目录列表是否自动定位到当前标签页
 /// - 工具面板功能区与区块显示顺序
 /// - 移动端正文关键词预览开关状态
 /// - 正文敏感词标红开关状态
@@ -24,6 +25,9 @@ class MiscCacheService extends CacheService<MiscCacheData> {
 
   /// 目录侧边栏笔记面板显示状态，供界面实时监听
   static final ValueNotifier<bool> notesVisible = ValueNotifier<bool>(true);
+
+  /// 切换标签页时目录列表自动定位开关状态，供界面实时监听
+  static final ValueNotifier<bool> locateCurrentTab = ValueNotifier<bool>(true);
 
   /// 私有构造函数
   MiscCacheService._internal() : super('misc');
@@ -52,6 +56,7 @@ class MiscCacheService extends CacheService<MiscCacheData> {
         debugPrint('MiscCacheService: 使用空数据（缓存文件不存在或为空）');
       }
       notesVisible.value = _data.showNotesInSidebar;
+      locateCurrentTab.value = _data.locateCurrentTabInSidebar;
     } catch (e, stackTrace) {
       debugPrint('MiscCacheService 初始化失败: $e');
       debugPrint('堆栈跟踪: $stackTrace');
@@ -178,6 +183,18 @@ class MiscCacheService extends CacheService<MiscCacheData> {
   Future<bool> saveNotesVisible(bool visible) async {
     _data = _data.copyWith(showNotesInSidebar: visible);
     notesVisible.value = visible;
+    return await save(_data);
+  }
+
+  // ================= 切换标签页自动定位 =================
+
+  /// 获取切换标签页时目录列表是否自动定位
+  bool isLocateCurrentTab() => _data.locateCurrentTabInSidebar;
+
+  /// 保存切换标签页时目录列表自动定位状态
+  Future<bool> saveLocateCurrentTab(bool enabled) async {
+    _data = _data.copyWith(locateCurrentTabInSidebar: enabled);
+    locateCurrentTab.value = enabled;
     return await save(_data);
   }
 

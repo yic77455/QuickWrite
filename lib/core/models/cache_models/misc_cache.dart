@@ -23,6 +23,9 @@ class MiscCacheData {
   /// 目录侧边栏是否显示笔记面板
   final bool showNotesInSidebar;
 
+  /// 切换标签页时目录列表是否自动定位到当前标签页
+  final bool locateCurrentTabInSidebar;
+
   /// 工具面板功能区显示顺序
   ///
   /// 列表按显示顺序存储"可见"的功能工具 ID（仅包含开启显示的工具）：
@@ -64,6 +67,7 @@ class MiscCacheData {
     this.isChapterReversed = false,
     this.isSettingReversed = false,
     this.showNotesInSidebar = true,
+    this.locateCurrentTabInSidebar = true,
     this.toolsFunctionOrder = const ['nameGen', 'sensitiveWord'],
     this.toolsSectionOrder = const ['bookInfo', 'stats'],
     this.keywordHighlightEnabled = false,
@@ -87,6 +91,7 @@ class MiscCacheData {
       isChapterReversed: json['isChapterReversed'] as bool? ?? false,
       isSettingReversed: json['isSettingReversed'] as bool? ?? false,
       showNotesInSidebar: json['showNotesInSidebar'] as bool? ?? true,
+      locateCurrentTabInSidebar: json['locateCurrentTabInSidebar'] as bool? ?? true,
       toolsFunctionOrder: (json['toolsFunctionOrder'] as List<dynamic>?)
               ?.map((e) => e as String)
               .toList() ??
@@ -113,6 +118,7 @@ class MiscCacheData {
       'isChapterReversed': isChapterReversed,
       'isSettingReversed': isSettingReversed,
       'showNotesInSidebar': showNotesInSidebar,
+      'locateCurrentTabInSidebar': locateCurrentTabInSidebar,
       'toolsFunctionOrder': toolsFunctionOrder,
       'toolsSectionOrder': toolsSectionOrder,
       'keywordHighlightEnabled': keywordHighlightEnabled,
@@ -128,6 +134,7 @@ class MiscCacheData {
     bool? isChapterReversed,
     bool? isSettingReversed,
     bool? showNotesInSidebar,
+    bool? locateCurrentTabInSidebar,
     List<String>? toolsFunctionOrder,
     List<String>? toolsSectionOrder,
     bool? keywordHighlightEnabled,
@@ -140,6 +147,7 @@ class MiscCacheData {
       isChapterReversed: isChapterReversed ?? this.isChapterReversed,
       isSettingReversed: isSettingReversed ?? this.isSettingReversed,
       showNotesInSidebar: showNotesInSidebar ?? this.showNotesInSidebar,
+      locateCurrentTabInSidebar: locateCurrentTabInSidebar ?? this.locateCurrentTabInSidebar,
       toolsFunctionOrder: toolsFunctionOrder ?? this.toolsFunctionOrder,
       toolsSectionOrder: toolsSectionOrder ?? this.toolsSectionOrder,
       keywordHighlightEnabled: keywordHighlightEnabled ?? this.keywordHighlightEnabled,

@@ -237,15 +237,17 @@ class _SettingPanelState extends State<SettingPanel>
     super.didChangeDependencies();
     final provider = Provider.of<WorkspaceProvider>(context);
 
-    // 检测标签页切换，自动定位到对应设定项（仅响应当前作用域的标签页）
+    // 检测标签页切换，开启自动定位时定位到对应设定项（仅响应当前作用域的标签页）
     final tab = provider.currentTab;
     if (tab?.id != _currentTabId) {
       _currentTabId = tab?.id;
-      // 延迟一帧确保滚动控制器就绪
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _scrollToCurrentSetting();
-      });
+      if (MiscCacheService.instance.isLocateCurrentTab()) {
+        // 延迟一帧确保滚动控制器就绪
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !MiscCacheService.instance.isLocateCurrentTab()) return;
+          _scrollToCurrentSetting();
+        });
+      }
     }
   }
 
