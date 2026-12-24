@@ -47,6 +47,7 @@ import 'package:quick_write/core/models/outline_mind_map_theme.dart';
 import 'package:quick_write/core/models/outline_note.dart';
 import 'package:quick_write/core/models/outline_table.dart';
 import 'package:quick_write/core/models/outline_view_mode.dart';
+import 'package:quick_write/pages/workspace/widgets/fullscreen_edge_reveal.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
 import 'utils/drag_cursor.dart';
 import 'utils/outline_shortcut_keys.dart';
@@ -9603,7 +9604,7 @@ class OutlineEditorState extends State<OutlineEditor>
           )
         : null;
 
-    return Container(
+    final Widget editorContent = Container(
       color: editorAreaColor,
       child: Column(
         children: [
@@ -9810,6 +9811,12 @@ class OutlineEditorState extends State<OutlineEditor>
           ),
         ],
       ),
+    );
+
+    // 自适应模式不居中显示，目录浮现时编辑区让出左侧空间；默认与纸张模式保持居中，无需让位
+    return FullscreenDirectoryYield(
+      enabled: widget.isActive && SettingsService.instance.outlinePageViewMode == 'adaptive',
+      child: editorContent,
     );
   }
 

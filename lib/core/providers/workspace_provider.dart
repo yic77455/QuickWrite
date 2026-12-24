@@ -141,6 +141,11 @@ class WorkspaceProvider extends WorkspaceStateBase
   /// 编辑区是否处于全屏模式
   bool get isEditorFullscreen => _isEditorFullscreen;
 
+  /// 全屏模式下目录浮层的显示宽度（0 表示未显示）
+  ///
+  /// 目录浮层遮挡编辑区左侧时，标签栏与需要让位的编辑器据此让出空间
+  final ValueNotifier<double> fullscreenDirectoryWidth = ValueNotifier<double>(0);
+
   /// 纸张相对整个窗口水平居中所需的横向偏移量（像素）
   ///
   /// 编辑区夹在左右边栏之间，两侧边栏宽度不等时编辑区中心会偏离窗口中心，
@@ -506,6 +511,9 @@ class WorkspaceProvider extends WorkspaceStateBase
 
     // 释放大纲关键词服务
     _outlineKeywordService.dispose();
+
+    // 释放目录让位宽度通知器
+    fullscreenDirectoryWidth.dispose();
 
     // 调用父类的 dispose 方法
     super.dispose();

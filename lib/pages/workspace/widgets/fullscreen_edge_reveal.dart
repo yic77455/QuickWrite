@@ -16,11 +16,7 @@ class FullscreenEdgeReveal extends StatefulWidget {
   /// 被包裹的内容
   final Widget child;
 
-  const FullscreenEdgeReveal({
-    super.key,
-    required this.enabled,
-    required this.child,
-  });
+  const FullscreenEdgeReveal({super.key, required this.enabled, required this.child});
 
   @override
   State<FullscreenEdgeReveal> createState() => _FullscreenEdgeRevealState();
@@ -33,11 +29,23 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
   /// 桌面端标签栏高度
   static const double _tabBarHeight = 35;
 
+  /// 标签栏浮层的可悬停总高度
+  static const double _tabBarRevealHeight = _tabBarHeight + 1;
+
   /// 目录浮层是否显示
   bool _showDirectory = false;
 
   /// 标签栏浮层是否显示
   bool _showTabBar = false;
+
+  /// 所在工作台的 Provider，用于同步目录让位宽度
+  WorkspaceProvider? _workspaceProvider;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _workspaceProvider = context.read<WorkspaceProvider>();
+  }
 
   @override
   void didUpdateWidget(covariant FullscreenEdgeReveal oldWidget) {
@@ -46,24 +54,32 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
     if (!widget.enabled) {
       _showDirectory = false;
       _showTabBar = false;
+      // 编辑器的让位宽度在帧末归零，避免构建期间通知子组件重建
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncDirectoryWidth(0);
+      });
     }
+  }
+
+  /// 同步目录浮层的让位宽度
+  void _syncDirectoryWidth(double width) {
+    final notifier = _workspaceProvider?.fullscreenDirectoryWidth;
+    if (notifier == null || notifier.value == width) return;
+    notifier.value = width;
   }
 
   /// 根据鼠标位置切换浮层显隐
   void _handleHover(PointerHoverEvent event) {
     if (!widget.enabled) return;
     final Offset position = event.localPosition;
-    final double directoryWidth = context
-        .read<WorkspaceProvider>()
-        .leftSidebarWidth;
+    final double directoryWidth = context.read<WorkspaceProvider>().leftSidebarWidth;
     // 已显示时鼠标停留在浮层范围内也保持显示
-    final bool showDirectory =
-        position.dx <= _edgeTriggerSize ||
-        (_showDirectory && position.dx <= directoryWidth);
-    final bool showTabBar =
-        position.dy <= _edgeTriggerSize ||
-        (_showTabBar && position.dy <= _tabBarHeight);
+    final bool showDirectory = position.dx <= _edgeTriggerSize || (_showDirectory && position.dx <= directoryWidth);
+    final bool showTabBar = position.dy <= _edgeTriggerSize || (_showTabBar && position.dy <= _tabBarRevealHeight);
     if (showDirectory == _showDirectory && showTabBar == _showTabBar) return;
+    if (showDirectory != _showDirectory) {
+      _syncDirectoryWidth(showDirectory ? directoryWidth : 0);
+    }
     setState(() {
       _showDirectory = showDirectory;
       _showTabBar = showTabBar;
@@ -73,6 +89,7 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
   /// 鼠标移出窗口时收起浮层
   void _handleExit(PointerExitEvent event) {
     if (!_showDirectory && !_showTabBar) return;
+    if (_showDirectory) _syncDirectoryWidth(0);
     setState(() {
       _showDirectory = false;
       _showTabBar = false;
@@ -81,9 +98,7 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
 
   @override
   Widget build(BuildContext context) {
-    final double directoryWidth = context.select<WorkspaceProvider, double>(
-      (provider) => provider.leftSidebarWidth,
-    );
+    final double directoryWidth = context.select<WorkspaceProvider, double>((provider) => provider.leftSidebarWidth);
 
     return MouseRegion(
       onHover: _handleHover,
@@ -93,9 +108,11 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
         children: [
           widget.child,
           if (widget.enabled) ...[
-            // 顶部标签栏浮层
-            Positioned(
-              left: 0,
+            // 顶部标签栏浮层，目录显示时右侧让位避免被遮挡
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+              left: _showDirectory ? directoryWidth : 0,
               right: 0,
               top: 0,
               child: _OverlayReveal(
@@ -103,17 +120,9 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
                 slideOffset: const Offset(0, -1),
                 child: IgnorePointer(
                   ignoring: !_showTabBar,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.12),
-                          blurRadius: 12,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(2, 1, 4, 0),
+                    color: Theme.of(context).colorScheme.surface,
                     child: const _ReactiveTabBar(),
                   ),
                 ),
@@ -130,8 +139,9 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
                 slideOffset: const Offset(-1, 0),
                 child: IgnorePointer(
                   ignoring: !_showDirectory,
-                  child: DecoratedBox(
+                  child: Container(
                     decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black.withValues(alpha: 0.16),
@@ -140,8 +150,9 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
                         ),
                       ],
                     ),
-                    child: const SizedBox.expand(
-                      child: LeftSidebar(forceExpanded: true),
+                    child: const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: SizedBox.expand(child: LeftSidebar(forceExpanded: true)),
                     ),
                   ),
                 ),
@@ -150,6 +161,31 @@ class _FullscreenEdgeRevealState extends State<FullscreenEdgeReveal> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// 全屏目录浮层的让位容器
+///
+/// 目录浮层显示时为子组件左侧让出相同宽度；未启用或未显示时不施加内边距
+class FullscreenDirectoryYield extends StatelessWidget {
+  /// 是否需要让位（由编辑器模式决定）
+  final bool enabled;
+
+  /// 需要让位的子组件
+  final Widget child;
+
+  const FullscreenDirectoryYield({super.key, required this.enabled, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: context.read<WorkspaceProvider>().fullscreenDirectoryWidth,
+      builder: (context, width, child) => Padding(
+        padding: EdgeInsets.only(left: enabled ? width : 0),
+        child: child,
+      ),
+      child: child,
     );
   }
 }
@@ -176,11 +212,7 @@ class _OverlayReveal extends StatelessWidget {
   /// 浮层内容
   final Widget child;
 
-  const _OverlayReveal({
-    required this.visible,
-    required this.slideOffset,
-    required this.child,
-  });
+  const _OverlayReveal({required this.visible, required this.slideOffset, required this.child});
 
   @override
   Widget build(BuildContext context) {
@@ -188,15 +220,10 @@ class _OverlayReveal extends StatelessWidget {
       duration: const Duration(milliseconds: 160),
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
-      layoutBuilder: (currentChild, previousChildren) => Stack(
-        fit: StackFit.passthrough,
-        children: [...previousChildren, ?currentChild],
-      ),
+      layoutBuilder: (currentChild, previousChildren) =>
+          Stack(fit: StackFit.passthrough, children: [...previousChildren, ?currentChild]),
       transitionBuilder: (child, animation) => SlideTransition(
-        position: Tween<Offset>(
-          begin: slideOffset,
-          end: Offset.zero,
-        ).animate(animation),
+        position: Tween<Offset>(begin: slideOffset, end: Offset.zero).animate(animation),
         child: FadeTransition(opacity: animation, child: child),
       ),
       child: visible

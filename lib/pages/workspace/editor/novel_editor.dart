@@ -28,6 +28,7 @@ import 'package:quick_write/pages/workspace/editor/utils/re_editor_indent_policy
 import 'package:quick_write/pages/workspace/editor/utils/text_replacement_policy.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/outline_keyword_hover_card.dart';
 import 'package:quick_write/pages/workspace/editor/widgets/re_editor_ime_reporter.dart';
+import 'package:quick_write/pages/workspace/widgets/fullscreen_edge_reveal.dart';
 import 'package:quick_write/shared/widgets/context_menu.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
@@ -1755,7 +1756,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   /// 纸张边界、页边距与标题都是滚动内容的组成部分，随正文一起滚动。
   Widget _buildEditorArea(BuildContext context) {
     final SettingsService settings = SettingsService.instance;
-    return NotificationListener<ScrollMetricsNotification>(
+    final Widget editorArea = NotificationListener<ScrollMetricsNotification>(
       // 视口尺寸变化时（如窗口最大化/恢复、拖动调整窗口大小），按新的视口高度重算可见行区间并重新排版
       onNotification: (notification) {
         if (PlatformCapabilities.isMobile) {
@@ -1779,6 +1780,12 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
           child: LayoutBuilder(builder: _buildEditorAreaContent),
         ),
       ),
+    );
+
+    // 非纸张模式正文贴合容器左侧，目录浮现时让出左侧空间；纸张模式纸张独立居中，无需让位
+    return FullscreenDirectoryYield(
+      enabled: widget.isActive && !settings.isPageViewEnabled,
+      child: editorArea,
     );
   }
 
