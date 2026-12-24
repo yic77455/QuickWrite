@@ -295,9 +295,10 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
     // 光标连续且间隔很短的同类击键也算一次，其余情况都另起记录
     final bool composing = newValue.composing.isValid && !newValue.composing.isCollapsed;
     final bool textChanged = !selection.isSameLine || startLine.text != newValue.text;
-    // 折叠光标下的删除：输入法退格表现为镜像文本变短
+    // 折叠光标下的删除：输入法退格表现为镜像文本变短；组字结束变短属于组合收尾而非正文退格
     final bool deleting = textChanged &&
         !composing &&
+        !_preEditComposing &&
         selection.isCollapsed &&
         selection.isSameLine &&
         newValue.selection.isCollapsed &&
@@ -323,8 +324,9 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
       // 删除动作结束后的直接键入另起记录
       _preEditTypingTime = null;
     } else if (composing || _preEditComposing) {
-      // 输入法组合（含提交）不与直接击键合并
+      // 输入法组合（含提交与取消）不与直接击键、连续删除合并
       _preEditTypingTime = null;
+      _preDeleteTime = null;
     } else if (textChanged && selection.isSameLine) {
       _preEditTypingTime = now;
       _preEditCaretIndex = selection.startIndex;
@@ -1992,6 +1994,12 @@ class _CodeLineEditingCache {
   /// 因此每次选区变化都记录在这里，另起记录时写入新节点。
   CodeLineSelection _pendingSelectionBefore;
 
+  /// 当前是否处于输入法组合过程
+  bool _inComposition = false;
+
+  /// 本次组合开始时新建的撤销节点；组合取消且正文还原时用于移除该空记录
+  _CodeLineEditingCacheNode? _composingNode;
+
   _CodeLineEditingCache(this.controller)
       : _pendingSelectionBefore = controller.value.selection {
     controller.addListener(_onValueChanged);
@@ -2018,6 +2026,8 @@ class _CodeLineEditingCache {
     if (node.pre == null) {
       return;
     }
+    _inComposition = false;
+    _composingNode = null;
     final CodeLineEditingValue restored = node.pre!.value;
     final CodeLineSelection selection = node.collapsedDeletion
         ? _collapsedCaretAfterRestore(controller.value.codeLines, restored.codeLines)
@@ -2037,6 +2047,8 @@ class _CodeLineEditingCache {
     if (node == null) {
       return;
     }
+    _inComposition = false;
+    _composingNode = null;
     _node = node;
     controller.value = node.value.copyWith(composing: TextRange.empty);
   }
@@ -2104,6 +2116,8 @@ class _CodeLineEditingCache {
     _pendingSelectionBefore = controller.value.selection;
     _markNewRecord = false;
     _markCollapsedDeletion = false;
+    _inComposition = false;
+    _composingNode = null;
   }
 
   void dispose() {
@@ -2121,6 +2135,11 @@ class _CodeLineEditingCache {
 
   void _onValueChanged() {
     final CodeLineEditingValue value = controller.value;
+    final bool composing = value.composing.isValid && !value.composing.isCollapsed;
+    final bool wasComposing = _inComposition;
+    if (!composing && wasComposing && _discardEmptyCompositionRecord()) {
+      return;
+    }
     // 正文不变时通常只是光标/选区变化，不算一次编辑：
     // 撤销后移动光标（如右键定位）若追加新节点会截断重做链，
     // 因此这里只记录当前选区，作为下一次操作撤销时要还原的位置。
@@ -2137,25 +2156,52 @@ class _CodeLineEditingCache {
       } else {
         _pendingSelectionBefore = value.selection;
       }
+      if (composing) {
+        _inComposition = true;
+      }
       return;
     }
-    if (_node.isInitial) {
-      _appendNewNode();
-      return;
-    }
-    if (!_node.isTail) {
-      _appendNewNode();
-      return;
-    }
-    if (_markNewRecord) {
+    if (_node.isInitial || !_node.isTail || _markNewRecord) {
       _markNewRecord = false;
       _appendNewNode();
+      if (composing && !wasComposing) {
+        _composingNode = _node;
+      }
+      _inComposition = composing;
       return;
     }
     // 与上一条记录同属一次编辑（如连续键入），直接更新该记录的快照；
     // 同步选区，否则下一次操作记录的操作前选区会停留在旧光标处
     _node.value = value;
     _pendingSelectionBefore = value.selection;
+    _inComposition = composing;
+  }
+
+  /// 组合取消（如按 Esc、删空拼音）且正文回到组合前时，移除组合开始新建的空节点
+  ///
+  /// 组字开始就会新建撤销节点，取消后节点正文与上一节点相同；不剔除会产生一次无正文变化的撤销。
+  bool _discardEmptyCompositionRecord() {
+    _inComposition = false;
+    final _CodeLineEditingCacheNode? node = _composingNode;
+    _composingNode = null;
+    if (node == null ||
+        !identical(_node, node) ||
+        node.pre == null ||
+        !node.pre!.value.codeLines.equals(controller.value.codeLines)) {
+      return false;
+    }
+    final _CodeLineEditingCacheNode pre = node.pre!;
+    pre.next = node.next;
+    if (node.next != null) {
+      node.next!.pre = pre;
+    }
+    node.pre = null;
+    node.next = null;
+    _node = pre;
+    _pendingSelectionBefore = controller.value.selection;
+    _markNewRecord = false;
+    _markCollapsedDeletion = false;
+    return true;
   }
 
   void _appendNewNode() {
