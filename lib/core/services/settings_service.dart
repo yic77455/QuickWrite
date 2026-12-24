@@ -433,6 +433,11 @@ class SettingsService extends ChangeNotifier {
   /// 获取滚动条是否常驻显示
   bool get scrollbarAlwaysVisible => _settings.scrollbarAlwaysVisible;
 
+  /// 获取全屏模式下是否显示字数浮窗
+  /// 桌面端专属设置，移动端始终返回关闭
+  bool get fullscreenWordCountEnabled =>
+      PlatformCapabilities.isMobile ? false : _settings.fullscreenWordCountEnabled;
+
   /// 获取编辑器背景色模式（'default' 跟随主题 / 'custom' 自定义）
   String get editorBackgroundMode => _settings.editorBackgroundMode;
 
@@ -576,6 +581,12 @@ class SettingsService extends ChangeNotifier {
   /// 更新滚动条是否常驻显示
   Future<bool> updateScrollbarAlwaysVisible(bool value) async {
     final newSettings = _settings.copyWith(scrollbarAlwaysVisible: value);
+    return updateSettings(newSettings);
+  }
+
+  /// 更新全屏模式下是否显示字数浮窗
+  Future<bool> updateFullscreenWordCountEnabled(bool value) async {
+    final newSettings = _settings.copyWith(fullscreenWordCountEnabled: value);
     return updateSettings(newSettings);
   }
 
@@ -1205,6 +1216,7 @@ class SettingsService extends ChangeNotifier {
       bottomMargin: AppSettings.defaults.bottomMargin,
       isPageViewEnabled: AppSettings.defaults.isPageViewEnabled,
       scrollbarAlwaysVisible: AppSettings.defaults.scrollbarAlwaysVisible,
+      fullscreenWordCountEnabled: AppSettings.defaults.fullscreenWordCountEnabled,
       // 编辑器背景设置
       editorBackgroundMode: AppSettings.defaults.editorBackgroundMode,
       editorBackgroundColorLight: AppSettings.defaults.editorBackgroundColorLight,

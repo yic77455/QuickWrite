@@ -9,8 +9,9 @@ import 'package:quick_write/core/utils/typography_extension.dart';
 /// 字数浮窗
 ///
 /// 移动端叠加在编辑区上的一层半透明浮窗，实时显示当前标签页字数；
-/// 开启码字速度后额外显示一行码字速度。显示位置由设置决定，
-/// 位于底部时随编辑区一同被键盘上推。浮窗不参与点击，不影响正文操作。
+/// 开启码字速度后额外显示一行码字速度，显示位置由设置决定。
+/// 桌面端仅在全屏模式且开启对应设置时显示，固定于右下角。
+/// 浮窗不参与点击，不影响正文操作。
 class WordCountFloatingWindow extends StatefulWidget {
   const WordCountFloatingWindow({super.key});
 
@@ -49,29 +50,57 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
 
   @override
   Widget build(BuildContext context) {
-    // 移动端专属功能，桌面端不显示
+    // 桌面端全屏模式下的字数浮窗：固定右下角，不显示码字速度
+    if (PlatformCapabilities.isDesktop) {
+      final bool isFullscreen = context.select<WorkspaceProvider, bool>(
+        (provider) => provider.isEditorFullscreen,
+      );
+      if (!isFullscreen) return const SizedBox.shrink();
+      if (!SettingsService.instance.fullscreenWordCountEnabled) {
+        return const SizedBox.shrink();
+      }
+      return _buildFloatingWindow(
+        context,
+        context.watch<WorkspaceProvider>(),
+        position: 'bottomRight',
+        speedEnabled: false,
+        mode: WordCountFloatingMode.defaultMode,
+      );
+    }
+
     if (!PlatformCapabilities.isMobile) return const SizedBox.shrink();
     // 未开启时不显示
     if (!SettingsService.instance.wordCountFloatingEnabled) return const SizedBox.shrink();
 
-    final provider = context.watch<WorkspaceProvider>();
+    return _buildFloatingWindow(
+      context,
+      context.watch<WorkspaceProvider>(),
+      position: SettingsService.instance.wordCountFloatingPosition,
+      speedEnabled: SettingsService.instance.wordCountFloatingSpeedEnabled,
+      mode: SettingsService.instance.wordCountFloatingMode,
+    );
+  }
+
+  /// 按显示位置与显示样式构建浮窗
+  Widget _buildFloatingWindow(
+    BuildContext context,
+    WorkspaceProvider provider, {
+    required String position,
+    required bool speedEnabled,
+    required WordCountFloatingMode mode,
+  }) {
     final tab = provider.currentTab;
     // 没有打开的标签页时不显示
     if (tab == null) return const SizedBox.shrink();
 
     // 码字速度开启时需同时监听会话追踪器，随其每秒刷新
     final tracker = provider.sessionTracker;
-    final speedEnabled = SettingsService.instance.wordCountFloatingSpeedEnabled;
     final Listenable listenable = speedEnabled && tracker != null
         ? Listenable.merge([provider.wordCountNotifier, tracker])
         : provider.wordCountNotifier;
 
-    // 计算浮窗贴靠的四角位置
-    final position = SettingsService.instance.wordCountFloatingPosition;
     final bool alignTop = position == 'topLeft' || position == 'topRight';
     final bool alignLeft = position == 'topLeft' || position == 'bottomLeft';
-    // 浮窗显示样式（标准、精简、极简）
-    final mode = SettingsService.instance.wordCountFloatingMode;
 
     return Positioned(
       top: alignTop ? _edgeMargin : null,

@@ -29,6 +29,7 @@ import 'widgets/mobile_outline_toolbar.dart';
 import 'widgets/mobile_setting_graph_toolbar.dart';
 import 'widgets/mobile_setting_graph_quick_input_bar.dart';
 import 'widgets/mobile_edge_swipe_hint.dart';
+import 'widgets/fullscreen_edge_reveal.dart';
 
 /// 工作台页面
 class WorkspacePage extends StatelessWidget {
@@ -450,80 +451,84 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
 
           // 主要内容区域
           Expanded(
-            child: Stack(
-              children: [
-                // 底层布局
-                Row(
-                  children: [
-                    // 左侧边栏（章节目录 + 设定）
-                    Offstage(
-                      offstage: isEditorFullscreen,
-                      child: const LeftSidebar(),
-                    ),
+            child: FullscreenEdgeReveal(
+              enabled: isEditorFullscreen,
+              child: Stack(
+                children: [
+                  // 底层布局
+                  Row(
+                    children: [
+                      // 左侧边栏（章节目录 + 设定）
+                      Offstage(
+                        offstage: isEditorFullscreen,
+                        child: const LeftSidebar(),
+                      ),
 
-                    // 中间编辑区（多标签页），全屏模式下收起标签页栏并铺满整窗
-                    Expanded(
-                      child: _buildEditorCard(
-                        context,
-                        hideTabBar: isEditorFullscreen,
-                        isFullscreen: isEditorFullscreen,
+                      // 中间编辑区（多标签页），全屏模式下收起标签页栏并铺满整窗
+                      Expanded(
+                        child: _buildEditorCard(
+                          context,
+                          hideTabBar: isEditorFullscreen,
+                          isFullscreen: isEditorFullscreen,
+                        ),
+                      ),
+
+                      // 右侧边栏（属性面板）
+                      Offstage(
+                        offstage: isEditorFullscreen,
+                        child: const RightSidebar(),
+                      ),
+                    ],
+                  ),
+
+                  // 左侧边栏拖拽分隔条（浮层，不占用布局空间）
+                  // 仅在左侧边栏展开时显示
+                  // 定位：控制器中心对齐侧边栏边缘
+                  if (!isEditorFullscreen &&
+                      context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
+                    Positioned(
+                      left: context.watch<WorkspaceProvider>().leftSidebarWidth,
+                      top: 0,
+                      bottom: 0,
+                      child: ResizableDivider(
+                        direction: ResizeDirection.left,
+                        getCurrentWidth: () =>
+                            context.read<WorkspaceProvider>().leftSidebarWidth,
+                        onWidthChanged: (width) {
+                          context.read<WorkspaceProvider>().setLeftSidebarWidth(
+                            width,
+                          );
+                        },
                       ),
                     ),
 
-                    // 右侧边栏（属性面板）
-                    Offstage(
-                      offstage: isEditorFullscreen,
-                      child: const RightSidebar(),
+                  // 右侧边栏拖拽分隔条（浮层，不占用布局空间）
+                  // 定位：控制器中心对齐侧边栏边缘
+                  if (!isEditorFullscreen &&
+                      context.watch<WorkspaceProvider>().isRightSidebarExpanded)
+                    Positioned(
+                      right:
+                          context.watch<WorkspaceProvider>().rightSidebarWidth,
+                      top: 0,
+                      bottom: 0,
+                      child: ResizableDivider(
+                        direction: ResizeDirection.right,
+                        getCurrentWidth: () =>
+                            context.read<WorkspaceProvider>().rightSidebarWidth,
+                        onWidthChanged: (width) {
+                          context.read<WorkspaceProvider>().setRightSidebarWidth(
+                            width,
+                          );
+                        },
+                      ),
                     ),
-                  ],
-                ),
 
-                // 左侧边栏拖拽分隔条（浮层，不占用布局空间）
-                // 仅在左侧边栏展开时显示
-                // 定位：控制器中心对齐侧边栏边缘
-                if (!isEditorFullscreen &&
-                    context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
-                  Positioned(
-                    left: context.watch<WorkspaceProvider>().leftSidebarWidth,
-                    top: 0,
-                    bottom: 0,
-                    child: ResizableDivider(
-                      direction: ResizeDirection.left,
-                      getCurrentWidth: () =>
-                          context.read<WorkspaceProvider>().leftSidebarWidth,
-                      onWidthChanged: (width) {
-                        context.read<WorkspaceProvider>().setLeftSidebarWidth(
-                          width,
-                        );
-                      },
-                    ),
-                  ),
-
-                // 右侧边栏拖拽分隔条（浮层，不占用布局空间）
-                // 定位：控制器中心对齐侧边栏边缘
-                if (!isEditorFullscreen &&
-                    context.watch<WorkspaceProvider>().isRightSidebarExpanded)
-                  Positioned(
-                    right: context.watch<WorkspaceProvider>().rightSidebarWidth,
-                    top: 0,
-                    bottom: 0,
-                    child: ResizableDivider(
-                      direction: ResizeDirection.right,
-                      getCurrentWidth: () =>
-                          context.read<WorkspaceProvider>().rightSidebarWidth,
-                      onWidthChanged: (width) {
-                        context.read<WorkspaceProvider>().setRightSidebarWidth(
-                          width,
-                        );
-                      },
-                    ),
-                  ),
-
-                // 左侧边栏收起时的展开按钮（贴边长按钮）
-                if (!isEditorFullscreen &&
-                    !context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
-                  _buildLeftSidebarExpandButton(context),
-              ],
+                  // 左侧边栏收起时的展开按钮（贴边长按钮）
+                  if (!isEditorFullscreen &&
+                      !context.watch<WorkspaceProvider>().isLeftSidebarExpanded)
+                    _buildLeftSidebarExpandButton(context),
+                ],
+              ),
             ),
           ),
 

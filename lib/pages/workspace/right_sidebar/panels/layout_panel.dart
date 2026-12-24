@@ -54,6 +54,7 @@ class _LayoutPanelState extends State<LayoutPanel> {
     final bottomMargin = settingsService.bottomMargin;
     final isPageViewEnabled = settingsService.isPageViewEnabled;
     final scrollbarAlwaysVisible = settingsService.scrollbarAlwaysVisible;
+    final fullscreenWordCountEnabled = settingsService.fullscreenWordCountEnabled;
     
     // 使用 Column 布局，确保内容区域自适应填充剩余空间
     return Container(
@@ -68,7 +69,12 @@ class _LayoutPanelState extends State<LayoutPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 页面显示设置区块
-                  _buildPageDisplaySection(context, showChapterTitle, scrollbarAlwaysVisible),
+                  _buildPageDisplaySection(
+                    context,
+                    showChapterTitle,
+                    scrollbarAlwaysVisible,
+                    fullscreenWordCountEnabled,
+                  ),
                   
                   const SizedBox(height: 20),
                   
@@ -96,7 +102,12 @@ class _LayoutPanelState extends State<LayoutPanel> {
   }
 
   /// 构建页面显示设置区块
-  Widget _buildPageDisplaySection(BuildContext context, bool showChapterTitle, bool scrollbarAlwaysVisible) {
+  Widget _buildPageDisplaySection(
+    BuildContext context,
+    bool showChapterTitle,
+    bool scrollbarAlwaysVisible,
+    bool fullscreenWordCountEnabled,
+  ) {
     final settings = SettingsService.instance;
     return SettingsSection(
       title: '页面显示',
@@ -138,6 +149,19 @@ class _LayoutPanelState extends State<LayoutPanel> {
             setState(() {});
           },
         ),
+        // 全屏模式字数浮窗为桌面端专属设置
+        if (!PlatformCapabilities.isMobile) ...[
+          const SettingDivider(),
+          SwitchSettingItem(
+            icon: Icons.text_fields_outlined,
+            label: '全屏模式显示字数',
+            value: fullscreenWordCountEnabled,
+            onChanged: (value) {
+              SettingsService.instance.updateFullscreenWordCountEnabled(value);
+              setState(() {});
+            },
+          ),
+        ],
       ],
     );
   }

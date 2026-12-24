@@ -136,6 +136,9 @@ class AppSettings {
   /// false: 滚动条在空闲时自动隐藏
   final bool scrollbarAlwaysVisible;
 
+  /// 全屏模式下是否在右下角显示字数浮窗（仅桌面端）
+  final bool fullscreenWordCountEnabled;
+
   // ================= 编辑器背景设置 =================
 
   /// 编辑器背景色模式
@@ -432,6 +435,7 @@ class AppSettings {
     this.bottomMargin = 40.0, // 页面底边距（单位：百分比）
     this.isPageViewEnabled = false, // 纸张模式
     this.scrollbarAlwaysVisible = false, // 滚动条是否常驻显示
+    this.fullscreenWordCountEnabled = false, // 全屏模式显示字数浮窗
     // 编辑器背景设置
     this.editorBackgroundMode = 'default', // 编辑器背景色模式（default 跟随主题 / custom 自定义）
     this.editorBackgroundColorLight, // 编辑器背景色（亮色主题，十六进制字符串）
@@ -574,6 +578,8 @@ class AppSettings {
       bottomMargin: (pageJson['bottomMargin'] as num?)?.toDouble() ?? defaults.bottomMargin,
       isPageViewEnabled: pageJson['viewEnabled'] as bool? ?? defaults.isPageViewEnabled,
       scrollbarAlwaysVisible: pageJson['scrollbarAlwaysVisible'] as bool? ?? defaults.scrollbarAlwaysVisible,
+      fullscreenWordCountEnabled:
+          pageJson['fullscreenWordCount'] as bool? ?? defaults.fullscreenWordCountEnabled,
 
       // 编辑器背景设置（编辑器）
       editorBackgroundMode: backgroundJson['mode'] as String? ?? defaults.editorBackgroundMode,
@@ -764,6 +770,7 @@ class AppSettings {
             'bottomMargin': bottomMargin,
             'viewEnabled': isPageViewEnabled,
             'scrollbarAlwaysVisible': scrollbarAlwaysVisible,
+            'fullscreenWordCount': fullscreenWordCountEnabled,
           },
           'background': {
             'mode': editorBackgroundMode,
@@ -890,6 +897,7 @@ class AppSettings {
     double? bottomMargin,
     bool? isPageViewEnabled,
     bool? scrollbarAlwaysVisible,
+    bool? fullscreenWordCountEnabled,
     // 编辑器背景设置
     String? editorBackgroundMode,
     Object? editorBackgroundColorLight = _unset,
@@ -1000,6 +1008,8 @@ class AppSettings {
       bottomMargin: bottomMargin ?? this.bottomMargin,
       isPageViewEnabled: isPageViewEnabled ?? this.isPageViewEnabled,
       scrollbarAlwaysVisible: scrollbarAlwaysVisible ?? this.scrollbarAlwaysVisible,
+      fullscreenWordCountEnabled:
+          fullscreenWordCountEnabled ?? this.fullscreenWordCountEnabled,
       // 编辑器背景设置
       editorBackgroundMode: editorBackgroundMode ?? this.editorBackgroundMode,
       editorBackgroundColorLight: editorBackgroundColorLight == _unset ? this.editorBackgroundColorLight : editorBackgroundColorLight as String?,
@@ -1152,6 +1162,7 @@ class AppSettings {
            other.bottomMargin == bottomMargin &&
            other.isPageViewEnabled == isPageViewEnabled &&
            other.scrollbarAlwaysVisible == scrollbarAlwaysVisible &&
+           other.fullscreenWordCountEnabled == fullscreenWordCountEnabled &&
            // 编辑器背景设置
            other.editorBackgroundMode == editorBackgroundMode &&
            other.editorBackgroundColorLight == editorBackgroundColorLight &&
@@ -1265,6 +1276,7 @@ class AppSettings {
         bottomMargin,
         isPageViewEnabled,
         scrollbarAlwaysVisible,
+        fullscreenWordCountEnabled,
       ),
       // 编辑器背景设置
       Object.hash(
