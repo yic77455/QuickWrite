@@ -282,11 +282,14 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
   /// 列手柄层的渲染对象键，用于判断指针是否仍停在手柄层内
   final GlobalKey _columnHandleLayerKey = GlobalKey();
 
-  /// 拖动行或列时使用的抓取光标
+  /// 拖动行或列时使用的收起手光标
   ///
   /// 系统 grab 光标在 Windows 端会回退成普通箭头，因此使用全局共享的自定义光标，
   /// 创建完成前与创建失败时退回系统光标。
   MouseCursor _dragCursor = DragCursor.current;
+
+  /// 悬停行或列拖拽手柄时使用的张开手光标
+  MouseCursor _grabCursor = DragCursor.grab;
 
   /// 是否使用移动端交互
   bool get _isMobile => PlatformCapabilities.isMobile;
@@ -330,9 +333,15 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
 
   /// 加载拖动行或列时使用的抓取光标
   void _loadDragCursor() async {
-    final MouseCursor cursor = await DragCursor.load();
-    if (!mounted || _dragCursor == cursor) return;
-    setState(() => _dragCursor = cursor);
+    await DragCursor.load();
+    if (!mounted) return;
+    final MouseCursor drag = DragCursor.current;
+    final MouseCursor grab = DragCursor.grab;
+    if (_dragCursor == drag && _grabCursor == grab) return;
+    setState(() {
+      _dragCursor = drag;
+      _grabCursor = grab;
+    });
   }
 
   @override
@@ -2586,7 +2595,7 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
                 child: Container(color: Colors.transparent),
               )
             : MouseRegion(
-                cursor: SystemMouseCursors.click,
+                cursor: _grabCursor,
                 onEnter: (event) => _updateHoveredRowHandle(event.position),
                 onHover: (event) => _updateHoveredRowHandle(event.position),
                 onExit: (_) => _setHoveredRowHandle(null),
@@ -2631,7 +2640,7 @@ class _OutlineTableBlockState extends State<OutlineTableBlock>
                 child: Container(color: Colors.transparent),
               )
             : MouseRegion(
-                cursor: SystemMouseCursors.click,
+                cursor: _grabCursor,
                 onEnter: (event) => _updateHoveredColumnHandle(event.position),
                 onHover: (event) => _updateHoveredColumnHandle(event.position),
                 onExit: (_) => _setHoveredColumnHandle(null),

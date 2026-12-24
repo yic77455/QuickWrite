@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/persistent_selection.dart';
@@ -323,6 +324,11 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
 
   /// 鼠标是否悬停在圆点热区上
   bool _isDotHovered = false;
+
+  /// 桌面端圆点按下时的指针 ID 与起点，用于小阈值起拖判定
+  int? _dotDragPointerId;
+  Offset? _dotDragStartGlobal;
+  bool _dotDragStarted = false;
 
   /// 文字行高倍数
   static const double _lineHeightFactor = 1.5;
@@ -883,7 +889,8 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
   /// 构建圆点交互热区
   ///
   /// 热区以圆点为中心覆盖圆点周边的小块区域：点击进入该节点的主题视图，
-  /// 长按进入拖拽排序；按住移动时把指针的全局坐标交给调用方，由调用方按位置计算落点
+  /// 桌面端按下并拖动小段距离即起拖，移动端长按起拖；
+  /// 拖动时把指针全局坐标交给调用方，由调用方按位置计算落点
   Widget _buildDotHandle(int columnOffset) {
     // 热区边长：需覆盖圆点周边的空白，同时避免过度侵入右侧文本输入区
     const double hitSize = 20.0;
@@ -892,6 +899,51 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
     final double dotCenterX = (widget.depth + 1 + columnOffset) * widget.indentWidth + widget.indentWidth / 2;
     final double dotCenterY =
         _textLineHeight / 2 + OutlineConnectionMetrics.dotVerticalOffset - (PlatformCapabilities.isMobile ? 2.0 : 0.0);
+
+    final Widget gestureArea = PlatformCapabilities.isMobile
+        ? GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onDotTap,
+            onLongPressStart: (details) => widget.onDotDragStart?.call(details.globalPosition),
+            onLongPressMoveUpdate: (details) => widget.onDotDragMove?.call(details.globalPosition),
+            onLongPressEnd: (_) => widget.onDotDragEnd?.call(),
+            onLongPressCancel: () => widget.onDotDragCancel?.call(),
+          )
+        : Listener(
+            // 用原始指针事件做小阈值起拖，避免与点击手势争抢竞技场
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) {
+              if (event.buttons != kPrimaryButton) return;
+              _dotDragPointerId = event.pointer;
+              _dotDragStartGlobal = event.position;
+              _dotDragStarted = false;
+            },
+            onPointerMove: (event) {
+              if (widget.onDotDragStart == null) return;
+              if (event.pointer != _dotDragPointerId || _dotDragStarted) return;
+              final Offset? start = _dotDragStartGlobal;
+              if (start == null || (event.position - start).distance < 4) return;
+              _dotDragStarted = true;
+              widget.onDotDragStart?.call(event.position);
+            },
+            onPointerUp: (event) {
+              if (event.pointer != _dotDragPointerId) return;
+              _dotDragPointerId = null;
+              _dotDragStartGlobal = null;
+            },
+            onPointerCancel: (event) {
+              if (event.pointer != _dotDragPointerId) return;
+              _dotDragPointerId = null;
+              _dotDragStartGlobal = null;
+            },
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (_dotDragStarted) return;
+                widget.onDotTap?.call();
+              },
+            ),
+          );
 
     return Positioned(
       left: dotCenterX - hitSize / 2,
@@ -903,15 +955,7 @@ class _OutlineNodeTileState extends State<OutlineNodeTile> {
         cursor: PlatformCapabilities.isMobile ? MouseCursor.defer : SystemMouseCursors.click,
         onEnter: (_) => setState(() => _isDotHovered = true),
         onExit: (_) => setState(() => _isDotHovered = false),
-        child: GestureDetector(
-          // 空白处同样响应手势，保证整个热区都是有效的交互热区
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onDotTap,
-          onLongPressStart: (details) => widget.onDotDragStart?.call(details.globalPosition),
-          onLongPressMoveUpdate: (details) => widget.onDotDragMove?.call(details.globalPosition),
-          onLongPressEnd: (_) => widget.onDotDragEnd?.call(),
-          onLongPressCancel: () => widget.onDotDragCancel?.call(),
-        ),
+        child: gestureArea,
       ),
     );
   }

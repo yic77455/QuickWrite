@@ -9881,8 +9881,8 @@ class OutlineEditorState extends State<OutlineEditor>
 
   /// 构建拖拽排序时跟随指针的圆点
   ///
-  /// 外观与节点圆点保持一致（外轮廓 + 中心圆点），位于指针右下方，
-  /// 模拟被鼠标抓起来的效果；未处于拖拽排序时不显示
+  /// 外观与节点圆点保持一致（外轮廓 + 中心圆点），紧贴抓取手尖端右下方，
+  /// 模拟被鼠标捏起来的效果；未处于拖拽排序时不显示
   Widget _buildReorderPointerDot(ColorScheme colorScheme, Color backgroundColor) {
     // 与节点圆点相同的配色，先与编辑区底色合成再绘制：
     // 避免半透明圆点叠在文字上显得发糊，同时保持与节点圆点一致的观感
@@ -9892,8 +9892,8 @@ class OutlineEditorState extends State<OutlineEditor>
 
     final double outlineRadius = OutlineConnectionMetrics.hoverDotBackgroundRadius;
     final double ghostSize = outlineRadius * 2;
-    // 圆点中心相对指针热点的偏移，使圆点落在指针右下方
-    const double centerOffset = 20.0;
+    // 圆点中心相对指针热点的偏移，紧贴抓取手尖端，呈现被捏起来的样子
+    const double centerOffset = 8.0;
 
     return ValueListenableBuilder<Offset?>(
       valueListenable: _reorderPointerPosition,

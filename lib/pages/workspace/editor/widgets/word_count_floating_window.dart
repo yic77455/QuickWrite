@@ -39,6 +39,9 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
   /// 拖拽时的浮窗尺寸
   Size _dragWindowSize = Size.zero;
 
+  /// 浮窗是否正在拖动
+  bool _isDraggingWindow = false;
+
   /// 位置校正是否已排队
   bool _clampScheduled = false;
 
@@ -195,9 +198,14 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
       onPanEnd: (_) => _persistDesktopPosition(),
       onPanCancel: _persistDesktopPosition,
       child: ValueListenableBuilder<MouseCursor>(
-        valueListenable: DragCursor.notifier,
-        builder: (context, cursor, child) => MouseRegion(
-          cursor: cursor,
+        valueListenable: DragCursor.grabNotifier,
+        builder: (context, grabCursor, child) =>
+            ValueListenableBuilder<MouseCursor>(
+          valueListenable: DragCursor.notifier,
+          builder: (context, grabbingCursor, child) => MouseRegion(
+            cursor: _isDraggingWindow ? grabbingCursor : grabCursor,
+            child: child,
+          ),
           child: child,
         ),
         child: child,
@@ -219,6 +227,7 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
         );
     setState(() {
       _desktopPosition = _clampPosition(position, box.size, bounds);
+      _isDraggingWindow = true;
     });
   }
 
@@ -269,6 +278,8 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
 
   /// 保存浮窗位置到缓存
   void _persistDesktopPosition() {
+    if (!mounted) return;
+    setState(() => _isDraggingWindow = false);
     final Offset? position = _desktopPosition;
     if (position == null) return;
     MiscCacheService.instance.saveFullscreenWordCountPosition(position);

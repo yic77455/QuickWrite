@@ -388,12 +388,17 @@ class _ToolsDisplaySettingsState extends State<ToolsDisplaySettings> {
           if (dragIndex != null)
             ReorderableDragStartListener(
               index: dragIndex,
-              // 抓取光标加载完成后自动更新
-              child: ValueListenableBuilder<MouseCursor>(
-                valueListenable: DragCursor.notifier,
-                builder: (context, cursor, _) => MouseRegion(
-                  cursor: PlatformCapabilities.isMobile ? MouseCursor.defer : cursor,
-                  child: _buildDragHandle(colorScheme),
+              // 悬停手柄显示张开手，抓起后手柄随拖动项浮于顶层，需自行切为收起手
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _isDragging,
+                builder: (context, dragging, _) => ValueListenableBuilder<MouseCursor>(
+                  valueListenable: dragging
+                      ? DragCursor.notifier
+                      : DragCursor.grabNotifier,
+                  builder: (context, cursor, _) => MouseRegion(
+                    cursor: PlatformCapabilities.isMobile ? MouseCursor.defer : cursor,
+                    child: _buildDragHandle(colorScheme),
+                  ),
                 ),
               ),
             )

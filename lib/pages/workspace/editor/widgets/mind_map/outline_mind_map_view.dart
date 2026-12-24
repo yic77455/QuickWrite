@@ -246,7 +246,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
   /// 框选是否已经拖开，避免收尾落在节点上被当成点击
   bool _marqueeDragged = false;
 
-  /// 拖拽时使用的抓取光标
+  /// 拖拽时使用的收起手光标
   MouseCursor _dragCursor = DragCursor.current;
 
   Set<String> _selectedNodeIds = {};
@@ -661,7 +661,7 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
             autofocus: true,
             onKeyEvent: _onKeyEvent,
             child: MouseRegion(
-              cursor: _isPanning || drag != null ? _dragCursor : SystemMouseCursors.grab,
+              cursor: _isPanning || drag != null ? _dragCursor : SystemMouseCursors.basic,
               child: Listener(
                 behavior: HitTestBehavior.translucent,
                 onPointerDown: _onPointerDown,
