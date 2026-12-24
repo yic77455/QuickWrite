@@ -65,6 +65,9 @@ class MiscCacheData {
   /// 已展示过的一次性引导 ID
   final List<String> shownGuideIds;
 
+  /// 全屏模式字数浮窗位置 [left, top]；null 表示默认右下角
+  final List<double>? fullscreenWordCountPosition;
+
   /// 书籍展开状态映射
   ///
   /// Key: 书籍 UUID
@@ -85,6 +88,7 @@ class MiscCacheData {
     this.keywordHighlightEnabled = false,
     this.sensitiveWordHighlightEnabled = true,
     this.shownGuideIds = const [],
+    this.fullscreenWordCountPosition,
     this.books = const {},
   });
 
@@ -122,6 +126,9 @@ class MiscCacheData {
               ?.map((e) => e as String)
               .toList() ??
           const [],
+      fullscreenWordCountPosition: (json['fullscreenWordCountPosition'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList(),
       books: books,
     );
   }
@@ -142,6 +149,7 @@ class MiscCacheData {
       'keywordHighlightEnabled': keywordHighlightEnabled,
       'sensitiveWordHighlightEnabled': sensitiveWordHighlightEnabled,
       'shownGuideIds': shownGuideIds,
+      'fullscreenWordCountPosition': fullscreenWordCountPosition,
       'books': books.map((key, value) => MapEntry(key, value.toJson())),
     };
   }
@@ -161,6 +169,7 @@ class MiscCacheData {
     bool? keywordHighlightEnabled,
     bool? sensitiveWordHighlightEnabled,
     List<String>? shownGuideIds,
+    List<double>? fullscreenWordCountPosition,
     Map<String, BookGroupExpandCache>? books,
   }) {
     return MiscCacheData(
@@ -178,6 +187,8 @@ class MiscCacheData {
       sensitiveWordHighlightEnabled:
           sensitiveWordHighlightEnabled ?? this.sensitiveWordHighlightEnabled,
       shownGuideIds: shownGuideIds ?? this.shownGuideIds,
+      fullscreenWordCountPosition:
+          fullscreenWordCountPosition ?? this.fullscreenWordCountPosition,
       books: books ?? this.books,
     );
   }

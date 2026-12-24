@@ -1,17 +1,21 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/constants/word_count_floating_mode.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
+import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
+import '../utils/drag_cursor.dart';
 
 /// 字数浮窗
 ///
 /// 移动端叠加在编辑区上的一层半透明浮窗，实时显示当前标签页字数；
 /// 开启码字速度后额外显示一行码字速度，显示位置由设置决定。
-/// 桌面端仅在全屏模式且开启对应设置时显示，固定于右下角。
-/// 浮窗不参与点击，不影响正文操作。
+/// 桌面端仅在全屏模式且开启对应设置时显示，支持拖动并记忆位置。
+/// 浮窗不参与正文操作，移动端不拦截点击。
 class WordCountFloatingWindow extends StatefulWidget {
   const WordCountFloatingWindow({super.key});
 
@@ -26,9 +30,27 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
   /// 浮窗背景不透明度（半透明效果）
   static const double _backgroundOpacity = 0.72;
 
+  /// 桌面端全屏字数浮窗的左上角位置（null 表示默认贴右下角）
+  Offset? _desktopPosition;
+
+  /// 桌面端全屏字数浮窗的可视区域尺寸
+  Size? _desktopBounds;
+
+  /// 拖拽时的浮窗尺寸
+  Size _dragWindowSize = Size.zero;
+
+  /// 位置校正是否已排队
+  bool _clampScheduled = false;
+
+  /// 浮窗尺寸测量键
+  final GlobalKey _floatingKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
+    // 恢复上次保存的全屏字数浮窗位置
+    _desktopPosition = MiscCacheService.instance.getFullscreenWordCountPosition();
+    if (PlatformCapabilities.isDesktop) unawaited(DragCursor.load());
     // 设置变化（开关、显示位置、码字速度）需要重新构建以应用
     SettingsService.instance.addListener(_onSettingsChanged);
   }
@@ -50,7 +72,7 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
 
   @override
   Widget build(BuildContext context) {
-    // 桌面端全屏模式下的字数浮窗：固定右下角，不显示码字速度
+    // 桌面端全屏模式下的字数浮窗：可拖动，默认右下角，不显示码字速度
     if (PlatformCapabilities.isDesktop) {
       final bool isFullscreen = context.select<WorkspaceProvider, bool>(
         (provider) => provider.isEditorFullscreen,
@@ -59,12 +81,9 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
       if (!SettingsService.instance.fullscreenWordCountEnabled) {
         return const SizedBox.shrink();
       }
-      return _buildFloatingWindow(
+      return _buildDesktopFloatingWindow(
         context,
         context.watch<WorkspaceProvider>(),
-        position: 'bottomRight',
-        speedEnabled: false,
-        mode: WordCountFloatingMode.defaultMode,
       );
     }
 
@@ -119,6 +138,140 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
         ),
       ),
     );
+  }
+
+  /// 构建桌面端全屏模式的可拖动字数浮窗
+  Widget _buildDesktopFloatingWindow(
+    BuildContext context,
+    WorkspaceProvider provider,
+  ) {
+    final tab = provider.currentTab;
+    if (tab == null) return const SizedBox.shrink();
+    final Listenable listenable = provider.wordCountNotifier;
+
+    return Positioned.fill(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _desktopBounds = Size(constraints.maxWidth, constraints.maxHeight);
+          if (_desktopPosition != null) _scheduleClampToBounds();
+          final Offset? position = _desktopPosition;
+          final Widget window = ListenableBuilder(
+            listenable: listenable,
+            builder: (context, _) => _buildWindow(
+              context,
+              tab.wordCount,
+              null,
+              WordCountFloatingMode.defaultMode,
+            ),
+          );
+          return Stack(
+            children: [
+              if (position == null)
+                Positioned(
+                  right: _edgeMargin,
+                  bottom: _edgeMargin,
+                  child: _buildDraggableWindow(window),
+                )
+              else
+                Positioned(
+                  left: position.dx,
+                  top: position.dy,
+                  child: _buildDraggableWindow(window),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// 构建可拖动的浮窗包装
+  Widget _buildDraggableWindow(Widget child) {
+    return GestureDetector(
+      key: _floatingKey,
+      behavior: HitTestBehavior.opaque,
+      onPanStart: (_) => _handleDragStart(),
+      onPanUpdate: _handleDragUpdate,
+      onPanEnd: (_) => _persistDesktopPosition(),
+      onPanCancel: _persistDesktopPosition,
+      child: ValueListenableBuilder<MouseCursor>(
+        valueListenable: DragCursor.notifier,
+        builder: (context, cursor, child) => MouseRegion(
+          cursor: cursor,
+          child: child,
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  /// 记录拖拽起点
+  void _handleDragStart() {
+    final Size? bounds = _desktopBounds;
+    final RenderBox? box =
+        _floatingKey.currentContext?.findRenderObject() as RenderBox?;
+    if (bounds == null || box == null || !box.hasSize) return;
+    _dragWindowSize = box.size;
+    final Offset position = _desktopPosition ??
+        Offset(
+          bounds.width - box.size.width - _edgeMargin,
+          bounds.height - box.size.height - _edgeMargin,
+        );
+    setState(() {
+      _desktopPosition = _clampPosition(position, box.size, bounds);
+    });
+  }
+
+  /// 按拖拽增量更新浮窗位置
+  void _handleDragUpdate(DragUpdateDetails details) {
+    final Offset? position = _desktopPosition;
+    final Size? bounds = _desktopBounds;
+    if (position == null || bounds == null) return;
+    setState(() {
+      _desktopPosition = _clampPosition(
+        position + details.delta,
+        _dragWindowSize,
+        bounds,
+      );
+    });
+  }
+
+  /// 将浮窗位置限制在可视区域内
+  Offset _clampPosition(Offset position, Size windowSize, Size bounds) {
+    final double maxLeft = math.max(0, bounds.width - windowSize.width);
+    final double maxTop = math.max(0, bounds.height - windowSize.height);
+    return Offset(
+      position.dx.clamp(0, maxLeft).toDouble(),
+      position.dy.clamp(0, maxTop).toDouble(),
+    );
+  }
+
+  /// 尺寸变化后校正已记录的位置
+  void _scheduleClampToBounds() {
+    if (_clampScheduled) return;
+    _clampScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _clampScheduled = false;
+      if (!mounted) return;
+      final Offset? position = _desktopPosition;
+      final Size? bounds = _desktopBounds;
+      final RenderBox? box =
+          _floatingKey.currentContext?.findRenderObject() as RenderBox?;
+      if (position == null || bounds == null || box == null || !box.hasSize) {
+        return;
+      }
+      final Offset clamped = _clampPosition(position, box.size, bounds);
+      if (clamped != position) {
+        setState(() => _desktopPosition = clamped);
+      }
+    });
+  }
+
+  /// 保存浮窗位置到缓存
+  void _persistDesktopPosition() {
+    final Offset? position = _desktopPosition;
+    if (position == null) return;
+    MiscCacheService.instance.saveFullscreenWordCountPosition(position);
   }
 
   /// 构建浮窗内容

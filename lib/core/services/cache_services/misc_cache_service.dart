@@ -207,6 +207,23 @@ class MiscCacheService extends CacheService<MiscCacheData> {
     return await save(_data);
   }
 
+  // ================= 全屏模式字数浮窗位置 =================
+
+  /// 获取全屏模式字数浮窗位置（null 表示默认右下角）
+  Offset? getFullscreenWordCountPosition() {
+    final position = _data.fullscreenWordCountPosition;
+    if (position == null || position.length != 2) return null;
+    return Offset(position[0], position[1]);
+  }
+
+  /// 保存全屏模式字数浮窗位置
+  Future<bool> saveFullscreenWordCountPosition(Offset position) async {
+    _data = _data.copyWith(
+      fullscreenWordCountPosition: [position.dx, position.dy],
+    );
+    return await save(_data);
+  }
+
   // ================= 目录紧凑布局 =================
 
   /// 保存章节目录紧凑布局状态
