@@ -6973,13 +6973,10 @@ class OutlineEditorState extends State<OutlineEditor>
   }
 
   /// 删除选中节点（连同子节点一起删除，不提升子节点）
-  /// 所有根节点都被选中时阻止删除，始终保持至少一个节点存在。
+  /// 当前视图的节点被全部选中时删空后保留一个空节点。
   void _deleteSelectedNodes({Set<String>? targetIds, bool mindMap = false}) {
     final ids = targetIds ?? _selectedNodeIds;
     if (ids.isEmpty) return;
-
-    // 所有根节点都被选中时阻止删除，始终保持至少一个节点存在
-    if (_roots.every((r) => ids.contains(r.id))) return;
 
     // 记录删除前选区中第一个节点的位置，用于后续恢复焦点
     final flatList = _flatten();
@@ -7016,6 +7013,14 @@ class OutlineEditorState extends State<OutlineEditor>
     }
 
     removeFromList(_roots);
+
+    // 当前视图节点被删空时补一个空节点，保证始终有节点可编辑
+    final visibleRoots = _visibleRoots;
+    if (visibleRoots.isEmpty) {
+      final emptyNode = _createNode('');
+      _ensureResources(emptyNode);
+      visibleRoots.add(emptyNode);
+    }
 
     // 释放被删除节点的资源
     for (final id in idsToDelete) {
