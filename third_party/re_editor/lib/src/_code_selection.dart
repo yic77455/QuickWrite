@@ -41,6 +41,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
   int _pointerTapCount = 0;
   bool? _handleByNextEvent;
   bool _longPressOnSelection = false;
+  bool _longPressActive = false;
   CodeLineSelection? _anchorSelection;
 
   _CodeFieldRender get render => widget.editorKey.currentContext?.findRenderObject() as _CodeFieldRender;
@@ -62,6 +63,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           _onLongPressMove(details);
         },
         onLongPressStart: (details) {
+          _longPressActive = true;
           _dragPosition = details.globalPosition;
           widget.inputController.ensureInput();
           _longPressOnSelection = _isPositionOnSelection(details.globalPosition);
@@ -74,6 +76,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           widget.selectionOverlayController.showHandle(context);
         },
         onLongPressEnd: (details) {
+          _longPressActive = false;
           if (_longPressOnSelection != true) {
             widget.selectionOverlayController.showToolbar(context, details.globalPosition);
           }
@@ -83,6 +86,11 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           widget.selectionOverlayController.showHandle(context);
         },
         onLongPressCancel: () {
+          // 长按尚未开始即被取消时不收起工具栏与手柄
+          if (!_longPressActive) {
+            return;
+          }
+          _longPressActive = false;
           _dragPosition = null;
           _longPressOnSelection = false;
           _dragging = false;
@@ -90,6 +98,7 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           widget.selectionOverlayController.hideHandle();
         },
         onLongPressUp: () {
+          _longPressActive = false;
           _dragPosition = null;
         },
         onTapUp: (details) {
@@ -102,7 +111,8 @@ class _CodeSelectionGestureDetectorState extends State<_CodeSelectionGestureDete
           if (_interceptTap(details.globalPosition, isTapUp: false)) {
             return;
           }
-          if (!render.hasFocus) {
+          // 已有选区时点按只在抬起阶段处理，按下阶段不清除选区与工具栏
+          if (!render.hasFocus && widget.controller.selection.isCollapsed) {
             _onMobileTapDown(details.globalPosition);
           }
         },
@@ -546,7 +556,6 @@ class _MobileSelectionOverlayController implements _SelectionOverlayController {
   final LayerLink startHandleLayerLink;
   final LayerLink endHandleLayerLink;
   final ValueNotifier<bool> toolbarVisibility;
-  final FocusNode focusNode;
   final OnToolbarShow onShowToolbar;
   final VoidCallback onHideToolbar;
 
@@ -587,7 +596,6 @@ class _MobileSelectionOverlayController implements _SelectionOverlayController {
     required this.startHandleLayerLink,
     required this.endHandleLayerLink,
     required this.toolbarVisibility,
-    required this.focusNode,
     required this.onShowToolbar,
     required this.onHideToolbar,
   }) {
@@ -701,9 +709,6 @@ class _MobileSelectionOverlayController implements _SelectionOverlayController {
 
   void _updateTextSelectionHandle() {
     if (!_handlesVisible) {
-      return;
-    }
-    if (!focusNode.hasFocus) {
       return;
     }
     showHandle(_context);

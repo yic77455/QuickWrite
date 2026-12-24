@@ -343,6 +343,7 @@ class CodeEditor extends StatefulWidget {
     this.textReplacements,
     this.onNewLine,
     this.onMobileTapIntercept,
+    this.shouldKeepSelectionOnUnfocus,
     this.autofocus,
     this.focusNode,
     this.maxLengthSingleLineRendering,
@@ -488,6 +489,12 @@ class CodeEditor extends StatefulWidget {
   /// 也不会触发双击选词等后续行为。为空时不拦截。
   final bool Function(Offset position, CodeLineSelection? selection, bool isTapUp)? onMobileTapIntercept;
 
+  /// 失焦时是否保留选区与选择工具栏
+  ///
+  /// 返回 true 时失焦仅结束输入法连接，不清除选区、不收起手柄与工具栏；
+  /// 供外部在程序化失焦（如移动端收起键盘释放焦点）时保留已选内容。
+  final bool Function()? shouldKeepSelectionOnUnfocus;
+
   /// Whether this editor field should focus itself if nothing else is already
   /// focused.
   ///
@@ -577,7 +584,6 @@ class _CodeEditorState extends State<CodeEditor> {
       startHandleLayerLink: _startHandleLayerLink,
       endHandleLayerLink: _endHandleLayerLink,
       toolbarVisibility: _effectiveToolbarVisibility,
-      focusNode: _focusNode,
       onShowToolbar: (context, anchors, renderRect) {
         widget.toolbarController?.show(
           context: _editorKey.currentContext ?? context,
@@ -749,6 +755,7 @@ class _CodeEditorState extends State<CodeEditor> {
       endHandleLayerLink: _endHandleLayerLink,
       toolbarLayerLink: _toolbarLayerLink,
       selectionOverlayController: _selectionOverlayController,
+      shouldKeepSelectionOnUnfocus: widget.shouldKeepSelectionOnUnfocus,
       viewportScroller: widget.viewportScroller,
       viewportContentOffset: widget.viewportContentOffset,
       viewportMinHeight: widget.viewportMinHeight,
