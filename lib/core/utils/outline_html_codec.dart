@@ -179,7 +179,7 @@ class OutlineHtmlCodec {
   /// 将 HTML 解析为节点列表
   ///
   /// 支持段落、标题、嵌套列表以及常见的内联样式；
-  /// 层级深度不超过 [maxDepth]，空白块会被忽略。
+  /// 层级深度不超过 [maxDepth]，空块与空行保留为空节点。
   static List<ParsedOutlineNode> parseHtml(String html, {int maxDepth = 20}) {
     final document = html_parser.parse(html);
     return _HtmlOutlineParser(maxDepth).parse(document);
@@ -211,6 +211,9 @@ class _HtmlOutlineParser {
 
   /// 已落地节点及其深度的栈，用于建立父子关系
   final List<(ParsedOutlineNode, int)> _stack = [];
+
+  /// 已落地的节点总数（含空节点），用于判断块内是否产出过节点
+  int _emittedCount = 0;
 
   /// 当前块内累积的文本
   final StringBuffer _buffer = StringBuffer();
@@ -272,7 +275,7 @@ class _HtmlOutlineParser {
     final style = inherited.merge(_elementStyle(node, tag));
 
     if (tag == 'br') {
-      _flush(depth);
+      _flush(depth, allowEmpty: true);
       return;
     }
 
@@ -306,6 +309,7 @@ class _HtmlOutlineParser {
   ) {
     final blockDepth = math.min(depth, maxDepth);
     _flush(blockDepth);
+    final int emittedBefore = _emittedCount;
 
     final previousDepth = _blockDepth;
     final previousHeading = _headingLevel;
@@ -333,7 +337,7 @@ class _HtmlOutlineParser {
           continue;
         }
         if (tag == 'br') {
-          _flush(blockDepth);
+          _flush(blockDepth, allowEmpty: true);
           continue;
         }
       }
@@ -341,6 +345,10 @@ class _HtmlOutlineParser {
     }
 
     _flush(blockDepth);
+    // 整个块（含子块）都未产出节点时视为空行，纯标签间空白不触发
+    if (_emittedCount == emittedBefore) {
+      _flush(blockDepth, allowEmpty: true);
+    }
     _blockDepth = previousDepth;
     _headingLevel = previousHeading;
   }
@@ -451,13 +459,12 @@ class _HtmlOutlineParser {
     return flags;
   }
 
-  /// 落地当前块：去除首尾空白后按深度插入节点树
-  void _flush(int depth) {
+  /// 落地当前块：去除首尾空白后按深度插入节点树；[allowEmpty] 为 true 时空内容落地为空节点
+  void _flush(int depth, {bool allowEmpty = false}) {
     final raw = _buffer.toString();
     final rawRanges = List<TextStyleRange>.of(_ranges);
     _buffer.clear();
     _ranges.clear();
-    if (raw.isEmpty) return;
 
     var start = 0;
     var end = raw.length;
@@ -467,7 +474,14 @@ class _HtmlOutlineParser {
     while (end > start && _isWhitespace(raw.codeUnitAt(end - 1))) {
       end--;
     }
-    if (start >= end) return;
+
+    if (start >= end) {
+      if (!allowEmpty) return;
+      final node = ParsedOutlineNode(text: '', headingLevel: _headingLevel);
+      _attach(node, math.min(depth, maxDepth));
+      _emittedCount++;
+      return;
+    }
 
     final node = ParsedOutlineNode(
       text: raw.substring(start, end),
@@ -475,6 +489,7 @@ class _HtmlOutlineParser {
       styleRanges: TextStyleRangeUtils.slice(rawRanges, start, end),
     );
     _attach(node, math.min(depth, maxDepth));
+    _emittedCount++;
   }
 
   /// 按深度把节点挂到最近的祖先上

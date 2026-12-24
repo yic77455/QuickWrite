@@ -26,6 +26,12 @@ class OutlineNodeTextField extends StatefulWidget {
 
   /// 移动端输入法直接提交换行符时触发，用于新建同级节点
   final VoidCallback? onImeNewline;
+
+  /// 移动端输入法一次性提交多行文本时触发（参数为插入的文本）
+  final ValueChanged<String>? onMultilineText;
+
+  /// 移动端工具栏粘贴回调，非空时替代输入框默认粘贴
+  final VoidCallback? onPaste;
   final ValueChanged<String>? onLinkTap;
   final GlobalKey fieldKey;
 
@@ -55,6 +61,8 @@ class OutlineNodeTextField extends StatefulWidget {
     required this.onChanged,
     required this.fieldKey,
     this.onImeNewline,
+    this.onMultilineText,
+    this.onPaste,
     this.onLinkTap,
     this.persistSelectionOnFocusLoss,
     this.textStyle,
@@ -211,9 +219,14 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
                       ? _buildMobileSelectionToolbar
                       : (context, editableTextState) => const SizedBox.shrink(),
                   onChanged: widget.onChanged,
-                  inputFormatters: widget.onImeNewline == null
+                  inputFormatters: widget.onImeNewline == null && widget.onMultilineText == null
                       ? null
-                      : <TextInputFormatter>[_ImeNewlineFormatter(_handleImeNewline)],
+                      : <TextInputFormatter>[
+                          _ImeNewlineFormatter(
+                            _handleImeNewline,
+                            onMultilineText: widget.onMultilineText,
+                          ),
+                        ],
                 ),
               ),
             ),
@@ -243,7 +256,15 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
         if (!widget.readOnly)
           ContextMenuButtonItem(
             type: ContextMenuButtonType.paste,
-            onPressed: () => editableTextState.pasteText(SelectionChangedCause.toolbar),
+            onPressed: () {
+              final VoidCallback? onPaste = widget.onPaste;
+              if (onPaste != null) {
+                editableTextState.hideToolbar();
+                onPaste();
+              } else {
+                editableTextState.pasteText(SelectionChangedCause.toolbar);
+              }
+            },
           ),
         ContextMenuButtonItem(
           type: ContextMenuButtonType.selectAll,
@@ -254,29 +275,38 @@ class _OutlineNodeTextFieldState extends State<OutlineNodeTextField> {
   }
 }
 
-/// 移动端部分输入法（如微信输入法）按换行时直接提交 \n，不发送回车按键事件。
-/// 这里拦截单独的换行提交，避免换行留在节点文本内，并回调新建节点。
+/// 拦截移动端输入法直接提交的换行与多行文本，避免换行符留在节点文本内。
 class _ImeNewlineFormatter extends TextInputFormatter {
-  _ImeNewlineFormatter(this._onNewline);
+  _ImeNewlineFormatter(this._onNewline, {this.onMultilineText});
 
   final VoidCallback _onNewline;
+  final ValueChanged<String>? onMultilineText;
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (!PlatformCapabilities.isMobile) return newValue;
-    // 只拦截本次新增内容恰为单个换行的情况，粘贴多行文本维持原样
     final int prefix = _commonPrefix(oldValue.text, newValue.text);
     final int suffix = _commonSuffix(oldValue.text, newValue.text, prefix);
     final String inserted = newValue.text.substring(prefix, newValue.text.length - suffix);
-    if (inserted != '\n' && inserted != '\r\n') return newValue;
+    final String normalized = inserted.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 
-    final String text = newValue.text.substring(0, prefix) + newValue.text.substring(prefix + inserted.length);
-    _onNewline();
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: prefix),
-      composing: TextRange.empty,
-    );
+    if (normalized == '\n') {
+      final String text = newValue.text.substring(0, prefix) + newValue.text.substring(prefix + inserted.length);
+      _onNewline();
+      return TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: prefix),
+        composing: TextRange.empty,
+      );
+    }
+
+    final ValueChanged<String>? onMultilineText = this.onMultilineText;
+    if (onMultilineText != null && normalized.contains('\n')) {
+      // 多行内容不写入当前节点，保持原光标选区并在帧末拆分为节点
+      WidgetsBinding.instance.addPostFrameCallback((_) => onMultilineText(inserted));
+      return oldValue;
+    }
+    return newValue;
   }
 
   static int _commonPrefix(String a, String b) {

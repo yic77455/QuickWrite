@@ -3590,6 +3590,14 @@ class OutlineEditorState extends State<OutlineEditor>
     _createSibling(nodeId);
   }
 
+  /// 移动端输入法一次性提交多行文本（如键盘剪贴板粘贴）时拆分为节点
+  void _onMultilineTextInsert(String nodeId, String insertedText) {
+    if (widget.readOnly) return;
+    final lines = _splitPlainTextLines(insertedText);
+    if (lines.isEmpty) return;
+    _insertPastedNodesIntoNode(nodeId, _parseNodesFromText(lines));
+  }
+
   /// 创建同级新节点
   ///
   /// 按就近原则在光标位置插入新节点：
@@ -7164,6 +7172,12 @@ class OutlineEditorState extends State<OutlineEditor>
   Future<void> _pasteIntoNode(String nodeId) async {
     final pastedNodes = await _readClipboardNodes();
     if (pastedNodes.isEmpty || !mounted) return;
+    _insertPastedNodesIntoNode(nodeId, pastedNodes);
+  }
+
+  /// 将解析出的节点插入指定节点的光标位置；单节点合并文本，多节点创建兄弟节点（空行保留为空节点）
+  void _insertPastedNodesIntoNode(String nodeId, List<OutlineNode> pastedNodes) {
+    if (widget.readOnly || pastedNodes.isEmpty || !mounted) return;
 
     final location = _findLocation(nodeId);
     if (location == null) return;
@@ -7374,11 +7388,19 @@ class OutlineEditorState extends State<OutlineEditor>
 
     final text = content.text;
     if (text == null || text.isEmpty) return const [];
-    // 统一换行符后按行分割，过滤空白行
-    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-    final lines = normalized.split('\n').where((line) => line.trim().isNotEmpty).toList();
+    final lines = _splitPlainTextLines(text);
     if (lines.isEmpty) return const [];
     return _parseNodesFromText(lines);
+  }
+
+  /// 按行拆分纯文本：统一换行符、保留空行，仅剔除末尾换行产生的最后一个空项（与文件加载一致）
+  static List<String> _splitPlainTextLines(String text) {
+    final normalized = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = normalized.split('\n');
+    if (lines.isNotEmpty && lines.last.isEmpty) {
+      lines.removeLast();
+    }
+    return lines;
   }
 
   /// 将解析结果批量转换为编辑器节点
@@ -10230,6 +10252,8 @@ class OutlineEditorState extends State<OutlineEditor>
       dotFoldProgress: displayRow.dotFoldProgress,
       onChanged: (newText) => _onNodeTextChanged(flatNode.node.id, newText),
       onImeNewline: () => _onImeNewline(flatNode.node.id),
+      onMultilineText: (text) => _onMultilineTextInsert(flatNode.node.id, text),
+      onPaste: () => _pasteIntoNode(flatNode.node.id),
       shouldPersistSelectionOnFocusLoss: (nodeId) => _isContextMenuOpening && nodeId == _contextMenuNodeId,
     );
   }
