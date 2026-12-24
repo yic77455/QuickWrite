@@ -10,11 +10,10 @@ import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import '../utils/drag_cursor.dart';
 
-/// 字数浮窗
+/// 字数浮窗（双端）
 ///
-/// 移动端叠加在编辑区上的一层半透明浮窗，实时显示当前标签页字数；
-/// 开启码字速度后额外显示一行码字速度，显示位置由设置决定。
-/// 桌面端仅在全屏模式且开启对应设置时显示，支持拖动并记忆位置。
+/// 仅在章节正文编辑器中显示：移动端叠加在编辑区上，支持位置、样式与码字速度；
+/// 桌面端仅全屏且开启设置时显示，支持拖动并记忆位置。
 /// 浮窗不参与正文操作，移动端不拦截点击。
 class WordCountFloatingWindow extends StatefulWidget {
   const WordCountFloatingWindow({super.key});
@@ -75,19 +74,20 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
 
   @override
   Widget build(BuildContext context) {
+    final provider = context.watch<WorkspaceProvider>();
+    final tab = provider.currentTab;
+    // 仅章节正文编辑器显示
+    if (tab == null || tab.type != EditorTabType.chapter || tab.loadErrorMessage != null) {
+      return const SizedBox.shrink();
+    }
+
     // 桌面端全屏模式下的字数浮窗：可拖动，默认右下角，不显示码字速度
     if (PlatformCapabilities.isDesktop) {
-      final bool isFullscreen = context.select<WorkspaceProvider, bool>(
-        (provider) => provider.isEditorFullscreen,
-      );
-      if (!isFullscreen) return const SizedBox.shrink();
+      if (!provider.isEditorFullscreen) return const SizedBox.shrink();
       if (!SettingsService.instance.fullscreenWordCountEnabled) {
         return const SizedBox.shrink();
       }
-      return _buildDesktopFloatingWindow(
-        context,
-        context.watch<WorkspaceProvider>(),
-      );
+      return _buildDesktopFloatingWindow(context, provider);
     }
 
     if (!PlatformCapabilities.isMobile) return const SizedBox.shrink();
@@ -96,7 +96,7 @@ class _WordCountFloatingWindowState extends State<WordCountFloatingWindow> {
 
     return _buildFloatingWindow(
       context,
-      context.watch<WorkspaceProvider>(),
+      provider,
       position: SettingsService.instance.wordCountFloatingPosition,
       speedEnabled: SettingsService.instance.wordCountFloatingSpeedEnabled,
       mode: SettingsService.instance.wordCountFloatingMode,

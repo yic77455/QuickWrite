@@ -510,7 +510,7 @@ class _EditorContainerState extends State<EditorContainer> {
                     ),
                   ),
                 ),
-              // 字数浮窗（移动端，浮在编辑内容之上，随编辑区一起被键盘上推）
+              // 字数浮窗（仅正文编辑器显示，移动端随编辑区一起被键盘上推）
               const WordCountFloatingWindow(),
               // 查找替换栏（浮动在编辑区域右上角）
               if (workspaceProvider.isFindReplaceVisible)
