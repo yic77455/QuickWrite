@@ -71,6 +71,9 @@ class OutlineUndoAction {
   /// 被编辑备注的节点 ID（仅备注编辑合并判断时使用，其余操作为 null）
   final String? editedNoteNodeId;
 
+  /// 撤销/重做后需要聚焦并高亮的节点 ID（如拖拽排序的被拖拽节点）
+  final String? highlightNodeId;
+
   OutlineUndoAction({
     required this.before,
     required this.after,
@@ -78,6 +81,7 @@ class OutlineUndoAction {
     required this.timestamp,
     this.editedNodeId,
     this.editedNoteNodeId,
+    this.highlightNodeId,
   });
 }
 
@@ -142,7 +146,7 @@ class OutlineUndoManager {
   }) _captureSnapshot;
 
   /// 应用快照的回调（由编辑器状态提供）
-  final void Function(OutlineTreeSnapshot snapshot) _applySnapshot;
+  final void Function(OutlineTreeSnapshot snapshot, {String? highlightNodeId}) _applySnapshot;
 
   OutlineUndoManager({
     required OutlineTreeSnapshot Function({
@@ -151,7 +155,7 @@ class OutlineUndoManager {
       Map<String, String>? nodeTextOverrides,
       Map<String, int>? nodeCaretOffsets,
     }) captureSnapshot,
-    required void Function(OutlineTreeSnapshot) applySnapshot,
+    required void Function(OutlineTreeSnapshot snapshot, {String? highlightNodeId}) applySnapshot,
     this.maxLevels = 100,
   })  : _captureSnapshot = captureSnapshot,
         _applySnapshot = applySnapshot;
@@ -250,6 +254,7 @@ class OutlineUndoManager {
     required String description,
     String? focusNodeId,
     TextSelection? focusSelection,
+    String? highlightNodeId,
   }) {
     if (!_isBatching) return;
     final before = _batchBefore;
@@ -264,6 +269,7 @@ class OutlineUndoManager {
       after: after,
       description: description,
       timestamp: DateTime.now(),
+      highlightNodeId: highlightNodeId,
     ));
     _redoStack.clear();
     if (_undoStack.length > maxLevels) {
@@ -272,6 +278,13 @@ class OutlineUndoManager {
 
     // 刷新所有控制器的最后值，确保后续文本编辑的 before 状态正确
     _refreshLastValues();
+  }
+
+  /// 取消批量操作，丢弃已捕获的操作前快照
+  void cancelBatch() {
+    if (!_isBatching) return;
+    _isBatching = false;
+    _batchBefore = null;
   }
 
   /// 记录一次备注编辑
@@ -337,7 +350,7 @@ class OutlineUndoManager {
     final action = _undoStack.removeLast();
     _redoStack.add(action);
     // 撤销 = 应用 before 快照
-    _applySnapshot(action.before);
+    _applySnapshot(action.before, highlightNodeId: action.highlightNodeId);
     _refreshLastValues();
     _isUndoRedoing = false;
     return true;
@@ -355,7 +368,7 @@ class OutlineUndoManager {
     // 重做 = 应用 after 快照
     // 修正光标位置：中文输入法 composing 结束时光标可能停在新增文字前面，这里将其推到新增文字末尾
     final correctedAfter = _correctRedoCursorPosition(action.before, action.after);
-    _applySnapshot(correctedAfter);
+    _applySnapshot(correctedAfter, highlightNodeId: action.highlightNodeId);
     _refreshLastValues();
     _isUndoRedoing = false;
     return true;

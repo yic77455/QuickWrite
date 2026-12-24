@@ -2958,7 +2958,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 用快照中的树结构替换当前树，并同步控制器、焦点节点等资源，
   /// 然后恢复焦点、选区和文字样式状态。
   /// 同步执行焦点和选区恢复，避免 post-frame 回调交叉导致状态错乱。
-  void applyUndoSnapshot(OutlineTreeSnapshot snapshot) {
+  void applyUndoSnapshot(OutlineTreeSnapshot snapshot, {String? highlightNodeId}) {
     // 备注内容变化时，撤销/恢复的落点应是备注区；记录变化前的备注文本用于定位光标
     final String? noteNodeId = snapshot.noteEditingNodeId;
     final OutlineNode? previousNoteNode = noteNodeId == null ? null : _findNode(noteNodeId);
@@ -3013,6 +3013,20 @@ class OutlineEditorState extends State<OutlineEditor>
     _selectAllLevel = snapshot.selectAllLevel;
     _selectionAnchorIndex = snapshot.selectionAnchorIndex;
 
+    // 拖拽排序撤销/重做时选中被拖拽节点，提示它在哪里被撤销
+    final String? reorderNodeId = _viewMode == OutlineViewMode.outline &&
+            highlightNodeId != null &&
+            _findNode(highlightNodeId) != null
+        ? highlightNodeId
+        : null;
+    if (reorderNodeId != null) {
+      _selectedNodeIds
+        ..clear()
+        ..add(reorderNodeId);
+      _selectAllLevel = 0;
+      _selectionAnchorIndex = null;
+    }
+
     // 撤销后当前主题节点可能已不存在，回退到显示全部节点的视图
     if (_focusNodeId != null && _findNode(_focusNodeId!) == null) {
       _focusNodeId = null;
@@ -3041,7 +3055,7 @@ class OutlineEditorState extends State<OutlineEditor>
       );
     } else {
       // 同步恢复焦点和选区，不依赖 post-frame，避免多次撤销/重做时回调交叉
-      _restoreFocusFromSnapshot(snapshot, selectTopicOnly: selectTopicOnly);
+      _restoreFocusFromSnapshot(snapshot, selectTopicOnly: selectTopicOnly, focusOverrideNodeId: reorderNodeId);
     }
     // 撤销可能移除正在编辑的表格等控件，焦点丢失时交还编辑器保证快捷键可用
     _restoreEditorFocusIfIdle();
@@ -3123,10 +3137,14 @@ class OutlineEditorState extends State<OutlineEditor>
   ///
   /// 同步执行焦点请求和选区设置，确保撤销/重做后光标位置正确。
   /// 同时注册一个 post-frame 回调作为兜底，防止 TextField 内部行为覆盖选区。
-  void _restoreFocusFromSnapshot(OutlineTreeSnapshot snapshot, {bool selectTopicOnly = false}) {
+  void _restoreFocusFromSnapshot(
+    OutlineTreeSnapshot snapshot, {
+    bool selectTopicOnly = false,
+    String? focusOverrideNodeId,
+  }) {
     // 移动端不主动唤起输入法，仅在桌面端恢复焦点，移动端只恢复选区
     final bool canRequestFocus = !PlatformCapabilities.isMobile;
-    final focusedId = snapshot.focusedNodeId;
+    final focusedId = focusOverrideNodeId ?? snapshot.focusedNodeId;
     if (focusedId == null) {
       // 无焦点记录时，若有节点选区则激活编辑器焦点
       if (_selectedNodeIds.isNotEmpty && canRequestFocus) {
@@ -3178,7 +3196,9 @@ class OutlineEditorState extends State<OutlineEditor>
     }
 
     // 同步设置选区（清除 composing 状态防止输入法残留）
-    final selection = snapshot.focusedSelection;
+    final selection = focusOverrideNodeId != null
+        ? TextSelection.collapsed(offset: controller.text.length)
+        : snapshot.focusedSelection;
     if (selection != null && selection.isValid) {
       controller.value = controller.value.copyWith(selection: selection, composing: TextRange.empty);
     } else {
@@ -4731,6 +4751,8 @@ class OutlineEditorState extends State<OutlineEditor>
     // 预加载抓取光标，加载完成后拖拽期间的鼠标样式自动切换
     unawaited(DragCursor.load());
 
+    // 起拖时先捕获撤销前快照，避免松手时深拷贝阻塞落位
+    _undoManager.beginBatch();
     _reorderPointerPosition.value = globalPosition;
     setState(() {
       _reorderNodeId = nodeId;
@@ -4915,7 +4937,7 @@ class OutlineEditorState extends State<OutlineEditor>
     }
   }
 
-  /// 圆点拖拽结束：存在有效落点时把节点移动到落点位置
+  /// 圆点拖拽结束：同步落位，保存与索引通知延后到帧后
   void _onDotDragEnd() {
     _stopEdgeAutoScroll();
     final draggedNodeId = _reorderNodeId;
@@ -4924,6 +4946,7 @@ class OutlineEditorState extends State<OutlineEditor>
     if (draggedNodeId == null) return;
 
     if (target == null) {
+      _undoManager.cancelBatch();
       setState(() {
         _reorderNodeId = null;
         _reorderTarget = null;
@@ -4931,14 +4954,18 @@ class OutlineEditorState extends State<OutlineEditor>
       return;
     }
 
-    // 拖拽排序属于结构变更，记录为一步可撤销操作
-    _undoManager.beginBatch();
     _applyReorder(draggedNodeId, target);
+    _undoManager.endBatch(description: '拖拽排序节点', highlightNodeId: draggedNodeId);
     setState(() {
       _reorderNodeId = null;
       _reorderTarget = null;
     });
-    _endBatchAndNotify(description: '拖拽排序节点');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _notifyContentChanged();
+      _saveViewState();
+      _syncKeywordsToService();
+    });
   }
 
   /// 圆点拖拽取消：清理拖拽状态，不改变节点结构
@@ -4946,24 +4973,10 @@ class OutlineEditorState extends State<OutlineEditor>
     _stopEdgeAutoScroll();
     _reorderPointerPosition.value = null;
     if (_reorderNodeId == null && _reorderTarget == null) return;
+    _undoManager.cancelBatch();
     setState(() {
       _reorderNodeId = null;
       _reorderTarget = null;
-    });
-  }
-
-  /// 指针层兜底：延迟检查并处理未被手势识别器结束的圆点拖拽
-  ///
-  /// 收到抬手时按最后一次落点完成排序，其余情况取消拖拽。
-  void _scheduleDotDragPointerCleanup({bool completeDrag = false}) {
-    if (_reorderNodeId == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _reorderNodeId == null) return;
-      if (completeDrag) {
-        _onDotDragEnd();
-      } else {
-        _onDotDragCancel();
-      }
     });
   }
 
@@ -9662,12 +9675,12 @@ class OutlineEditorState extends State<OutlineEditor>
                     onPointerUp: enableEditorSelection
                         ? (event) {
                             _onPointerUp(event);
-                            _scheduleDotDragPointerCleanup(completeDrag: true);
+                            _onDotDragEnd();
                           }
                         // 批量选择模式下抬起指针结束竖条滑选
                         : (event) {
                             if (_isBatchSelectionMode) _onBatchPointerUp(event);
-                            _scheduleDotDragPointerCleanup(completeDrag: true);
+                            _onDotDragEnd();
                           },
                     // 批量选择模式下按住竖条滑动时按指针位置更新选区，
                     // 指针越出视口上下边缘时持续滚动视口
@@ -9677,15 +9690,17 @@ class OutlineEditorState extends State<OutlineEditor>
                       if (_reorderNodeId != null) _onDotDragMove(event.position);
                       // 鼠标在窗口外松开后回到编辑器时没有抬手事件，按无按键状态兜底
                       if (!PlatformCapabilities.isMobile && event.buttons == 0) {
-                        _scheduleDotDragPointerCleanup();
+                        _onDotDragCancel();
                       }
                     },
                     onPointerHover: enableEditorSelection
-                        ? (_) => _scheduleDotDragPointerCleanup()
+                        ? (_) {
+                            if (_reorderNodeId != null) _onDotDragCancel();
+                          }
                         : null,
                     onPointerCancel: (event) {
                       if (_isBatchSelectionMode) _onBatchPointerUp(event);
-                      _scheduleDotDragPointerCleanup();
+                      _onDotDragCancel();
                     },
                     child: RawGestureDetector(
                       behavior: HitTestBehavior.translucent,
