@@ -10111,12 +10111,16 @@ class OutlineEditorState extends State<OutlineEditor>
 
     final List<Widget> slivers;
     if (isPaperMode) {
+      // 纸张底部留白：避让快捷键提示，提示关闭时仍保留间距以显露纸张底边与投影
+      final double paperBottomGap = bottomHintHeight > GlobalConstants.paperTopMargin
+          ? bottomHintHeight
+          : GlobalConstants.paperTopMargin;
       // 纸张模式：纸张按 A4 宽度相对整个窗口居中，水平/上下边距作为纸张内边距；
-      // 滚动容器只保留查找替换浮窗的顶边距、纸张顶边距（防止顶部阴影被遮挡）与底部快捷键提示高度；
-      // 内容不足 A4 高度时在其后补足空白，使纸张始终保持 A4 尺寸
+      // 滚动容器只保留查找替换浮窗的顶边距、纸张顶边距（防止顶部阴影被遮挡）与底部留白；
+      // 内容不足时补足视口剩余高度，使纸张铺满可视区域
       slivers = [
         SliverPadding(
-          padding: EdgeInsets.only(top: widget.extraTopPadding + 10.0, bottom: bottomHintHeight),
+          padding: EdgeInsets.only(top: widget.extraTopPadding + 10.0, bottom: paperBottomGap),
           sliver: SliverPadding(
             // 居中内缩量上叠加相对窗口的平移量，纸张宽度不变，故左增右减
             padding: EdgeInsets.only(
