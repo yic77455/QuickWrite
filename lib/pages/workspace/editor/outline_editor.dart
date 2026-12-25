@@ -277,8 +277,8 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 缓存窗口最小化状态，用于检测从最小化恢复的情况
   bool _wasMinimized = false;
 
-  /// 待补偿的额外顶边距变化量
-  double? _pendingExtraPaddingDelta;
+  /// 顶边距变化前记录的滚动偏移，供 Layout 阶段恢复视口位置
+  double? _pendingExtraPaddingTarget;
 
   /// 上一次布局时的编辑区宽度，用于识别宽度变化引起的节点重排
   double? _layoutWidth;
@@ -703,11 +703,14 @@ class OutlineEditorState extends State<OutlineEditor>
         imageFileNames: _flattenAll().map((node) => node.imageFileName).toList(),
       );
     }
-    // 查找替换栏显示/隐藏导致额外顶边距变化时，记录变化量供 Layout 阶段补偿滚动偏移
+    // 查找替换栏显示/隐藏导致额外顶边距变化时，在布局前记下目标滚动偏移
     if (widget.extraTopPadding != oldWidget.extraTopPadding) {
       final delta = widget.extraTopPadding - oldWidget.extraTopPadding;
       if (delta != 0) {
-        _pendingExtraPaddingDelta = delta;
+        // 视口触底关闭时最大滚动范围会收缩，必须基于变化前的偏移计算
+        _pendingExtraPaddingTarget = _scrollController.hasClients
+            ? _scrollController.position.pixels + delta
+            : null;
       }
     }
   }
@@ -718,14 +721,14 @@ class OutlineEditorState extends State<OutlineEditor>
   /// [ScrollPosition.correctPixels] 修正位置，避免闪烁。此方法在每次 Viewport 布局时被调用。
   void _onApplyContentDimensions(ScrollPosition position, double minExt, double maxExt) {
     // 补偿额外顶边距变化导致的滚动偏移，保持视口内内容位置不变
-    if (_pendingExtraPaddingDelta != null) {
-      final targetOffset = (position.pixels + _pendingExtraPaddingDelta!).clamp(minExt, maxExt);
+    if (_pendingExtraPaddingTarget != null) {
+      final targetOffset = _pendingExtraPaddingTarget!.clamp(minExt, maxExt);
       if ((position.pixels - targetOffset).abs() > 0.5) {
         position.correctPixels(targetOffset);
         // 同步更新滚动保护的目标偏移量，避免保护器将滚动位置拉回补偿前的值导致视口内容闪烁（关闭查找替换时光标不在视口内时尤为明显）
         _scrollGuard.retarget();
       }
-      _pendingExtraPaddingDelta = null;
+      _pendingExtraPaddingTarget = null;
     }
   }
 

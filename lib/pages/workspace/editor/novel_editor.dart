@@ -274,8 +274,8 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   /// 上一次向外通知的选区委
   TextSelection? _lastSelection;
 
-  /// 用于记录需要在 Layout 阶段补偿的额外顶边距变化量
-  double? _pendingExtraPaddingDelta;
+  /// 顶边距变化前记录的滚动偏移，供 Layout 阶段恢复视口位置
+  double? _pendingExtraPaddingTarget;
 
   /// 上一次布局时的编辑区宽度，用于识别宽度变化引起的正文重排
   double? _layoutWidth;
@@ -385,7 +385,11 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _scrollController = SyncScrollController(onApplyContentDimensions: _onApplyContentDimensions);
+    _scrollController = SyncScrollController(
+      onApplyContentDimensions: _onApplyContentDimensions,
+      // 查找替换栏显隐时需在同帧内按补偿后的偏移重排，避免触底时先跳一帧
+      relayoutOnContentCorrection: true,
+    );
     _codeScrollController = CodeScrollController(verticalScroller: _scrollController);
     _scrollGuard = EditorScrollGuard(_scrollController);
     _indentPolicy = ReEditorIndentPolicy(controller: widget.controller);
@@ -549,11 +553,14 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
       });
     }
 
-    // 当额外顶边距变化时（如查找替换栏显示/隐藏），在 Layout 阶段补偿滚动偏移量防止内容跳动
+    // 当额外顶边距变化时（如查找替换栏显示/隐藏），在布局前记下目标滚动偏移
     if (widget.extraTopPadding != oldWidget.extraTopPadding) {
       final double delta = widget.extraTopPadding - oldWidget.extraTopPadding;
       if (delta != 0) {
-        _pendingExtraPaddingDelta = delta;
+        // 视口触底关闭时最大滚动范围会收缩，必须基于变化前的偏移计算，避免重复补偿
+        _pendingExtraPaddingTarget = _scrollController.hasClients
+            ? _scrollController.position.pixels + delta
+            : null;
       }
     }
 
@@ -1211,13 +1218,15 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   /// 三是内容载入后把视口定位到光标所在行，四是宽度变化重排后还原光标行的视口位置。
   void _onApplyContentDimensions(ScrollPosition position, double minExt, double maxExt) {
     bool corrected = false;
-    if (_pendingExtraPaddingDelta != null) {
-      final double targetOffset = (position.pixels + _pendingExtraPaddingDelta!).clamp(minExt, maxExt);
+    if (_pendingExtraPaddingTarget != null) {
+      final double targetOffset = _pendingExtraPaddingTarget!.clamp(minExt, maxExt);
       if ((position.pixels - targetOffset).abs() > 0.5) {
         position.correctPixels(targetOffset);
+        // 同步滚动保护目标，避免关闭查找替换时保护器把位置拉回补偿前的值
+        _scrollGuard.retarget();
         corrected = true;
       }
-      _pendingExtraPaddingDelta = null;
+      _pendingExtraPaddingTarget = null;
     }
     if (_pendingBottomAlignment) {
       _pendingBottomAlignment = false;
@@ -1856,8 +1865,8 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     final double scrollTopPadding = widget.extraTopPadding + paperGap;
     // 标题区域占用的高度（纸张内标题及其顶部间距）
     final double titleAreaHeight = showTitle ? _resolveTitleAreaHeight(settings) : 0.0;
-    // 视口扣除滚动容器上下留白后可供纸张使用的高度
-    final double viewportFillHeight = constraints.maxHeight - scrollTopPadding - paperGap;
+    // 视口扣除纸张留白后的高度：不扣除浮窗顶边距，使顶边距变化等量作用于可滚动范围
+    final double viewportFillHeight = constraints.maxHeight - paperGap;
     // 编辑器最小高度：撑满视口中除去标题后的剩余区域，
     // 使空文档或短章节下方的空白区仍属于编辑区（可命中并显示文本光标），不会露出母容器背景
     final double editorMinHeight = math.max(0.0, viewportFillHeight - titleAreaHeight);

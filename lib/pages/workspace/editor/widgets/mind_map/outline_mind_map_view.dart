@@ -1282,12 +1282,8 @@ class _OutlineMindMapViewState extends State<OutlineMindMapView>
     }
 
     return MouseRegion(
-      // 平移与拖动期间指针滑到节点上，仍保持抓取光标
-      cursor: _isPanning || _drag != null
-          ? _dragCursor
-          : widget.delegate.readOnly
-          ? SystemMouseCursors.basic
-          : SystemMouseCursors.click,
+      // 仅平移与拖动期间显示抓取光标，悬停保持默认指针
+      cursor: _isPanning || _drag != null ? _dragCursor : SystemMouseCursors.basic,
       // 悬停时浮出折叠按钮；标题节点与拖动期间不参与
       onEnter: _drag != null || item.isTitle ? null : (_) => _setHoveredNode(item.id),
       onExit: _drag != null || item.isTitle ? null : (_) => _setHoveredNode(null),

@@ -60,6 +60,9 @@ class FindReplaceBar extends StatefulWidget {
   /// 替换输入框初始文本
   final String initialReplaceText;
 
+  /// 聚焦请求计数，变化时重新聚焦查找输入框
+  final int focusRequest;
+
   /// 查找替换栏
   ///
   /// 浮动在编辑器左上角的查找替换面板，支持查找导航、替换、大小写敏感、正则匹配等功能
@@ -81,6 +84,7 @@ class FindReplaceBar extends StatefulWidget {
     this.canReplace = true,
     this.initialFindText = '',
     this.initialReplaceText = '',
+    this.focusRequest = 0,
   });
 
   @override
@@ -140,17 +144,19 @@ class FindReplaceBarState extends State<FindReplaceBar> {
 
     // 自动聚焦查找输入框
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _findFocusNode.requestFocus();
-        // 选中所有文本，方便用户直接输入替换
-        _findController.selection = TextSelection(baseOffset: 0, extentOffset: _findController.text.length);
-      }
+      if (mounted) requestFindFocus();
     });
   }
 
   @override
   void didUpdateWidget(FindReplaceBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 再次按下查找快捷键时聚焦查找输入框
+    if (widget.focusRequest != oldWidget.focusRequest) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) requestFindFocus();
+      });
+    }
     // 同步外部状态变化（如 Ctrl+H 展开替换区域）
     if (widget.showReplace != oldWidget.showReplace) {
       _showReplace = widget.showReplace;
@@ -180,10 +186,10 @@ class FindReplaceBarState extends State<FindReplaceBar> {
   /// 获取当前替换文本
   String get replaceText => _replaceController.text;
 
-  /// 请求聚焦查找输入框
+  /// 请求聚焦查找输入框并全选现有文本
   void requestFindFocus() {
     _findFocusNode.requestFocus();
-    _findController.selection = TextSelection.collapsed(offset: _findController.text.length);
+    _findController.selection = TextSelection(baseOffset: 0, extentOffset: _findController.text.length);
   }
 
   /// 设置查找文本（外部调用，如选中文字后打开查找替换）
@@ -244,6 +250,9 @@ class FindReplaceBarState extends State<FindReplaceBar> {
             const SingleActivator(LogicalKeyboardKey.escape): () {
               widget.onClose?.call();
             },
+            // Ctrl/Cmd+F：再次按下快捷键时聚焦并全选查找输入框
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): requestFindFocus,
+            const SingleActivator(LogicalKeyboardKey.keyF, meta: true): requestFindFocus,
             // Ctrl+H：切换替换区域展开/收起
             const SingleActivator(LogicalKeyboardKey.keyH, control: true): () {
               _toggleReplace();

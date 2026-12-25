@@ -523,6 +523,7 @@ class _EditorContainerState extends State<EditorContainer> {
                     key: const ValueKey('find_replace_bar'),
                     initialFindText: workspaceProvider.findText,
                     initialReplaceText: workspaceProvider.replaceText,
+                    focusRequest: workspaceProvider.findReplaceFocusRequest,
                     caseSensitive: workspaceProvider.findCaseSensitive,
                     showReplace: canReplace && workspaceProvider.showReplace,
                     canReplace: canReplace,

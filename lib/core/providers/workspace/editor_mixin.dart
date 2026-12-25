@@ -27,6 +27,9 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   /// 是否显示替换区域
   bool _showReplace = false;
 
+  /// 查找输入框聚焦请求计数，递增时通知浮窗聚焦
+  int _findReplaceFocusRequest = 0;
+
   /// 匹配结果列表（存储每个匹配的起始和结束偏移量）
   final List<TextSelection> _findMatches = [];
 
@@ -264,6 +267,7 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   String get replaceText => _replaceText;
   bool get findCaseSensitive => _findCaseSensitive;
   bool get showReplace => _showReplace;
+  int get findReplaceFocusRequest => _findReplaceFocusRequest;
   List<TextSelection> get findMatches => List.unmodifiable(_findMatches);
   int get currentMatchIndex => _currentMatchIndex;
   String get globalSearchQuery => _globalSearchQuery;
@@ -375,8 +379,17 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
     // 没有打开的标签页时，不打开查找面板
     if (!hasOpenedTabs) return;
 
+    // 浮窗已可见时再次触发快捷键：聚焦查找输入框，不重复搜索也不改动视口
+    if (_isFindReplaceVisible) {
+      if (showReplace) _showReplace = true;
+      _findReplaceFocusRequest++;
+      notifyListeners();
+      return;
+    }
+
     _isFindReplaceVisible = true;
     _showReplace = showReplace;
+    _findReplaceFocusRequest++;
 
     final target = _currentFindReplaceTarget;
 
