@@ -5,7 +5,6 @@ import android.graphics.Matrix
 import android.util.Log
 import android.view.View
 import android.view.inputmethod.CursorAnchorInfo
-import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
@@ -54,18 +53,11 @@ class ImeCursorAnchorFixer(private val activity: FlutterActivity) {
         }
     }
 
-    /** 输入连接建立后包装一次，让输入法请求光标更新时也能带上坐标 */
-    private fun ensureWrappedAdaptor(plugin: TextInputPlugin): InputConnectionAdaptor? {
+    /** 只读获取当前输入连接，不替换引擎字段以免改变其类型分发 */
+    private fun readInputConnectionAdaptor(plugin: TextInputPlugin): InputConnectionAdaptor? {
         val field = TextInputPlugin::class.java.getDeclaredField("lastInputConnection")
         field.isAccessible = true
-        return when (val connection = field.get(plugin)) {
-            is CursorConnectionWrapper -> connection.targetAdaptor
-            is InputConnectionAdaptor -> {
-                field.set(plugin, CursorConnectionWrapper(connection, this))
-                connection
-            }
-            else -> null
-        }
+        return field.get(plugin) as? InputConnectionAdaptor
     }
 
     private fun resolveView(): View? {
@@ -111,9 +103,9 @@ class ImeCursorAnchorFixer(private val activity: FlutterActivity) {
             return
         } ?: return
         val adaptor = try {
-            ensureWrappedAdaptor(plugin)
+            readInputConnectionAdaptor(plugin)
         } catch (e: Exception) {
-            Log.w(TAG, "wrap input connection failed: ${e.message}")
+            Log.w(TAG, "read input connection failed: ${e.message}")
             return
         } ?: return
 
@@ -167,18 +159,6 @@ class ImeCursorAnchorFixer(private val activity: FlutterActivity) {
             imm.updateCursorAnchorInfo(view, builder.build())
         } catch (e: Exception) {
             Log.w(TAG, "update CursorAnchorInfo failed: ${e.message}")
-        }
-    }
-
-    private class CursorConnectionWrapper(
-        val targetAdaptor: InputConnectionAdaptor,
-        private val owner: ImeCursorAnchorFixer,
-    ) : InputConnectionWrapper(targetAdaptor, true) {
-        override fun requestCursorUpdates(cursorUpdateMode: Int): Boolean {
-            val handled = super.requestCursorUpdates(cursorUpdateMode)
-            // 引擎发出的是不含坐标的锚点，随后用带坐标的版本覆盖
-            handler?.post { owner.sendAnchorInfo() } ?: owner.sendAnchorInfo()
-            return handled
         }
     }
 

@@ -439,14 +439,16 @@ mixin EditorMixin on WorkspaceStateBase, BookDataMixin {
   }
 
   /// 关闭查找替换栏
-  void closeFindReplace() {
+  ///
+  /// [restoreFocus] 为 false 时不把焦点还给编辑器，避免移动端重新唤起软键盘
+  void closeFindReplace({bool restoreFocus = true}) {
     _isFindReplaceVisible = false;
     _findRefreshTimer?.cancel();
     _clearFindMatches();
     _findAnchorOffset = null;
     _collapseFindSelection();
     // 关闭后将焦点归还给编辑器
-    requestEditorFocus();
+    if (restoreFocus) requestEditorFocus();
     notifyListeners();
   }
 

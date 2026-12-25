@@ -52,9 +52,6 @@ class _CodeEditable extends StatefulWidget {
   final LayerLink endHandleLayerLink;
   final LayerLink toolbarLayerLink;
   final _SelectionOverlayController selectionOverlayController;
-
-  /// 失焦时是否保留选区与选择工具栏
-  final bool Function()? shouldKeepSelectionOnUnfocus;
   final ScrollController? viewportScroller;
   final double viewportContentOffset;
   final double viewportMinHeight;
@@ -107,7 +104,6 @@ class _CodeEditable extends StatefulWidget {
     required this.endHandleLayerLink,
     required this.toolbarLayerLink,
     required this.selectionOverlayController,
-    this.shouldKeepSelectionOnUnfocus,
     required this.viewportScroller,
     required this.viewportContentOffset,
     required this.viewportMinHeight,
@@ -233,12 +229,6 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
     return CodeEditorTapRegion(
       onTapOutside: (_) {
         widget.focusNode.unfocus();
-        // 移动端点按编辑器外部时收起选区与选择工具栏
-        if (kIsAndroid || kIsIOS) {
-          widget.controller.cancelSelection();
-          widget.selectionOverlayController.hideHandle();
-          widget.selectionOverlayController.hideToolbar();
-        }
       },
       child: NotificationListener(
         onNotification: (notification) {
@@ -376,14 +366,11 @@ class _CodeEditableState extends State<_CodeEditable> with AutomaticKeepAliveCli
     _updateAutoCompleteState(false);
     updateKeepAlive();
     if (!widget.focusNode.hasFocus) {
-      final bool keepSelection = widget.shouldKeepSelectionOnUnfocus?.call() ?? false;
-      if (!keepSelection) {
-        if (kIsAndroid || kIsIOS) {
-          widget.controller.cancelSelection();
-        }
-        widget.selectionOverlayController.hideHandle();
-        widget.selectionOverlayController.hideToolbar();
+      if (kIsAndroid || kIsIOS) {
+        widget.controller.cancelSelection();
       }
+      widget.selectionOverlayController.hideHandle();
+      widget.selectionOverlayController.hideToolbar();
     }
   }
 

@@ -1227,8 +1227,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
 
   /// 处理移动端系统返回键
   ///
-  /// 抽屉打开时优先收起抽屉，与系统返回键的常规行为一致；
-  /// 否则走与顶部返回按钮相同的流程返回书架（含未保存内容的确认）
+  /// 依次优先收起抽屉、关闭查找替换栏、取消普通输入框焦点，
+  /// 都不存在时走与顶部返回按钮相同的流程返回书架（含未保存内容的确认）
   void _handleMobileBack() {
     final scaffoldState = _mobileScaffoldKey.currentState;
     if (scaffoldState != null) {
@@ -1240,6 +1240,20 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
         scaffoldState.closeEndDrawer();
         return;
       }
+    }
+    final workspaceProvider = context.read<WorkspaceProvider>();
+    if (workspaceProvider.isFindReplaceVisible) {
+      workspaceProvider.closeFindReplace(restoreFocus: false);
+      FocusManager.instance.primaryFocus?.unfocus();
+      return;
+    }
+    final primaryFocus = FocusManager.instance.primaryFocus;
+    final focusContext = primaryFocus?.context;
+    if (primaryFocus != null &&
+        focusContext != null &&
+        focusContext.findAncestorWidgetOfExactType<TextField>() != null) {
+      primaryFocus.unfocus();
+      return;
     }
     _handleBackToShelf();
   }

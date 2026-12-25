@@ -361,9 +361,6 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
   /// 缓存软键盘高度，用于识别键盘新升起导致的视口压缩
   double _keyboardHeight = 0;
 
-  /// 本次失焦是否保留选区与选择工具栏
-  bool _preserveSelectionOnFocusLoss = false;
-
   /// 视口尺寸变化后合并重绘的延迟
   static const Duration _viewportRepaintDelay = Duration(milliseconds: 120);
 
@@ -583,16 +580,7 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     // 移动端软键盘升降会改变视口高度，度量变化当帧尚未完成布局，
     // 视口尺寸需等布局结束后才能取得，因此统一在帧末处理
     if (PlatformCapabilities.isMobile) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final bool keyboardWasVisible = _keyboardHeight > 0;
-        _revealSelectionWhenKeyboardShown();
-        // 键盘由弹出变收起时释放焦点，避免残留焦点拦截下一次系统返回键
-        if (keyboardWasVisible && _keyboardHeight <= 0) {
-          _releaseEditorFocusForKeyboardHide();
-          if (_titleFocusNode.hasFocus) _titleFocusNode.unfocus();
-        }
-      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _revealSelectionWhenKeyboardShown());
     }
   }
 
@@ -611,18 +599,6 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
     // 滚动前解除滚动保护，避免保护逻辑把位置拉回旧的滚动值导致定位无效
     _scrollGuard.unprotect();
     widget.controller.makeCursorCenterIfInvisible();
-  }
-
-  /// 键盘收起时释放编辑器焦点，已选中文本时保留选区与选择工具栏
-  void _releaseEditorFocusForKeyboardHide() {
-    if (!_focusNode.hasFocus) return;
-    final bool keepSelection = !widget.controller.selection.isCollapsed;
-    _preserveSelectionOnFocusLoss = keepSelection;
-    _focusNode.unfocus();
-    if (keepSelection) {
-      // 失焦通知在微任务中派发，待其处理完毕再复位标记
-      scheduleMicrotask(() => _preserveSelectionOnFocusLoss = false);
-    }
   }
 
   /// 合并同一轮视口尺寸变化，仅在尺寸稳定后重绘一次
@@ -2149,8 +2125,6 @@ class NovelEditorState extends State<NovelEditor> with WidgetsBindingObserver {
               // 移动端点按关键词时由本编辑器接管：弹出预览卡片，
               // 同时不把光标落到关键词、不唤起输入法
               onMobileTapIntercept: _interceptMobileKeywordTap,
-              // 键盘收起触发的失焦保留选区与选择工具栏
-              shouldKeepSelectionOnUnfocus: () => _preserveSelectionOnFocusLoss,
               chunkAnalyzer: const NonCodeChunkAnalyzer(),
               padding: padding,
               margin: EdgeInsets.zero,

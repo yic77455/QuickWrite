@@ -556,6 +556,7 @@ class _MobileSelectionOverlayController implements _SelectionOverlayController {
   final LayerLink startHandleLayerLink;
   final LayerLink endHandleLayerLink;
   final ValueNotifier<bool> toolbarVisibility;
+  final FocusNode focusNode;
   final OnToolbarShow onShowToolbar;
   final VoidCallback onHideToolbar;
 
@@ -595,8 +596,9 @@ class _MobileSelectionOverlayController implements _SelectionOverlayController {
     required this.editorKey,
     required this.startHandleLayerLink,
     required this.endHandleLayerLink,
-    required this.toolbarVisibility,
-    required this.onShowToolbar,
+      required this.toolbarVisibility,
+      required this.focusNode,
+      required this.onShowToolbar,
     required this.onHideToolbar,
   }) {
     _context = context;
@@ -709,6 +711,9 @@ class _MobileSelectionOverlayController implements _SelectionOverlayController {
 
   void _updateTextSelectionHandle() {
     if (!_handlesVisible) {
+      return;
+    }
+    if (!focusNode.hasFocus) {
       return;
     }
     showHandle(_context);
