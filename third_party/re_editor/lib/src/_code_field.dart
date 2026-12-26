@@ -1298,10 +1298,11 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
       return null;
     }
     final double dx = preferredDx ?? offset.dx;
-    if (offset.dy > 0) {
+    final int lineIndex = paragraph.lineIndexAt(offset.dy);
+    if (lineIndex > 0) {
       return CodeLinePosition.from(
         index: position.index,
-        position: paragraph.getPosition(Offset(dx, offset.dy - paragraph.preferredLineHeight))
+        position: paragraph.getPosition(Offset(dx, paragraph.lineCenterY(lineIndex - 1)))
       );
     }
     // The up position is not in this code line
@@ -1315,7 +1316,7 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
     }
     return CodeLinePosition.from(
       index: position.index - 1,
-      position: upParagraph.getPosition(Offset(dx, upParagraph.height - upParagraph.preferredLineHeight))
+      position: upParagraph.getPosition(Offset(dx, upParagraph.lineCenterY(upParagraph.lineCount - 1)))
     );
   }
 
@@ -1338,10 +1339,11 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
       return null;
     }
     final double dx = preferredDx ?? offset.dx;
-    if (offset.dy < paragraph.height - paragraph.preferredLineHeight) {
+    final int lineIndex = paragraph.lineIndexAt(offset.dy);
+    if (lineIndex < paragraph.lineCount - 1) {
       return CodeLinePosition.from(
         index: position.index,
-        position: paragraph.getPosition(Offset(dx, offset.dy + paragraph.preferredLineHeight))
+        position: paragraph.getPosition(Offset(dx, paragraph.lineCenterY(lineIndex + 1)))
       );
     }
     // The up position is not in this code line
@@ -1355,7 +1357,7 @@ class _CodeFieldRender extends RenderBox implements MouseTrackerAnnotation {
     }
     return CodeLinePosition.from(
       index: position.index + 1,
-      position: downParagraph.getPosition(Offset(dx, 0))
+      position: downParagraph.getPosition(Offset(dx, downParagraph.lineCenterY(0)))
     );
   }
 

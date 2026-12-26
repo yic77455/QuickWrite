@@ -20,6 +20,8 @@ class _ParagraphImpl extends IParagraph {
   // For performance, do not init here
   Map<TextPosition, Offset?>? _offsets;
 
+  List<ui.LineMetrics>? _lineMetrics;
+
   _ParagraphImpl({
     required this.text,
     required this.span,
@@ -28,7 +30,7 @@ class _ParagraphImpl extends IParagraph {
     required double preferredLineHeight,
   }) : _trucated = trucated,
     _preferredLineHeight = preferredLineHeight,
-    _lineCount = (paragraph.height / preferredLineHeight).ceil();
+    _lineCount = max(1, paragraph.numberOfLines);
 
   int get runeLength => text.runes.length;
 
@@ -185,6 +187,39 @@ class _ParagraphImpl extends IParagraph {
     }
     (_offsets ??= {})[position] = offset;
     return offset;
+  }
+
+  List<ui.LineMetrics> get _lines => _lineMetrics ??= paragraph.computeLineMetrics();
+
+  @override
+  int lineIndexAt(double dy) {
+    final List<ui.LineMetrics> lines = _lines;
+    // 微小容差避免落在行边界时受浮点误差影响
+    for (int i = lines.length - 1; i >= 0; i--) {
+      if (dy >= lineTopY(i) - 1e-2) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  @override
+  double lineTopY(int lineIndex) {
+    final List<ui.LineMetrics> lines = _lines;
+    if (lineIndex < 0 || lineIndex >= lines.length) {
+      return lineIndex * preferredLineHeight;
+    }
+    return lines[lineIndex].baseline - lines[lineIndex].ascent;
+  }
+
+  @override
+  double lineCenterY(int lineIndex) {
+    final List<ui.LineMetrics> lines = _lines;
+    if (lineIndex < 0 || lineIndex >= lines.length) {
+      return (lineIndex + 0.5) * preferredLineHeight;
+    }
+    final ui.LineMetrics line = lines[lineIndex];
+    return line.baseline - line.ascent + line.height / 2;
   }
 
   @override
@@ -414,7 +449,7 @@ class _FirstLineIndentParagraph extends IParagraph {
   @override
   TextPosition getPosition(Offset offset) {
     final _ParagraphImpl? rest = _rest;
-    if (rest == null || offset.dy < _firstLineHeight) {
+    if (rest == null || lineIndexAt(offset.dy) == 0) {
       return _first.getPosition(Offset(offset.dx - _indent, offset.dy));
     }
     // 后续行段落的偏移以首行结束处为起点，需换算回整行偏移
@@ -458,6 +493,37 @@ class _FirstLineIndentParagraph extends IParagraph {
   }
 
   @override
+  int lineIndexAt(double dy) {
+    final _ParagraphImpl? rest = _rest;
+    if (rest == null) {
+      return 0;
+    }
+    // 后续首行的行顶即首行与后续行的分界
+    if (dy < _firstLineHeight + rest.lineTopY(0) - 1e-2) {
+      return 0;
+    }
+    return 1 + rest.lineIndexAt(dy - _firstLineHeight);
+  }
+
+  @override
+  double lineTopY(int lineIndex) {
+    final _ParagraphImpl? rest = _rest;
+    if (rest == null || lineIndex <= 0) {
+      return _first.lineTopY(0);
+    }
+    return _firstLineHeight + rest.lineTopY(lineIndex - 1);
+  }
+
+  @override
+  double lineCenterY(int lineIndex) {
+    final _ParagraphImpl? rest = _rest;
+    if (rest == null || lineIndex <= 0) {
+      return _first.lineCenterY(0);
+    }
+    return _firstLineHeight + rest.lineCenterY(lineIndex - 1);
+  }
+
+  @override
   List<Rect> getRangeRects(TextRange range) {
     if (_text.isEmpty) {
       final Offset? origin = _first.getOffset(const TextPosition(offset: 0));
@@ -491,7 +557,7 @@ class _FirstLineIndentParagraph extends IParagraph {
   @override
   TextRange getWord(Offset offset) {
     final _ParagraphImpl? rest = _rest;
-    if (rest == null || offset.dy < _firstLineHeight) {
+    if (rest == null || lineIndexAt(offset.dy) == 0) {
       return _first.getWord(Offset(offset.dx - _indent, offset.dy));
     }
     final TextRange range = rest.getWord(Offset(offset.dx, offset.dy - _firstLineHeight));

@@ -23,6 +23,15 @@ abstract class IParagraph {
 
   Offset? getOffset(TextPosition position);
 
+  /// 纵向坐标所在视觉行的索引
+  int lineIndexAt(double dy);
+
+  /// 指定视觉行顶部的纵向坐标
+  double lineTopY(int lineIndex);
+
+  /// 指定视觉行中线的纵向坐标
+  double lineCenterY(int lineIndex);
+
   List<Rect> getRangeRects(TextRange range);
 
 }
