@@ -566,12 +566,6 @@ class _CodeParagraphProvider {
     _paragraphStyle = style.getParagraphStyle(
       textAlign: TextAlign.left,
       textDirection: TextDirection.ltr,
-      strutStyle: StrutStyle(
-        fontSize: style.fontSize,
-        fontFamily: style.fontFamily,
-        height: style.height,
-        forceStrutHeight: true,
-      )
     );
     _style = uiStyle;
     final TextPainter painter = TextPainter(
