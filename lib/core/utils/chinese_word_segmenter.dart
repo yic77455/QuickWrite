@@ -36,7 +36,12 @@ class ChineseWordSegmenter {
 
   Future<void> _load() async {
     final String data = await rootBundle.loadString(_assetPath);
-    _words = data.split('\n').where((String e) => e.isNotEmpty).toSet();
+    // 词库为 CRLF 换行，按行拆分并去掉行尾回车
+    _words = data
+        .split('\n')
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty)
+        .toSet();
   }
 
   /// 解析 [text] 中覆盖 [offset] 位置的词汇范围
