@@ -85,6 +85,32 @@ Widget _wrapWithWindowShortcuts(BuildContext context, Widget child) {
   );
 }
 
+/// 桌面端禁用方向键的焦点遍历，保留 Tab 键切换
+class _NoArrowFocusTraversalPolicy extends FocusTraversalPolicy {
+  @override
+  Iterable<FocusNode> sortDescendants(
+    Iterable<FocusNode> descendants,
+    FocusNode currentNode,
+  ) => ReadingOrderTraversalPolicy.sort(descendants);
+
+  @override
+  FocusNode? findFirstFocusInDirection(
+    FocusNode currentNode,
+    TraversalDirection direction,
+  ) => null;
+
+  @override
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) => false;
+}
+
+Widget _wrapWithDesktopFocusTraversal(BuildContext context, Widget child) {
+  if (!PlatformCapabilities.isDesktop) return child;
+  return FocusTraversalGroup(
+    policy: _NoArrowFocusTraversalPolicy(),
+    child: child,
+  );
+}
+
 /// 主应用（书架页面）
 class MyWriterApp extends StatelessWidget {
   const MyWriterApp({super.key});
@@ -146,11 +172,14 @@ class MyWriterApp extends StatelessWidget {
             debugShowCheckedModeBanner: false,
             routerConfig: appRouter,
             // 应用界面字号缩放：包裹整个界面，使界面文字按设定倍数显示
-            builder: (context, child) => _wrapWithWindowShortcuts(
+            builder: (context, child) => _wrapWithDesktopFocusTraversal(
               context,
-              _wrapWithLinuxWindowFrame(
+              _wrapWithWindowShortcuts(
                 context,
-                _wrapWithAppFontScale(context, child, themeProvider.appFontScale),
+                _wrapWithLinuxWindowFrame(
+                  context,
+                  _wrapWithAppFontScale(context, child, themeProvider.appFontScale),
+                ),
               ),
             ),
           );
@@ -284,11 +313,14 @@ class _WorkspaceAppState extends State<WorkspaceApp> {
             debugShowCheckedModeBanner: false,
             home: WorkspacePage(bookId: widget.bookId, mainWindowId: widget.mainWindowId),
             // 应用界面字号缩放：包裹整个界面，使界面文字按设定倍数显示
-            builder: (context, child) => _wrapWithWindowShortcuts(
+            builder: (context, child) => _wrapWithDesktopFocusTraversal(
               context,
-              _wrapWithLinuxWindowFrame(
+              _wrapWithWindowShortcuts(
                 context,
-                _wrapWithAppFontScale(context, child, themeProvider.appFontScale),
+                _wrapWithLinuxWindowFrame(
+                  context,
+                  _wrapWithAppFontScale(context, child, themeProvider.appFontScale),
+                ),
               ),
             ),
           );

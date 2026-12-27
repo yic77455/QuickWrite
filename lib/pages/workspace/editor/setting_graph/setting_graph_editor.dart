@@ -667,6 +667,16 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     _flushCardContentDirty();
   }
 
+  /// Ctrl/Cmd 拖动时复制原位副本，交还副本 ID 供画布继续拖动
+  Set<String> _duplicateNodesForDrag(Set<String> ids) {
+    final Set<String> copies = _controller.clipboard.copyNodes(ids);
+    if (copies.isEmpty) return copies;
+    _trackedImageFileNames.addAll(_referencedImageFileNames(_controller.graph));
+    unawaited(_refreshSourcePreviews());
+    _notifySelectionChanged();
+    return copies;
+  }
+
   void _flushCardContentDirty() {
     if (!_cardContentDirty) return;
     _cardContentDirty = false;
@@ -1179,6 +1189,57 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     return Size(math.max(right - left, 1), math.max(bottom - top, 1));
   }
 
+  /// 在编组范围内寻找不与现有成员重叠的落点，优先使用右键位置
+  Offset _groupPlacement(NodeGroup group, Size size, {Offset? scenePosition}) {
+    final Rect? frame = _controller.layout.boundsOfGroup(group);
+    if (frame == null) return _nextPlacement(contentSize: size);
+
+    const double gap = 28;
+    final double left = frame.left + NodeGroup.padding.left;
+    final double top = frame.top + NodeGroup.padding.top;
+    final double right = frame.right - NodeGroup.padding.right;
+    final double bottom = frame.bottom - NodeGroup.padding.bottom;
+    final List<Rect> occupied = [
+      for (final String id in group.nodeIds)
+        if (_controller.graph.nodes[id] case final GraphNode node)
+          node.rect(_controller.layout.sizeOf(node)),
+    ];
+    bool overlaps(Offset position) {
+      final Rect rect = Rect.fromLTWH(
+        position.dx,
+        position.dy,
+        size.width,
+        size.height,
+      );
+      return occupied.any(rect.overlaps);
+    }
+
+    final List<Offset> candidates = <Offset>[];
+    if (scenePosition != null) {
+      candidates.add(
+        Offset(
+          math.max(scenePosition.dx - size.width / 2, left),
+          math.max(scenePosition.dy - size.height / 2, top),
+        ),
+      );
+    }
+    candidates.add(Offset(right + gap, top));
+    candidates.add(Offset(left, bottom + gap));
+    for (final Offset candidate in candidates) {
+      if (!overlaps(candidate)) return candidate;
+    }
+    for (int row = 0; row < 12; row++) {
+      for (int col = 0; col < 12; col++) {
+        final Offset candidate = Offset(
+          left + col * (size.width + gap),
+          top + row * (size.height + gap),
+        );
+        if (!overlaps(candidate)) return candidate;
+      }
+    }
+    return Offset(right + gap, top);
+  }
+
   void _addNode({
     required SettingGraphNodeType type,
     required String title,
@@ -1194,10 +1255,15 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     Offset? position,
     double? width,
     double? height,
+    String? groupId,
   }) {
+    final String id = _controller.nextId('node');
+    final bool grouped =
+        groupId != null && _controller.graph.groups.containsKey(groupId);
+    if (grouped) _controller.history.beginTransaction();
     _controller.addNode(
       createSettingGraphNode(
-        id: _controller.nextId('node'),
+        id: id,
         type: type,
         position:
             position ??
@@ -1223,10 +1289,14 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
         height: height,
       ),
     );
+    if (grouped) {
+      _controller.addNodeToGroup(id, groupId);
+      _controller.history.commitTransaction();
+    }
     unawaited(_refreshSourcePreviews());
   }
 
-  Future<void> _handleImport([Offset? position]) async {
+  Future<void> _handleImport([Offset? position, NodeGroup? group]) async {
     final WorkspaceProvider provider = context.read<WorkspaceProvider>();
     final SettingGraphImportResult? result = await showSettingGraphImportDialog(
       context: context,
@@ -1237,6 +1307,17 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
 
     final Size? size = await _autoSizeForImport(result);
     if (!mounted) return;
+    final Offset? placement = group == null
+        ? position
+        : _groupPlacement(
+            group,
+            _newNodeSize(
+              type: result.type,
+              width: size?.width,
+              height: size?.height,
+            ),
+            scenePosition: position,
+          );
 
     _addNode(
       type: result.type,
@@ -1248,9 +1329,10 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       sourceNodePath: result.sourceNodePath,
       sourceParagraphIndex: result.sourceParagraphIndex,
       sourceParagraphCount: result.sourceParagraphCount,
-      position: position,
+      position: placement,
       width: size?.width,
       height: size?.height,
+      groupId: group?.id,
     );
   }
 
@@ -1306,28 +1388,39 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
-  void _handleAddText([Offset? position]) {
+  void _handleAddText([Offset? position, NodeGroup? group]) {
     _addNode(
       type: SettingGraphNodeType.text,
       title: 'Markdown',
       content: '',
       sourceLabel: '文本',
-      position: position,
+      position: group == null
+          ? position
+          : _groupPlacement(
+              group,
+              _newNodeSize(type: SettingGraphNodeType.text),
+              scenePosition: position,
+            ),
+      groupId: group?.id,
     );
   }
 
-  void _handleAddComment([Offset? position]) {
+  void _handleAddComment([Offset? position, NodeGroup? group]) {
+    final double width = settingGraphCommentWidthForText('');
+    final Size size = Size(width, GraphNode.fallbackHeight);
+    final bool grouped =
+        group != null && _controller.graph.groups.containsKey(group.id);
+    if (grouped) _controller.history.beginTransaction();
     final String id = _controller.addComment(
-      position:
-          position ??
-          _nextPlacement(
-            contentSize: const Size(
-              NodeComment.defaultWidth,
-              GraphNode.fallbackHeight,
-            ),
-          ),
-      width: settingGraphCommentWidthForText(''),
+      position: group == null
+          ? position ?? _nextPlacement(contentSize: size)
+          : _groupPlacement(group, size, scenePosition: position),
+      width: width,
     );
+    if (grouped) {
+      _controller.addNodeToGroup(id, group.id);
+      _controller.history.commitTransaction();
+    }
     _controller.selection.selectNode(id);
   }
 
@@ -1601,7 +1694,8 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     final Color error = Theme.of(context).colorScheme.error;
     final List<ContextMenuItem> items = switch (effectiveTarget) {
       NodeMenuNodeTarget(:final node) => _nodeMenuItems(defaults, node),
-      NodeMenuGroupTarget(:final group) => _groupMenuEntries(defaults, group),
+      NodeMenuGroupTarget(:final group, :final scenePosition) =>
+        _groupMenuEntries(defaults, group, scenePosition),
       NodeMenuCanvasTarget(:final scenePosition) => _toContextItems(
         _canvasMenuEntries(defaults, scenePosition),
       ),
@@ -2049,9 +2143,36 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   List<ContextMenuItem> _groupMenuEntries(
     List<NodeMenuEntry> defaults,
     NodeGroup group,
+    Offset scenePosition,
   ) {
     final Map<NodeMenuEntryId, NodeMenuEntry> byId = _entriesById(defaults);
     return [
+      ContextMenuItem(
+        labelText: '添加',
+        icon: Icons.library_add_outlined,
+        children: [
+          ContextMenuItem(
+            labelText: '添加文本',
+            icon: MaterialIcons.markdown_document,
+            onTap: () => _handleAddText(scenePosition, group),
+          ),
+          ContextMenuItem(
+            labelText: '添加图片',
+            icon: Icons.image_outlined,
+            onTap: () => unawaited(_handleAddImage(scenePosition, group)),
+          ),
+          ContextMenuItem(
+            labelText: '引入内容',
+            icon: MaterialIcons.note_stack_add,
+            onTap: () => unawaited(_handleImport(scenePosition, group)),
+          ),
+          ContextMenuItem(
+            labelText: '添加注释',
+            icon: Icons.sticky_note_2_outlined,
+            onTap: () => _handleAddComment(scenePosition, group),
+          ),
+        ],
+      ),
       if (byId[NodeMenuEntryId.disband] != null)
         _toContextItem(byId[NodeMenuEntryId.disband]!.copyWith(label: '解散')),
       ContextMenuItem(
@@ -2257,7 +2378,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     );
   }
 
-  Future<void> _handleAddImage([Offset? position]) async {
+  Future<void> _handleAddImage([Offset? position, NodeGroup? group]) async {
     final FilePickerResult? picked = await FilePicker.platform.pickFiles(
       type: FileType.image,
       dialogTitle: '选择图片',
@@ -2278,13 +2399,25 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
       _trackedImageFileNames.add(fileName);
       if (!mounted) return;
 
+      final double? aspectRatio = await _readImageAspectRatio(sourcePath);
+      final Offset? placement = group == null
+          ? position
+          : _groupPlacement(
+              group,
+              _newNodeSize(
+                type: SettingGraphNodeType.image,
+                imageAspectRatio: aspectRatio,
+              ),
+              scenePosition: position,
+            );
       _addNode(
         type: SettingGraphNodeType.image,
         title: p.basenameWithoutExtension(sourcePath),
         imageFileName: fileName,
-        imageAspectRatio: await _readImageAspectRatio(sourcePath),
+        imageAspectRatio: aspectRatio,
         sourceLabel: '图片',
-        position: position,
+        position: placement,
+        groupId: group?.id,
       );
     } catch (e) {
       debugPrint('添加图片失败: $e');
@@ -2660,6 +2793,27 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
     if (group != null) _controller.disbandGroups(<String>[group.id]);
   }
 
+  /// 在选中编组内新建内容
+  void addTextToSelectedGroup() {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) _handleAddText(null, group);
+  }
+
+  void addImageToSelectedGroup() {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) unawaited(_handleAddImage(null, group));
+  }
+
+  void importToSelectedGroup() {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) unawaited(_handleImport(null, group));
+  }
+
+  void addCommentToSelectedGroup() {
+    final NodeGroup? group = selectedGroup;
+    if (group != null) _handleAddComment(null, group);
+  }
+
   /// 复制选中内容
   bool copySelection() => _controller.clipboard.copy();
 
@@ -2982,6 +3136,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
               revealPortsOnSelection: PlatformCapabilities.isMobile,
               onNodeDragStart: _handleCardDragStart,
               onNodeDragEnd: _handleCardDragEnd,
+              onNodeDragCopy: _duplicateNodesForDrag,
               // 触摸长按锚点进入移动的等待时间
               portLongPressDuration: const Duration(milliseconds: 300),
               // 右下角留给缩放控件，导航面板移到右上角
@@ -3067,6 +3222,7 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
                 hints: const [
                   '{双击}卡片编辑或跳转',
                   '{右键}管理锚点与连接线',
+                  '{Ctrl+拖动}复制卡片',
                   '{Alt}拖拽锚点移动',
                   '{H}隐藏卡片标题与底边',
                 ],

@@ -127,6 +127,7 @@ class NodeEditor extends StatefulWidget {
     this.sketches,
     this.onNodeDragStart,
     this.onNodeDragEnd,
+    this.onNodeDragCopy,
   });
 
   final NodeEditorController controller;
@@ -134,6 +135,9 @@ class NodeEditor extends StatefulWidget {
   /// 节点拖动开始与结束时回调，供宿主合并拖动期间的内容变更通知。
   final VoidCallback? onNodeDragStart;
   final VoidCallback? onNodeDragEnd;
+
+  /// Ctrl/Cmd 拖动时复制指定节点并返回新节点 ID，原节点保留。
+  final Set<String> Function(Set<String> ids)? onNodeDragCopy;
 
   /// Builds the body of each node.
   final NodeWidgetBuilder nodeBuilder;
@@ -856,6 +860,11 @@ class NodeEditorState extends State<NodeEditor>
         keyboard.isMetaPressed;
   }
 
+  bool get _copyDragPressed {
+    final keyboard = HardwareKeyboard.instance;
+    return keyboard.isControlPressed || keyboard.isMetaPressed;
+  }
+
   /// The secondary button never drives a node, wire, port or handle drag; a
   /// right drag on the canvas pans the view instead.
   ///
@@ -1388,6 +1397,18 @@ class NodeEditorState extends State<NodeEditor>
       return;
     }
 
+    // Ctrl/Cmd 拖动时复制副本并拖动副本，原卡片不动
+    if (_copyDragPressed && widget.onNodeDragCopy != null) {
+      final Set<String> sources = _controller.selection.containsNode(node.id)
+          ? {
+              for (final id in _controller.selection.nodeIdsWithGroups)
+                if (_controller.graph.nodes[id]?.draggable ?? false) id,
+            }
+          : <String>{node.id};
+      _beginNodeDragCopy(globalPosition, sources);
+      return;
+    }
+
     if (!_controller.selection.containsNode(node.id)) {
       if (additive) {
         _controller.selection.toggleNode(node.id);
@@ -1397,6 +1418,27 @@ class NodeEditorState extends State<NodeEditor>
     }
 
     _beginNodeDrag(globalPosition);
+  }
+
+  /// 复制 [sourceIds] 后以副本开启拖动，复制与移动合为一条撤销记录。
+  void _beginNodeDragCopy(Offset globalPosition, Set<String> sourceIds) {
+    if (sourceIds.isEmpty) return;
+    _controller.history.beginTransaction();
+    final Set<String> copies =
+        widget.onNodeDragCopy?.call(sourceIds) ?? const <String>{};
+    if (copies.isEmpty) {
+      _controller.history.cancelTransaction();
+      return;
+    }
+    _controller.selection.selectNodes(copies);
+    setState(() {
+      _draggingNodeIds = copies;
+      _nodeDragOrigin = _toScene(globalPosition);
+      _nodeDragStartPositions = <String, Offset>{
+        for (final id in copies) id: _controller.graph.nodes[id]!.position,
+      };
+    });
+    widget.onNodeDragStart?.call();
   }
 
   /// Starts moving everything selected, frames included, as one undo step.
@@ -1440,6 +1482,17 @@ class NodeEditorState extends State<NodeEditor>
   ) {
     if (_secondaryPressed || _touchNavigating) return;
     _focusNode.requestFocus();
+    if (_copyDragPressed && widget.onNodeDragCopy != null) {
+      final Set<String> members = _controller.selection.containsGroup(group.id)
+          ? _controller.selection.nodeIdsWithGroups
+          : group.nodeIds;
+      final Set<String> sources = {
+        for (final id in members)
+          if (_controller.graph.nodes[id]?.draggable ?? false) id,
+      };
+      _beginNodeDragCopy(globalPosition, sources);
+      return;
+    }
     if (!_controller.selection.containsGroup(group.id)) {
       if (additive) {
         _controller.selection.toggleGroup(group.id);

@@ -170,6 +170,17 @@ class NodeEditorClipboard {
     return _paste(fragment, scenePosition: fragment.origin + (offset ?? nudge));
   }
 
+  /// 复制指定节点到原位，供 Ctrl 拖动复制副本使用，不改动剪贴板。
+  Set<String> copyNodes(Set<String> ids, {Offset? scenePosition}) {
+    final fragment = _fragmentOf(ids);
+    if (fragment == null) return const <String>{};
+    return _paste(
+      fragment,
+      scenePosition: scenePosition ?? fragment.origin,
+      step: 0,
+    );
+  }
+
   /// Pastes whatever the system clipboard holds.
   ///
   /// Text that is not one of our documents — another app's, or no JSON at all

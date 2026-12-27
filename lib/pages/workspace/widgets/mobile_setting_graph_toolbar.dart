@@ -45,6 +45,9 @@ enum _GraphToolbarPanel {
 
   /// 编组：颜色
   groupColor,
+
+  /// 编组：添加卡片
+  groupAdd,
 }
 
 /// 移动端设定图谱底部快捷栏
@@ -124,6 +127,7 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
       },
       _GraphToolbarMode.group => const <_GraphToolbarPanel>{
         _GraphToolbarPanel.groupColor,
+        _GraphToolbarPanel.groupAdd,
       },
       _GraphToolbarMode.port => const <_GraphToolbarPanel>{},
       _GraphToolbarMode.none => const <_GraphToolbarPanel>{},
@@ -458,6 +462,12 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
   ) {
     return (
       left: [
+        _buildPanelButton(
+          Icons.library_add_outlined,
+          '添加',
+          _GraphToolbarPanel.groupAdd,
+          panel,
+        ),
         _buildActionButton(
           icon: Icons.grid_off_outlined,
           tooltip: '解散',
@@ -535,6 +545,8 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
         return _buildConnectionColorPanel(state);
       case _GraphToolbarPanel.groupColor:
         return _buildGroupColorPanel(state);
+      case _GraphToolbarPanel.groupAdd:
+        return _buildGroupAddPanel(state);
     }
   }
 
@@ -751,6 +763,35 @@ class _MobileSettingGraphToolbarState extends State<MobileSettingGraphToolbar> {
                 () => state.setSelectedGroupColor(NodeGroup.palette[i]),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupAddPanel(SettingGraphEditorState state) {
+    return _buildPanelContainer(
+      MobileToolbarList(
+        children: [
+          _buildActionButton(
+            icon: MaterialIcons.markdown_document,
+            tooltip: '添加文本',
+            onPressed: state.addTextToSelectedGroup,
+          ),
+          _buildActionButton(
+            icon: Icons.image_outlined,
+            tooltip: '添加图片',
+            onPressed: state.addImageToSelectedGroup,
+          ),
+          _buildActionButton(
+            icon: MaterialIcons.note_stack_add,
+            tooltip: '引入内容',
+            onPressed: state.importToSelectedGroup,
+          ),
+          _buildActionButton(
+            icon: Icons.sticky_note_2_outlined,
+            tooltip: '添加注释',
+            onPressed: state.addCommentToSelectedGroup,
+          ),
         ],
       ),
     );

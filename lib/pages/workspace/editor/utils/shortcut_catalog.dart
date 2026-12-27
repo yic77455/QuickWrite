@@ -192,6 +192,7 @@ const List<ShortcutGroup> settingGraphShortcutGroups = [
       ShortcutEntry(description: '删除节点或连线', keys: 'Delete / X'),
       ShortcutEntry(description: '移动节点', keys: '↑↓←→（Shift 微调）'),
       ShortcutEntry(description: '创建副本', keys: 'Ctrl+D'),
+      ShortcutEntry(description: '拖动复制副本', keys: 'Ctrl+拖动'),
     ],
   ),
   ShortcutGroup(
