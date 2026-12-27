@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fl_nodes_v2/fl_nodes_v2.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 
 /// 图谱节点摘要
 ///
@@ -42,11 +43,23 @@ class SettingGraphStore {
 
   static const NodeGraphCodec _codec = NodeGraphCodec();
 
+  /// 移动端画布视口字段，桌面端沿用 viewport
+  static const String mobileViewportKey = 'mobile_viewport';
+
+  /// 将当前平台视口补到 viewport 字段，供 codec 读取
+  Map<String, Object?> withCurrentViewport(Map<String, Object?> json) =>
+      <String, Object?>{
+        ...json,
+        'viewport': PlatformCapabilities.isMobile
+            ? json[mobileViewportKey]
+            : json['viewport'],
+      };
+
   /// 读取图谱文件，空文件返回空图谱
   Future<GraphDocument> read(String filePath) async {
     final Map<String, Object?>? json = await readJson(filePath);
     if (json == null) return GraphDocument(graph: NodeGraph.empty);
-    return _codec.decode(json);
+    return _codec.decode(withCurrentViewport(json));
   }
 
   /// 读取图谱 JSON，文件不存在或为空时返回 null
@@ -148,11 +161,35 @@ class SettingGraphStore {
   Future<bool> writeJson(String filePath, Map<String, Object?> json) async {
     try {
       final File file = File(filePath);
+      Map<String, Object?> existing = const <String, Object?>{};
+      if (await file.exists()) {
+        try {
+          existing = await readJson(filePath) ?? const <String, Object?>{};
+        } catch (_) {
+          // 原文件损坏时按新文件写入
+        }
+      }
+      final Map<String, Object?> merged = <String, Object?>{
+        ...json,
+        if (existing[mobileViewportKey] != null)
+          mobileViewportKey: existing[mobileViewportKey],
+      };
+      // 移动端写入时把视口落到 mobile_viewport，保留桌面端的 viewport
+      if (PlatformCapabilities.isMobile) {
+        if (json['viewport'] != null) {
+          merged[mobileViewportKey] = json['viewport'];
+        }
+        if (existing['viewport'] != null) {
+          merged['viewport'] = existing['viewport'];
+        } else {
+          merged.remove('viewport');
+        }
+      }
       if (!await file.parent.exists()) {
         await file.parent.create(recursive: true);
       }
       await file.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(json),
+        const JsonEncoder.withIndent('  ').convert(merged),
       );
       lastWriteError = null;
       return true;

@@ -264,8 +264,12 @@ class SettingGraphEditorState extends State<SettingGraphEditor>
   }
 
   void _configureProject() {
-    _controller.project.source = () =>
-        SettingGraphStore.instance.readJson(widget.filePath);
+    _controller.project.source = () async {
+      final Map<String, Object?>? json =
+          await SettingGraphStore.instance.readJson(widget.filePath);
+      if (json == null) return null;
+      return SettingGraphStore.instance.withCurrentViewport(json);
+    };
     _controller.project.sink = (json) =>
         SettingGraphStore.instance.writeJson(widget.filePath, json);
   }
