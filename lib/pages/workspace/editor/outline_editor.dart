@@ -8116,9 +8116,13 @@ class OutlineEditorState extends State<OutlineEditor>
     // 左右键在节点文本首/末位置时切换相邻节点，其余情况交由输入框默认处理。
     // 长按方向键产生的重复事件按同样规则处理，保证连续步进一致
     if (_isArrowKey(event.logicalKey)) {
-      // 导图编辑中方向键只移动光标；移动端输入法的横滑移光标也以方向键送入，
-      // 一并交还输入框，避免光标到达节点边界时跳到其他节点
-      if (_viewMode == OutlineViewMode.mindMap || PlatformCapabilities.isMobile) {
+      // 导图编辑中方向键只移动光标；移动端横滑移光标与组字期间的方向键交还输入框，上下键仍跨行/跨节点移动
+      final bool isHorizontal = event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+          event.logicalKey == LogicalKeyboardKey.arrowRight;
+      final TextRange composing = _controllers[nodeId]?.value.composing ?? TextRange.empty;
+      if (_viewMode == OutlineViewMode.mindMap ||
+          (PlatformCapabilities.isMobile &&
+              (isHorizontal || (composing.isValid && !composing.isCollapsed)))) {
         return KeyEventResult.ignored;
       }
       if (event is KeyDownEvent || event is KeyRepeatEvent) {
