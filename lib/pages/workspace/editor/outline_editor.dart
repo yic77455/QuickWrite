@@ -343,6 +343,10 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 选区锚点索引（Shift+click 扩展选区时的起始点）
   int? _selectionAnchorIndex;
 
+  /// Shift+上下键扩展节点选区时的锚点与活动端
+  int? _keyboardSelectionAnchor;
+  int? _keyboardSelectionExtent;
+
   /// 最近获得焦点的节点ID（用于取消选区后恢复焦点）
   String? _lastFocusedNodeId;
 
@@ -376,6 +380,11 @@ class OutlineEditorState extends State<OutlineEditor>
   ///
   /// 用于在拖拽手势抢占了节点输入框的点击时，按点击位置补上光标定位
   bool _panGestureAccepted = false;
+
+  /// 连续点击计数（桌面端双击选词、三击选段）
+  int _consecutiveTapCount = 0;
+  DateTime? _lastTapUpTime;
+  Offset? _lastTapDownPosition;
 
   /// 文本选区锚点（拖拽起始处在文本中的位置）
   TextPosition? _dragTextAnchor;
@@ -5037,6 +5046,140 @@ class OutlineEditorState extends State<OutlineEditor>
     _notifyBatchChanged();
   }
 
+  /// Shift+上下键在文本选区到达段首/段尾时先选中自身节点
+  bool _extendNodeSelectionFromText(String nodeId) {
+    final flatList = _flatten();
+    final index = flatList.indexWhere((f) => f.node.id == nodeId);
+    if (index == -1) return false;
+    _selectionAnchorIndex = index;
+    _keyboardSelectionAnchor = index;
+    _keyboardSelectionExtent = index;
+    _selectNodeRange(index, index);
+    _activateNodeSelectionFocus();
+    return true;
+  }
+
+  /// 当前选区是否恰好对应 [anchor] 到 [extent] 的节点范围
+  bool _isNodeRangeSelected(int anchor, int extent) {
+    final flatList = _flatten();
+    final int start = anchor < extent ? anchor : extent;
+    final int end = anchor < extent ? extent : anchor;
+    if (end >= flatList.length) return false;
+    final expected = _expandWithDescendants(
+      flatList.sublist(start, end + 1).map((f) => f.node.id),
+    );
+    return expected.length == _selectedNodeIds.length && expected.every(_selectedNodeIds.contains);
+  }
+
+  /// Shift+上下键在节点选区激活时按锚点扩展或收缩选区
+  bool _extendKeyboardNodeSelection({required bool forward}) {
+    final flatList = _flatten();
+    if (flatList.isEmpty) return false;
+    final int anchor = _selectionAnchorIndex != null
+        ? _selectionAnchorIndex!.clamp(0, flatList.length - 1).toInt()
+        : flatList.indexWhere((f) => _selectedNodeIds.contains(f.node.id));
+    if (anchor == -1) return false;
+    final int extent;
+    if (_keyboardSelectionAnchor == anchor &&
+        _keyboardSelectionExtent != null &&
+        _isNodeRangeSelected(anchor, _keyboardSelectionExtent!)) {
+      extent = _keyboardSelectionExtent!;
+    } else {
+      int minIndex = flatList.length;
+      int maxIndex = -1;
+      for (int i = 0; i < flatList.length; i++) {
+        if (_selectedNodeIds.contains(flatList[i].node.id)) {
+          minIndex = i < minIndex ? i : minIndex;
+          maxIndex = i > maxIndex ? i : maxIndex;
+        }
+      }
+      if (maxIndex == -1) return false;
+      extent = maxIndex > anchor ? maxIndex : minIndex < anchor ? minIndex : anchor;
+    }
+    final int nextExtent = (extent + (forward ? 1 : -1)).clamp(0, flatList.length - 1).toInt();
+    _selectionAnchorIndex = anchor;
+    _keyboardSelectionAnchor = anchor;
+    _keyboardSelectionExtent = nextExtent;
+    _selectNodeRange(anchor, nextExtent);
+    return true;
+  }
+
+  /// 节点选区下按方向键：取消选区并把光标定位到选区端点
+  bool _collapseNodeSelectionWithArrow(LogicalKeyboardKey key) {
+    final flatList = _flatten();
+    if (flatList.isEmpty) return false;
+    int topIndex = flatList.length;
+    int bottomIndex = -1;
+    for (int i = 0; i < flatList.length; i++) {
+      if (_selectedNodeIds.contains(flatList[i].node.id)) {
+        topIndex = i < topIndex ? i : topIndex;
+        bottomIndex = i > bottomIndex ? i : bottomIndex;
+      }
+    }
+    if (bottomIndex == -1) return false;
+
+    final String targetNodeId;
+    final bool atEnd;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (bottomIndex + 1 < flatList.length) {
+        targetNodeId = flatList[bottomIndex + 1].node.id;
+        atEnd = false;
+      } else {
+        targetNodeId = flatList[bottomIndex].node.id;
+        atEnd = true;
+      }
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      if (topIndex > 0) {
+        targetNodeId = flatList[topIndex - 1].node.id;
+        atEnd = true;
+      } else {
+        targetNodeId = flatList[topIndex].node.id;
+        atEnd = false;
+      }
+    } else if (key == LogicalKeyboardKey.arrowLeft) {
+      targetNodeId = flatList[topIndex].node.id;
+      atEnd = false;
+    } else if (key == LogicalKeyboardKey.arrowRight) {
+      targetNodeId = flatList[bottomIndex].node.id;
+      atEnd = true;
+    } else {
+      return false;
+    }
+
+    final controller = _controllers[targetNodeId];
+    final focusNode = _focusNodes[targetNodeId];
+    if (controller == null || focusNode == null) return false;
+
+    if (_isBatchSelectionMode) {
+      _setBatchSelectionMode(false);
+    } else {
+      setState(() {
+        _selectedNodeIds.clear();
+        _selectAllLevel = 0;
+        _selectionAnchorIndex = null;
+      });
+    }
+    _keyboardSelectionAnchor = null;
+    _keyboardSelectionExtent = null;
+    _preferredCaretX = null;
+    final TextSelection collapsed = TextSelection.collapsed(
+      offset: (atEnd ? controller.text.length : 0).clamp(0, controller.text.length),
+    );
+    final renderEditable = _findRenderEditable(targetNodeId);
+    if (renderEditable != null && renderEditable.attached) {
+      final TextEditingValue value = renderEditable.textSelectionDelegate.textEditingValue;
+      renderEditable.textSelectionDelegate.userUpdateTextEditingValue(
+        value.copyWith(selection: collapsed),
+        SelectionChangedCause.keyboard,
+      );
+    } else {
+      controller.selection = collapsed;
+      _scrollToNode(targetNodeId);
+    }
+    if (!focusNode.hasFocus) focusNode.requestFocus();
+    return true;
+  }
+
   /// 收集节点及其全部子节点（含各级子孙）的 ID
   ///
   /// 遍历树结构收集子树，折叠状态下不可见的子孙节点同样包含在内。
@@ -5841,6 +5984,16 @@ class OutlineEditorState extends State<OutlineEditor>
 
     if (_dragMode == _DragMode.none && _dragStartPosition != null) {
       final startPosition = _dragStartPosition!;
+      final now = DateTime.now();
+      final lastUpTime = _lastTapUpTime;
+      final lastDownPosition = _lastTapDownPosition;
+      final bool isConsecutiveTap = lastUpTime != null &&
+          now.difference(lastUpTime) <= kDoubleTapTimeout &&
+          (lastDownPosition == null || (startPosition - lastDownPosition).distance <= kDoubleTapSlop);
+      _consecutiveTapCount = isConsecutiveTap && _consecutiveTapCount < 3 ? _consecutiveTapCount + 1 : 1;
+      _lastTapUpTime = now;
+      _lastTapDownPosition = startPosition;
+
       // 备注区内的点击由备注控件处理，不在此清除节点选区或抢占焦点
       if (_isPositionOnNodeAttachment(startPosition)) {
         _dragStartPosition = null;
@@ -5849,11 +6002,19 @@ class OutlineEditorState extends State<OutlineEditor>
       // 批量选择模式下节点选中由节点行自身处理，不在此处清除节点选区
       if (!_isBatchSelectionMode) {
         if (_isPositionOnTextField(startPosition)) {
-          // 拖拽手势赢得竞技场时输入框收不到点击，按按下位置补上光标定位
+          // 拖拽手势赢得竞技场时输入框收不到点击，按连击次数补上光标、选词或选段
           if (_panGestureAccepted) {
-            _placeCaretAtPosition(startPosition);
+            if (_consecutiveTapCount == 2) {
+              _selectWordAtPosition(startPosition);
+            } else if (_consecutiveTapCount >= 3) {
+              _selectParagraphAtPosition(startPosition);
+            } else {
+              _placeCaretAtPosition(startPosition);
+            }
           }
         } else {
+          _consecutiveTapCount = 0;
+          _lastTapUpTime = null;
           _clearSelection();
           // 点击空白区域时，若无输入框持有焦点，则请求编辑器级焦点
           // 确保撤销/恢复等快捷键在空白区域也能正常响应
@@ -5905,6 +6066,44 @@ class OutlineEditorState extends State<OutlineEditor>
     if (nextSelection == value.selection) return;
     renderEditable.textSelectionDelegate.userUpdateTextEditingValue(
       value.copyWith(selection: nextSelection),
+      SelectionChangedCause.tap,
+    );
+  }
+
+  /// 双击按坐标选中词
+  void _selectWordAtPosition(Offset globalPosition) {
+    final index = _findNodeIndexAtPosition(globalPosition);
+    if (index == null) return;
+    final flatList = _flatten();
+    if (index >= flatList.length) return;
+    final nodeId = flatList[index].node.id;
+    final renderEditable = _findRenderEditable(nodeId);
+    final focusNode = _focusNodes[nodeId];
+    if (renderEditable == null || !renderEditable.attached || focusNode == null) return;
+    if (!focusNode.hasFocus) focusNode.requestFocus();
+    renderEditable.selectWordsInRange(from: globalPosition, cause: SelectionChangedCause.doubleTap);
+  }
+
+  /// 三击按坐标选中整段文本
+  void _selectParagraphAtPosition(Offset globalPosition) {
+    final index = _findNodeIndexAtPosition(globalPosition);
+    if (index == null) return;
+    final flatList = _flatten();
+    if (index >= flatList.length) return;
+    final nodeId = flatList[index].node.id;
+    final controller = _controllers[nodeId];
+    final renderEditable = _findRenderEditable(nodeId);
+    final focusNode = _focusNodes[nodeId];
+    if (controller == null || renderEditable == null || !renderEditable.attached || focusNode == null) return;
+    if (!focusNode.hasFocus) focusNode.requestFocus();
+    final String text = controller.text;
+    final int offset = renderEditable.getPositionForPoint(globalPosition).offset;
+    final ParagraphBoundary boundary = ParagraphBoundary(text);
+    final int start = boundary.getLeadingTextBoundaryAt(offset == text.length ? offset - 1 : offset) ?? 0;
+    final int end = boundary.getTrailingTextBoundaryAt(offset) ?? text.length;
+    final TextEditingValue value = renderEditable.textSelectionDelegate.textEditingValue;
+    renderEditable.textSelectionDelegate.userUpdateTextEditingValue(
+      value.copyWith(selection: TextSelection(baseOffset: start, extentOffset: end)),
       SelectionChangedCause.tap,
     );
   }
@@ -5963,6 +6162,10 @@ class OutlineEditorState extends State<OutlineEditor>
     // 指针拖出视口上下边缘时持续滚动视口，滚动中指针不动也能继续扩展选区
     _updateEdgeAutoScroll(globalPosition, selectionUpdater: _updateDragSelection);
     _updateDragSelection(globalPosition);
+    if (_dragMode != _DragMode.none) {
+      _consecutiveTapCount = 0;
+      _lastTapUpTime = null;
+    }
   }
 
   /// 按指针位置更新拖拽选区
@@ -8155,6 +8358,24 @@ class OutlineEditorState extends State<OutlineEditor>
           }
           final bool moved = _moveCaretAcrossNodeBoundary(nodeId, forward: forward);
           if (moved) return KeyEventResult.handled;
+        } else if (HardwareKeyboard.instance.isShiftPressed &&
+            !HardwareKeyboard.instance.isControlPressed &&
+            !HardwareKeyboard.instance.isMetaPressed &&
+            !HardwareKeyboard.instance.isAltPressed &&
+            _viewMode != OutlineViewMode.mindMap &&
+            (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+                event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+          // Shift+上下键在文本选区到达段首/段尾后继续扩展为节点选区
+          final bool forward = event.logicalKey == LogicalKeyboardKey.arrowDown;
+          final controller = _controllers[nodeId];
+          final selection = controller?.selection;
+          if (controller != null &&
+              selection != null &&
+              selection.isValid &&
+              (forward ? selection.end >= controller.text.length : selection.start <= 0) &&
+              _extendNodeSelectionFromText(nodeId)) {
+            return KeyEventResult.handled;
+          }
         }
       }
       return KeyEventResult.ignored;
@@ -8430,6 +8651,33 @@ class OutlineEditorState extends State<OutlineEditor>
         redo();
         return KeyEventResult.handled;
       }
+    }
+
+    // Shift+上下键：在节点选区激活时按锚点扩展或收缩选区
+    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+        HardwareKeyboard.instance.isShiftPressed &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        _selectedNodeIds.isNotEmpty &&
+        _selectAllLevel == 0 &&
+        _viewMode != OutlineViewMode.mindMap &&
+        (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+            event.logicalKey == LogicalKeyboardKey.arrowDown) &&
+        _extendKeyboardNodeSelection(forward: event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+      return KeyEventResult.handled;
+    }
+
+    // 节点选区下按方向键：取消选区并按选区范围定位光标
+    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+        !HardwareKeyboard.instance.isShiftPressed &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        _selectedNodeIds.isNotEmpty &&
+        _viewMode != OutlineViewMode.mindMap &&
+        _collapseNodeSelectionWithArrow(event.logicalKey)) {
+      return KeyEventResult.handled;
     }
 
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
