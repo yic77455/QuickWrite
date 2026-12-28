@@ -3356,8 +3356,8 @@ class OutlineEditorState extends State<OutlineEditor>
     );
     final renderEditable = _findRenderEditable(nodeId);
     if (renderEditable == null || !renderEditable.attached) {
-      // 节点尚未完成排版，无法换算可视行：退化为按节点整体跳转
-      final double goalX = _preferredCaretX ?? 0.0;
+      // 节点尚未完成排版：按节点整体跳转，无记忆坐标时不写入固定值
+      final double? goalX = _preferredCaretX;
       _preferredCaretX = _moveFocusToNeighbor(nodeId, forward: forward, caretX: goalX) ? goalX : null;
       return;
     }
@@ -3417,7 +3417,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 把光标焦点切换到相邻节点，并把光标定位到指定横向坐标处
   ///
   /// 返回 true 表示成功切换；已到达文档首/尾时返回 false。
-  bool _moveFocusToNeighbor(String nodeId, {required bool forward, required double caretX}) {
+  bool _moveFocusToNeighbor(String nodeId, {required bool forward, required double? caretX}) {
     final flatList = _flatten();
     final currentIndex = flatList.indexWhere((f) => f.node.id == nodeId);
     if (currentIndex == -1) return false;
@@ -3433,7 +3433,7 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 聚焦指定节点，并把光标定位到首行或末行的指定横向坐标处
   ///
   /// 节点尚未构建或排版未完成时，先聚焦并滚动，待下一帧排版完成后再定位。
-  void _focusNodeAtCaretX(String nodeId, double caretX, {required bool lastLine}) {
+  void _focusNodeAtCaretX(String nodeId, double? caretX, {required bool lastLine}) {
     final focusNode = _focusNodes[nodeId];
     final controller = _controllers[nodeId];
     if (focusNode == null || controller == null) return;
@@ -3452,18 +3452,23 @@ class OutlineEditorState extends State<OutlineEditor>
   /// 按横向坐标定位节点光标（横向坐标相对文本内容左边缘）
   ///
   /// 返回 false 表示节点尚未排版（如节点还未构建进视口）。
-  bool _applyCaretX(String nodeId, double caretX, {required bool lastLine}) {
+  bool _applyCaretX(String nodeId, double? caretX, {required bool lastLine}) {
     final controller = _controllers[nodeId];
     final renderEditable = _findRenderEditable(nodeId);
     if (controller == null || renderEditable == null || !renderEditable.attached) return false;
 
     // 向下切换定位到首行，向上切换定位到末行
-    final TextPosition anchor = lastLine ? TextPosition(offset: controller.text.length) : const TextPosition(offset: 0);
+    final int offset = lastLine ? controller.text.length : 0;
+    if (caretX == null) {
+      _updateCaretByKeyboard(nodeId, TextSelection.collapsed(offset: offset));
+      return true;
+    }
+    final TextPosition anchor = TextPosition(offset: offset);
     final Rect lineRect = renderEditable.getLocalRectForCaret(anchor);
     final TextPosition position = renderEditable.getPositionForPoint(
       renderEditable.localToGlobal(Offset(caretX, lineRect.center.dy)),
     );
-    controller.selection = TextSelection.fromPosition(position);
+    _updateCaretByKeyboard(nodeId, TextSelection.fromPosition(position));
     return true;
   }
 
@@ -8119,6 +8124,8 @@ class OutlineEditorState extends State<OutlineEditor>
       // 导图编辑中方向键只移动光标；移动端横滑移光标与组字期间的方向键交还输入框，上下键仍跨行/跨节点移动
       final bool isHorizontal = event.logicalKey == LogicalKeyboardKey.arrowLeft ||
           event.logicalKey == LogicalKeyboardKey.arrowRight;
+      // 横向移动会重新定位光标，放弃垂直移动记录的横向坐标
+      if (isHorizontal) _preferredCaretX = null;
       final TextRange composing = _controllers[nodeId]?.value.composing ?? TextRange.empty;
       if (_viewMode == OutlineViewMode.mindMap ||
           (PlatformCapabilities.isMobile &&
@@ -8141,8 +8148,6 @@ class OutlineEditorState extends State<OutlineEditor>
             _moveCaretVertically(nodeId, forward: true);
             return KeyEventResult.handled;
           }
-          // 左右移动属于横向移动，放弃垂直移动记录的目标列
-          _preferredCaretX = null;
           final bool forward = event.logicalKey == LogicalKeyboardKey.arrowRight;
           // 关联文本视为一个整体，左右移动时整段跳过
           if (_moveCaretAcrossLink(nodeId, forward: forward)) {
@@ -9677,8 +9682,10 @@ class OutlineEditorState extends State<OutlineEditor>
                   onKeyEvent: _onEditorKeyEvent,
                   child: Listener(
                     behavior: HitTestBehavior.translucent,
-                    // 移动端不安装编辑器级指针处理，避免清除选区、抢占焦点等干扰输入框自身选区
-                    onPointerDown: enableEditorSelection ? _onPointerDown : null,
+                    // 移动端只清除垂直移动记忆的横向坐标，不干扰输入框自身选区
+                    onPointerDown: enableEditorSelection
+                        ? _onPointerDown
+                        : (_) => _preferredCaretX = null,
                     onPointerUp: enableEditorSelection
                         ? (event) {
                             _onPointerUp(event);
