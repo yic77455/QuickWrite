@@ -20,7 +20,7 @@ Future<void> showSettingGraphEditDialog({
     title: title,
     titleIcon: Icons.edit_note_rounded,
     width: 480,
-    height: 460,
+    height: 520,
     content: _SettingGraphEditDialogContent(
       initialText: initialText,
       hintText: hintText,
@@ -70,6 +70,7 @@ class _SettingGraphEditDialogContentState
       SettingGraphTextUndoManager();
   late SettingGraphTextSnapshot _snapshot;
   bool _suppressChange = false;
+  bool _focused = false;
 
   @override
   void initState() {
@@ -87,6 +88,7 @@ class _SettingGraphEditDialogContentState
     );
     _controller.addListener(_handleControllerChanged);
     _focusNode.onKeyEvent = _handleKeyEvent;
+    _focusNode.addListener(_handleFocusChanged);
     if (widget.initialOffset != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -111,6 +113,7 @@ class _SettingGraphEditDialogContentState
         : _controller.text.length;
     widget.onClosed?.call(caret);
     _scrollController.dispose();
+    _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
     _controller.removeListener(_handleControllerChanged);
     _controller.dispose();
@@ -141,6 +144,12 @@ class _SettingGraphEditDialogContentState
       text: _snapshot.text,
       selection: selection,
     );
+  }
+
+  /// 焦点变化时刷新输入区边框高亮
+  void _handleFocusChanged() {
+    if (_focused == _focusNode.hasFocus) return;
+    setState(() => _focused = _focusNode.hasFocus);
   }
 
   void _handleTextChanged() {
@@ -184,53 +193,111 @@ class _SettingGraphEditDialogContentState
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
+    if (PlatformCapabilities.isMobile) return _buildMobileLayout(colorScheme);
     return Padding(
       // 右侧只留出滚动条区域，文本宽度与无滚动条时一致
       padding: const EdgeInsets.fromLTRB(20, 4, 4, 20),
-      child: MediaQuery.removePadding(
-        context: context,
-        removeTop: true,
-        removeBottom: true,
-        removeLeft: true,
-        removeRight: true,
-        child: Scrollbar(
-          controller: _scrollController,
-          thickness: editorScrollbarThickness,
-          radius: Radius.circular(editorScrollbarThickness / 2),
-          // 移动端默认把滚动条当作纯指示器，显式开启拖动交互
-          interactive: PlatformCapabilities.isMobile ? true : null,
-          child: ScrollConfiguration(
-            behavior: CleanEditorScrollBehavior(),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: SettingGraphEditField(
-                    editKey: _editKey,
-                    controller: _controller,
-                    focusNode: _focusNode,
-                    scrollController: _scrollController,
-                    textColor: colorScheme.onSurface,
-                    hintColor: colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.5,
-                    ),
-                    expands: true,
-                    autofocus: true,
-                    hintText: widget.hintText,
-                    onChanged: _handleTextChanged,
-                  ),
+      child: _buildEditorArea(colorScheme),
+    );
+  }
+
+  /// 移动端布局：纸面输入区 + 底部完成按钮
+  Widget _buildMobileLayout(ColorScheme colorScheme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Column(
+        children: [
+          Expanded(child: _buildEditorSurface(colorScheme)),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: FilledButton.icon(
+              onPressed: _close,
+              icon: const Icon(Icons.check_rounded, size: 20),
+              label: const Text(
+                '完成',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
                 ),
-                // 独立命中区，避免滚动条手势被输入框抢走
-                const SizedBox(
-                  width: 16,
-                  child: Listener(
-                    behavior: HitTestBehavior.opaque,
-                    child: SizedBox.expand(),
-                  ),
+              ),
+              style: FilledButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
                 ),
-              ],
+              ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 移动端输入区容器，聚焦时高亮描边
+  Widget _buildEditorSurface(ColorScheme colorScheme) {
+    final Color borderColor = _focused
+        ? colorScheme.primary.withValues(alpha: 0.55)
+        : colorScheme.primary.withValues(alpha: 0.18);
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      padding: const EdgeInsets.fromLTRB(14, 12, 0, 12),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 1.5),
+      ),
+      child: _buildEditorArea(colorScheme, fontSize: 14),
+    );
+  }
+
+  /// 输入区与滚动条
+  Widget _buildEditorArea(ColorScheme colorScheme, {double fontSize = 13}) {
+    return MediaQuery.removePadding(
+      context: context,
+      removeTop: true,
+      removeBottom: true,
+      removeLeft: true,
+      removeRight: true,
+      child: Scrollbar(
+        controller: _scrollController,
+        thickness: editorScrollbarThickness,
+        radius: Radius.circular(editorScrollbarThickness / 2),
+        // 移动端默认把滚动条当作纯指示器，显式开启拖动交互
+        interactive: PlatformCapabilities.isMobile ? true : null,
+        child: ScrollConfiguration(
+          behavior: CleanEditorScrollBehavior(),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: SettingGraphEditField(
+                  editKey: _editKey,
+                  controller: _controller,
+                  focusNode: _focusNode,
+                  scrollController: _scrollController,
+                  textColor: colorScheme.onSurface,
+                  hintColor: colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.5,
+                  ),
+                  expands: true,
+                  autofocus: true,
+                  fontSize: fontSize,
+                  hintText: widget.hintText,
+                  onChanged: _handleTextChanged,
+                ),
+              ),
+              // 独立命中区，避免滚动条手势被输入框抢走
+              const SizedBox(
+                width: 16,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  child: SizedBox.expand(),
+                ),
+              ),
+            ],
           ),
         ),
       ),

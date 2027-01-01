@@ -337,6 +337,7 @@ class SettingGraphEditField extends StatelessWidget {
     this.maxLines,
     this.autofocus = false,
     this.hintText = '输入文本内容',
+    this.fontSize = _baseFontSize,
     this.onChanged,
   }) : assert(!expands || (minLines == null && maxLines == null));
 
@@ -350,6 +351,7 @@ class SettingGraphEditField extends StatelessWidget {
   final int? maxLines;
   final bool autofocus;
   final String hintText;
+  final double fontSize;
   final Color textColor;
   final Color hintColor;
   final VoidCallback? onChanged;
@@ -377,7 +379,7 @@ class SettingGraphEditField extends StatelessWidget {
           strictDoubleTap: true,
           style: settingGraphTextStyle(
             TextStyle(color: textColor, height: _lineHeight),
-            fontSize: _baseFontSize,
+            fontSize: fontSize,
           ),
           decoration: InputDecoration(
             isDense: true,
@@ -392,7 +394,7 @@ class SettingGraphEditField extends StatelessWidget {
             hintText: hintText,
             hintStyle: settingGraphTextStyle(
               TextStyle(color: hintColor),
-              fontSize: _baseFontSize,
+              fontSize: fontSize,
             ),
           ),
           onChanged: (_) => onChanged?.call(),

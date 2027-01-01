@@ -384,7 +384,7 @@ class _AutoReplaceRuleEditContentState extends State<_AutoReplaceRuleEditContent
     final colorScheme = Theme.of(context).colorScheme;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(_horizontalPadding, 16, _horizontalPadding, 20),
+      padding: const EdgeInsets.fromLTRB(_horizontalPadding, 16, _horizontalPadding, 18),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

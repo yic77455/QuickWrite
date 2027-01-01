@@ -409,7 +409,7 @@ class _DraggableDialogState extends State<_DraggableDialog> {
           if (widget.title.isNotEmpty)
             Padding(
               // 副标题存在时在标题栏下方留出间距，避免与内容贴得过近
-              padding: EdgeInsets.fromLTRB(20, 16, 12, widget.subtitle == null ? 0 : 12),
+              padding: EdgeInsets.fromLTRB(20, 16, 12, widget.subtitle == null ? 0 : 4),
               child: Row(
                 children: [
                   // 图标：圆角方块底色 + 主题色图标，作为弹窗的视觉标识
