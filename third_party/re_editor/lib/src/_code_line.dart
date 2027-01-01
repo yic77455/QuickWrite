@@ -401,7 +401,10 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
   /// 首次移动时记录当前横向像素坐标，并在整个连续纵向移动过程中保持：
   /// 目标行字符长度不足时落到行末，长度足够时落到对应位置。
   void _moveVertically(AxisDirection direction, {bool extend = false}) {
-    final CodeLinePosition current = extend ? selection.extent : selection.start;
+    // 收起选区时向下移动从选区末端出发，向上移动从选区起点出发
+    final CodeLinePosition current = extend
+        ? selection.extent
+        : (direction == AxisDirection.down ? selection.end : selection.start);
     final double? desiredDx = _verticalDesiredDx ?? _render?.caretDxOf(current);
     _verticalDesiredDx = desiredDx;
     _movingVertically = true;
@@ -420,24 +423,23 @@ class _CodeLineEditingControllerImpl extends ValueNotifier<CodeLineEditingValue>
         return;
       }
       // 排版尚未就绪时退化为逐行移动，行内偏移取目标行长度与当前偏移的较小者
-      final CodeLinePosition anchor = extend || direction == AxisDirection.up ? current : selection.end;
       final int index;
       final int offset;
       if (direction == AxisDirection.up) {
-        if (anchor.index == 0) {
+        if (current.index == 0) {
           index = 0;
           offset = 0;
         } else {
-          index = anchor.index - 1;
-          offset = min(codeLines[index].length, anchor.offset);
+          index = current.index - 1;
+          offset = min(codeLines[index].length, current.offset);
         }
       } else {
-        if (anchor.index == codeLines.length - 1) {
+        if (current.index == codeLines.length - 1) {
           index = codeLines.length - 1;
           offset = codeLines.last.length;
         } else {
-          index = anchor.index + 1;
-          offset = min(codeLines[index].length, anchor.offset);
+          index = current.index + 1;
+          offset = min(codeLines[index].length, current.offset);
         }
       }
       selection = extend
