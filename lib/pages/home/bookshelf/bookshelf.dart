@@ -5,6 +5,7 @@ import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/providers/writing_stats_provider.dart';
 import 'package:quick_write/core/services/cloud_sync/cloud_sync_service.dart';
 import 'package:quick_write/core/services/multi_window_service.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/dialogs/integrity_check_dialog.dart';
 import 'package:quick_write/shared/widgets/app_guide.dart';
@@ -163,9 +164,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: Padding(
         // 桌面端左、上、下保持 32，右侧减小到 12，让滚动条更靠近窗体边框
-        // 移动端四周统一 24，避免左右留白不对称
+        // 移动端竖屏四周统一 24，横屏收窄上下留白以展示更多封面
         padding: PlatformCapabilities.isMobile
-            ? const EdgeInsets.all(24)
+            ? (MobileLayout.isLandscape(context)
+                ? const EdgeInsets.fromLTRB(20, 12, 20, 12)
+                : const EdgeInsets.all(24))
             : const EdgeInsets.only(left: 32, top: 32, bottom: 32, right: 12),
         child: PlatformCapabilities.isMobile
             ? booksGrid

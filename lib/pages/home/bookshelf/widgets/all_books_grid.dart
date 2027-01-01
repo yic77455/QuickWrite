@@ -8,6 +8,7 @@ import 'package:quick_write/core/models/book.dart';
 import 'package:quick_write/core/providers/bookshelf_provider.dart';
 import 'package:quick_write/core/services/cache_services/misc_cache_service.dart';
 import 'package:quick_write/core/services/multi_window_service.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/dialogs/export_dialog.dart';
 import 'package:quick_write/shared/dialogs/import_book_dialog.dart';
@@ -446,6 +447,7 @@ class _AllBooksGridState extends State<AllBooksGrid> {
         final metrics = _BookGridMetrics.resolve(
           constraints.maxWidth,
           reserveFloatingActions: !_isBatchMode,
+          landscape: PlatformCapabilities.isMobile && MobileLayout.isLandscape(context),
         );
 
         // 根据过滤后的书籍动态生成子组件
@@ -653,13 +655,14 @@ class _AllBooksGridState extends State<AllBooksGrid> {
   Widget build(BuildContext context) {
     // 根据当前分组过滤书籍
     final filteredBooks = _getFilteredBooks();
+    final bool landscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 标题栏和操作按钮
         _isBatchMode ? _buildBatchToolbar() : _buildNormalToolbar(),
-        const SizedBox(height: 24),
+        SizedBox(height: landscape ? 12 : 24),
 
         // 网格区域
         Expanded(
@@ -715,10 +718,14 @@ class _BookGridMetrics {
 
   // 移动端单本书的理想占位宽度（含列间距）
   static const double _mobileIdealItemWidth = 132;
+  // 移动端横屏单本书的理想占位宽度，减小封面以便一屏展示更多行
+  static const double _mobileLandscapeIdealItemWidth = 104;
   // 移动端卡片书名区域高度，可容纳两行书名
   static const double _mobileTitleAreaHeight = 46;
   // 移动端网格底部预留高度，避免最后一行被悬浮按钮组遮挡
   static const double _mobileGridBottomPadding = 88;
+  // 移动端横屏网格底部预留高度（悬浮按钮组横向展开）
+  static const double _mobileLandscapeGridBottomPadding = 76;
   // 移动端列间距
   static const double _mobileCrossAxisSpacing = 12;
 
@@ -743,12 +750,13 @@ class _BookGridMetrics {
   factory _BookGridMetrics.resolve(
     double availableWidth, {
     bool reserveFloatingActions = true,
+    bool landscape = false,
   }) {
-    // 移动端：一行至少放下三本书，并按实际列数均分可用宽度
+    // 移动端：一行至少放下三本书（横屏至少四本），并按实际列数均分可用宽度
     if (PlatformCapabilities.isMobile) {
       final crossAxisCount = math.max(
-        3,
-        (availableWidth / _mobileIdealItemWidth).floor(),
+        landscape ? 4 : 3,
+        (availableWidth / (landscape ? _mobileLandscapeIdealItemWidth : _mobileIdealItemWidth)).floor(),
       );
       // 减去列间距后均分，得到单本书卡片宽度
       final itemWidth =
@@ -763,10 +771,11 @@ class _BookGridMetrics {
         itemHeight: itemHeight,
         mainAxisExtent: itemHeight,
         crossAxisSpacing: _mobileCrossAxisSpacing,
-        // 移动端铺满可用宽度，让三列卡片均分整个区域
+        // 移动端铺满可用宽度，让卡片均分整个区域
         rightPadding: 0,
-        bottomPadding:
-            reserveFloatingActions ? _mobileGridBottomPadding : 0,
+        bottomPadding: reserveFloatingActions
+            ? (landscape ? _mobileLandscapeGridBottomPadding : _mobileGridBottomPadding)
+            : 0,
       );
     }
 

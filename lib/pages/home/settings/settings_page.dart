@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/home/settings/appearance_section.dart';
@@ -26,6 +27,46 @@ class SettingsPage extends StatelessWidget {
     // 左右边距：移动端屏幕较窄，收窄留白以提升内容占比
     final double horizontalPadding = PlatformCapabilities.isMobile ? 20 : 32;
     final double topPadding = PlatformCapabilities.isMobile ? 16 : 32;
+
+    // 移动端横屏：设置分组左右两栏展示，减少纵向滚动
+    if (PlatformCapabilities.isMobile && MobileLayout.isLandscape(context)) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildPageHeader(context, colorScheme),
+            const SizedBox(height: 12),
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    children: [
+                      AppearanceSection(),
+                      SizedBox(height: 16),
+                      StartupSection(),
+                    ],
+                  ),
+                ),
+                SizedBox(width: 20),
+                Expanded(
+                  child: Column(
+                    children: [
+                      DataManagementSection(),
+                      SizedBox(height: 16),
+                      UpdateSection(),
+                      SizedBox(height: 16),
+                      MoreSection(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
     return ListView(
       padding: EdgeInsets.fromLTRB(horizontalPadding, topPadding, horizontalPadding, 40),
@@ -68,23 +109,44 @@ class SettingsPage extends StatelessWidget {
 
   /// 构建页面顶部标题区域
   Widget _buildPageHeader(BuildContext context, ColorScheme colorScheme) {
+    final bool mobileLandscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
+    final Widget title = Text(
+      '全局设置',
+      style: (mobileLandscape ? context.headlineSmall : context.headlineMedium)?.copyWith(
+        fontWeight: FontWeight.bold,
+        letterSpacing: 0.2,
+      ),
+    );
+    final Widget subtitle = Text(
+      '调整外观、窗口行为和数据存储',
+      style: context.bodyMedium?.copyWith(
+        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+      ),
+    );
+
+    // 横屏标题与说明同行，节省纵向空间
+    if (mobileLandscape) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          title,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: subtitle,
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '全局设置',
-          style: context.headlineMedium?.copyWith(
-            fontWeight: FontWeight.bold,
-            letterSpacing: 0.2,
-          ),
-        ),
+        title,
         const SizedBox(height: 8),
-        Text(
-          '调整外观、窗口行为和数据存储',
-          style: context.bodyMedium?.copyWith(
-            color: colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
-          ),
-        ),
+        subtitle,
       ],
     );
   }

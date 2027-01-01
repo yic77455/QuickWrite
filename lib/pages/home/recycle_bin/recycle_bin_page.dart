@@ -10,6 +10,7 @@ import 'package:quick_write/core/models/volume.dart';
 import 'package:quick_write/core/providers/bookshelf_provider.dart';
 import 'package:quick_write/core/providers/home_state_provider.dart';
 import 'package:quick_write/core/providers/recycle_bin_provider.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/setting_group_tree.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
@@ -698,12 +699,19 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
           );
         }
 
+        final bool mobileLandscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
+
         return Column(
           children: [
-            // 页面标题：仅移动端展示，同时提供返回入口
-            if (PlatformCapabilities.isMobile) _buildMobileHeader(context),
-            // 顶部：Tab 切换栏
-            _buildTabBar(context),
+            // 移动端横屏：返回标题与 Tab 切换合并为一行，把纵向空间留给列表
+            if (mobileLandscape) ...[
+              _buildMobileLandscapeHeader(context, provider),
+            ] else ...[
+              // 页面标题：仅移动端竖屏展示，同时提供返回入口
+              if (PlatformCapabilities.isMobile) _buildMobileHeader(context),
+              // 顶部：Tab 切换栏
+              _buildTabBar(context),
+            ],
             // 工具栏（仅在对应视图有数据时显示）
             if ((_currentTab == 0 && !provider.isBooksEmpty) ||
                 (_currentTab == 1 && !provider.isItemsEmpty))
@@ -754,6 +762,39 @@ class _RecycleBinPageState extends State<RecycleBinPage> {
           ],
         );
       },
+    );
+  }
+
+  /// 构建移动端横屏标题区域：返回、标题与 Tab 切换同行展示
+  Widget _buildMobileLandscapeHeader(BuildContext context, RecycleBinProvider provider) {
+    final labels = [
+      '书籍回收站 (${provider.recycledBooksCount})',
+      '章节回收站 (${provider.recycledItemsCount})',
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+      child: MobilePageHeader(
+        title: Text(
+          '回收站',
+          style: context.headlineSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+            letterSpacing: 0.2,
+          ),
+        ),
+        onBack: () =>
+            context.read<HomeStateProvider>().setPage(HomePageEnum.tools),
+        actions: [
+          SizedBox(
+            width: 320,
+            child: SegmentedControl(
+              labels: labels,
+              selectedIndex: _currentTab,
+              onChanged: _switchTab,
+              height: 36,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/providers/bookshelf_provider.dart';
 import 'package:quick_write/core/providers/writing_stats_provider.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/word_count_utils.dart';
@@ -34,10 +35,13 @@ class _StatsPageState extends State<StatsPage> {
     final statsProvider = context.watch<WritingStatsProvider>();
     final bookshelf = context.watch<BookshelfProvider>();
 
-    // 桌面端为多列并排布局，移动端窄屏改为单列纵向排布
-    return PlatformCapabilities.isMobile
-        ? _buildMobileLayout(context, statsProvider, bookshelf)
-        : _buildDesktopLayout(context, statsProvider, bookshelf);
+    // 桌面端为多列并排布局，移动端竖屏单列纵向排布、横屏双列排布
+    if (PlatformCapabilities.isMobile) {
+      return MobileLayout.isLandscape(context)
+          ? _buildMobileLandscapeLayout(context, statsProvider, bookshelf)
+          : _buildMobileLayout(context, statsProvider, bookshelf);
+    }
+    return _buildDesktopLayout(context, statsProvider, bookshelf);
   }
 
   /// 桌面端布局：顶部工具栏 + 左右并排的统计区块
@@ -223,6 +227,99 @@ class _StatsPageState extends State<StatsPage> {
         _buildWordCountChart(context, statsProvider, colorScheme),
         const SizedBox(height: 12),
         _buildDurationChart(context, statsProvider, colorScheme),
+        const SizedBox(height: 16),
+
+        // 数据总览
+        OverviewCard(stats: statsProvider.overviewStats),
+      ],
+    );
+  }
+
+  /// 移动端横屏布局：标题与筛选同行，今日数据与日历、双图表左右并排
+  Widget _buildMobileLandscapeLayout(
+    BuildContext context,
+    WritingStatsProvider statsProvider,
+    BookshelfProvider bookshelf,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      children: [
+        // 顶部：标题、设置入口、书籍筛选与刷新同行
+        Row(
+          children: [
+            Text('码字统计', style: context.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+            _buildStatsSettingsButton(
+              context,
+              statsProvider,
+              iconSize: 20,
+              offset: const Offset(0, -1),
+            ),
+            const Spacer(),
+            SizedBox(
+              width: 200,
+              child: CustomDropdown(
+                width: double.infinity,
+                value: statsProvider.selectedBookUuid,
+                items: _buildBookItems(bookshelf),
+                onChanged: (value) => statsProvider.setSelectedBook(value),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _buildRefreshButton(context, statsProvider),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // 第一行：今日数据 + 码字日历
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: 2,
+                child: TodayStatsCard(
+                  stat: statsProvider.selectedDateStat,
+                  consecutiveDays: statsProvider.consecutiveDays,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: WritingCalendar(
+                  month: statsProvider.calendarMonth,
+                  calendarStats: statsProvider.calendarStats,
+                  selectedDate: statsProvider.selectedDate,
+                  onDateSelected: (date) => statsProvider.setSelectedDate(date),
+                  onPreviousMonth: () => statsProvider.changeCalendarMonth(-1),
+                  onNextMonth: () => statsProvider.changeCalendarMonth(1),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // 本周/本月切换
+        Row(
+          children: [
+            Text('创作趋势', style: context.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+            const Spacer(),
+            SizedBox(width: 160, child: _buildRangeSelector(statsProvider)),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // 第二行：字数图表 + 时长图表
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _buildWordCountChart(context, statsProvider, colorScheme)),
+            const SizedBox(width: 12),
+            Expanded(child: _buildDurationChart(context, statsProvider, colorScheme)),
+          ],
+        ),
         const SizedBox(height: 16),
 
         // 数据总览

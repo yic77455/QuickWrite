@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/providers/home_state_provider.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/utils/url_opener.dart';
@@ -26,6 +27,45 @@ class CloudSyncPage extends StatelessWidget {
     // 左右边距：移动端屏幕较窄，收窄留白以提升内容占比
     final double horizontalPadding = PlatformCapabilities.isMobile ? 20 : 32;
     final double topPadding = PlatformCapabilities.isMobile ? 16 : 32;
+
+    // 移动端横屏：内容分组左右两栏展示，减少纵向滚动
+    if (PlatformCapabilities.isMobile && MobileLayout.isLandscape(context)) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildPageHeader(context, colorScheme),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Expanded(
+                  child: Column(
+                    children: [
+                      SyncRiskBanner(),
+                      ConnectionSection(),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 20),
+                const Expanded(
+                  child: Column(
+                    children: [
+                      SyncSettingsSection(),
+                      SizedBox(height: 16),
+                      SyncStatusSection(),
+                      SizedBox(height: 16),
+                      CloudManageSection(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
     return ListView(
       padding: EdgeInsets.fromLTRB(horizontalPadding, topPadding, horizontalPadding, 40),
@@ -60,9 +100,10 @@ class CloudSyncPage extends StatelessWidget {
   /// 移动端在标题左侧放置返回按钮、右侧提供配置教程入口；
   /// 桌面端在标题旁提供配置教程入口，下方保留说明文字
   Widget _buildPageHeader(BuildContext context, ColorScheme colorScheme) {
+    final bool mobileLandscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
     final title = Text(
       '云同步',
-      style: context.headlineMedium?.copyWith(
+      style: (mobileLandscape ? context.headlineSmall : context.headlineMedium)?.copyWith(
         fontWeight: FontWeight.bold,
         letterSpacing: 0.2,
       ),
@@ -74,11 +115,11 @@ class CloudSyncPage extends StatelessWidget {
       ),
     );
 
-    // 移动端：返回进入云同步前的「工具」页面
+    // 移动端：返回进入云同步前的「工具」页面；横屏省略副标题以节省高度
     if (PlatformCapabilities.isMobile) {
       return MobilePageHeader(
         title: title,
-        subtitle: subtitle,
+        subtitle: mobileLandscape ? null : subtitle,
         onBack: () =>
             context.read<HomeStateProvider>().setPage(HomePageEnum.tools),
         actions: [
