@@ -9,6 +9,7 @@ import 'package:quick_write/core/providers/window_provider.dart';
 import 'package:quick_write/core/services/cache_services/window_cache_service.dart';
 import 'package:quick_write/core/services/multi_window_service.dart';
 import 'package:quick_write/core/services/tray_service.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/tab_close_guard.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
@@ -126,12 +127,6 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
   bool _cachedEditorCardHideTabBar = false;
   bool _cachedEditorCardIsFullscreen = false;
   Color? _cachedEditorCardSurface;
-
-  // 移动端左侧目录抽屉占屏幕宽度的比例
-  static const double _mobileDrawerWidthFactor = 0.75;
-
-  // 移动端右侧面板抽屉占屏幕宽度的比例
-  static const double _mobileRightDrawerWidthFactor = 0.75;
 
   // 注册到焦点管理器的按键提前拦截回调
   // 保存同一份引用，便于在 dispose 时精确移除
@@ -553,8 +548,7 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
     // 避免两层固定栏与键盘上方的工具栏互相挤压，同时让正文可见区域最大化；
     // 键盘收起后两层固定栏自动恢复
     final bool immersiveEditing =
-        MediaQuery.orientationOf(context) == Orientation.landscape &&
-        _keyboardVisible;
+        MobileLayout.isLandscape(context) && _keyboardVisible;
 
     // 顶部系统状态栏高度：取窗口视图的原始内边距，
     // 避免依赖会随键盘升降变化的应用内边距而触发重建
@@ -571,20 +565,19 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
       child: Scaffold(
         key: _mobileScaffoldKey,
         backgroundColor: colorScheme.secondaryContainer,
-        // 左侧抽屉：章节目录与设定，宽度占屏幕的 75%
+        // 左侧抽屉：章节目录与设定，竖屏占 75% 屏宽，横屏按舒适宽度展示
         // 抽屉底色与面板一致，避免系统状态栏区域与目录面板出现色差
         drawer: Drawer(
-          width: MediaQuery.sizeOf(context).width * _mobileDrawerWidthFactor,
+          width: MobileLayout.drawerWidth(context),
           backgroundColor: colorScheme.surface,
           // 抽屉内容加绘制隔离：滑出与收回只改变图层位置，可直接复用已缓存的图层
           child: const SafeArea(
             child: RepaintBoundary(child: LeftSidebar(forceExpanded: true)),
           ),
         ),
-        // 右侧抽屉：属性与工具面板，宽度占屏幕的 75%
+        // 右侧抽屉：属性与工具面板，竖屏占 75% 屏宽，横屏按舒适宽度展示
         endDrawer: Drawer(
-          width:
-              MediaQuery.sizeOf(context).width * _mobileRightDrawerWidthFactor,
+          width: MobileLayout.drawerWidth(context, fromRight: true),
           backgroundColor: colorScheme.surface,
           // 与左侧抽屉同理，隔离绘制避免抽屉滑动时逐帧重绘下方正文
           child: const SafeArea(
@@ -637,7 +630,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
                     // 工具栏会被压缩到该上限内，保证整列布局不溢出
                     final double chromeHeight = immersiveEditing
                         ? 0.0
-                        : MobileWorkspaceAppBar.contentHeight + topInset;
+                        : MobileWorkspaceAppBar.resolveContentHeight(context) +
+                              topInset;
                     final double barsMaxHeight = math.max(
                       0.0,
                       constraints.maxHeight - chromeHeight,
@@ -910,7 +904,8 @@ class _WorkspaceContentState extends State<_WorkspaceContent>
     final currentTab = workspaceProvider.currentTab;
 
     return Container(
-      height: 28,
+      // 横屏使用更小的状态栏高度
+      height: MobileLayout.isLandscape(context) ? 24 : 28,
       margin: const EdgeInsets.fromLTRB(2, 0, 2, 2),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(

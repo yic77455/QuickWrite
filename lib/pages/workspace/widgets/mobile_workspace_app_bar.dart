@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/pages/workspace/editor/outline_editor.dart';
 import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_format_card.dart';
@@ -18,6 +19,13 @@ import 'package:quick_write/pages/workspace/toolbar/widgets/mobile_tools_card.da
 class MobileWorkspaceAppBar extends StatefulWidget {
   /// 内容区高度（不含顶部状态栏安全区）
   static const double contentHeight = 52;
+
+  /// 横屏下的内容区高度（不含顶部状态栏安全区）
+  static const double landscapeContentHeight = 44;
+
+  /// 按屏幕方向取内容区高度
+  static double resolveContentHeight(BuildContext context) =>
+      MobileLayout.isLandscape(context) ? landscapeContentHeight : contentHeight;
 
   /// 图标按钮的点击热区边长
   static const double _buttonSize = 44;
@@ -91,10 +99,8 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
       child: SafeArea(
         top: true,
         bottom: false,
-        left: false,
-        right: false,
         child: SizedBox(
-          height: MobileWorkspaceAppBar.contentHeight,
+          height: MobileWorkspaceAppBar.resolveContentHeight(context),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: MobileWorkspaceAppBar._horizontalPadding),
             child: Row(

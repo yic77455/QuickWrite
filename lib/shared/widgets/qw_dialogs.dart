@@ -2,20 +2,11 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/press_scale.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
-
-/// 移动端弹窗距离屏幕左右两侧的最小间距
-///
-/// 移动端屏幕较窄，弹窗宽度需据此收窄，避免左右两侧完全贴边
-const double _mobileDialogHorizontalMargin = 20;
-
-/// 弹窗距离安全区上下边缘的最小留白
-///
-/// 弹窗的最大高度据此从安全区高度折算，保证不论窗口大小都能完整显示
-const double _dialogVerticalMargin = 24;
 
 /// 弹窗底部与输入法顶部之间需保持的最小间距
 ///
@@ -50,6 +41,7 @@ const double _subtitleCloseRise = 6;
 /// 提供可拖拽、圆角、阴影的弹窗容器
 /// [adaptiveHeight] 是否自适应高度，为 true 时 height 作为最大高度（移动端放宽至屏幕可用高度）
 /// [anchorTop] 是否锚定顶部，为 true 时高度变化仅调整底部，顶部位置不变（需配合 adaptiveHeight 使用）
+/// [landscapeWidth] 移动端横屏下的宽度，为空时沿用 [width]
 /// [draggable] 是否允许拖拽，默认为 true；移动端始终禁用拖拽
 /// [dialogInteractiveNotifier] 动态控制对话框的交互状态（拖拽和关闭），为 false 时禁止拖拽和点击遮罩关闭
 /// [titleIcon] 标题栏图标，为空时标题栏只显示主标题
@@ -57,7 +49,7 @@ const double _subtitleCloseRise = 6;
 /// [subtitle] 标题栏副标题，为空时不显示副标题
 /// [titleNotifier] 动态标题，传入后标题栏随其值更新
 ///
-/// 移动端会将弹窗宽度收窄至左右两侧各留出 [_mobileDialogHorizontalMargin] 的间距
+/// 移动端会将弹窗宽度收窄至左右两侧各留出边距，横屏可按 [landscapeWidth] 放宽
 Future<T?> showDialogBase<T>({
   required BuildContext context,
   required String title,
@@ -68,6 +60,7 @@ Future<T?> showDialogBase<T>({
   ValueListenable<String>? titleNotifier,
   double width = 400,
   double height = 300,
+  double? landscapeWidth,
   bool showCloseButton = true,
   bool adaptiveHeight = false,
   bool anchorTop = false,
@@ -82,8 +75,7 @@ Future<T?> showDialogBase<T>({
   double effectiveWidth = width;
   bool effectiveDraggable = draggable;
   if (PlatformCapabilities.isMobile) {
-    final double maxWidth = MediaQuery.sizeOf(context).width - _mobileDialogHorizontalMargin * 2;
-    if (effectiveWidth > maxWidth) effectiveWidth = maxWidth;
+    effectiveWidth = MobileLayout.dialogWidth(context, width: width, landscapeWidth: landscapeWidth);
     effectiveDraggable = false;
   }
 
@@ -262,8 +254,8 @@ class _DraggableDialogState extends State<_DraggableDialog> {
   /// [usableHeight] 为扣除系统安全区后的高度，[keyboardInset] 为当前生效的输入法高度
   /// （后台弹窗不受输入法影响，传入 0）；可用高度据此扣减，
   /// 弹窗收窄后仍能完整显示在输入法上方（内容超出时自动转为滚动）
-  double _screenAvailableHeight(double usableHeight, double keyboardInset) {
-    final double visible = usableHeight - keyboardInset - _dialogVerticalMargin * 2;
+  double _screenAvailableHeight(BuildContext context, double usableHeight, double keyboardInset) {
+    final double visible = usableHeight - keyboardInset - MobileLayout.dialogVerticalMargin(context) * 2;
     return math.max(0, visible);
   }
 
@@ -315,7 +307,7 @@ class _DraggableDialogState extends State<_DraggableDialog> {
     // 弹窗底部需保持在输入法顶部上方 [_keyboardDialogGap] 处，据此得到所需上移量
     final double desiredShift = naturalDialogBottom + _keyboardDialogGap - keyboardTop;
     // 上移量上限：确保弹窗顶部不会越过安全区顶部留白而被顶出屏幕
-    final double maxShift = math.max(0, naturalDialogTop - safeTop - _dialogVerticalMargin);
+    final double maxShift = math.max(0, naturalDialogTop - safeTop - MobileLayout.dialogVerticalMargin(context));
     final double shift = desiredShift.clamp(0, maxShift).toDouble();
 
     if ((shift - _keyboardShift).abs() > 0.5) {
@@ -381,8 +373,10 @@ class _DraggableDialogState extends State<_DraggableDialog> {
     final double usableHeight = math.max(0, screenSize.height - safePadding.top - safePadding.bottom);
     _scheduleKeyboardShiftUpdate(screenSize.height, keyboardInset, safePadding.top);
 
-    final double available = _screenAvailableHeight(usableHeight, keyboardInset);
+    final double available = _screenAvailableHeight(context, usableHeight, keyboardInset);
     final double maxHeight = _resolveMaxHeight(available);
+    // 横屏时收紧标题栏上下留白与图标尺寸
+    final bool compactChrome = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
     // 绝对定位模式（固定高度/锚定顶部）计算基础位置所参照的高度：
     // 以「声明高度与可用高度中的较小值」为参照，使弹窗按设计高度居中，
     // 且内容高度变化时（锚定顶部模式）顶部位置保持稳定
@@ -409,21 +403,23 @@ class _DraggableDialogState extends State<_DraggableDialog> {
           if (widget.title.isNotEmpty)
             Padding(
               // 副标题存在时在标题栏下方留出间距，避免与内容贴得过近
-              padding: EdgeInsets.fromLTRB(20, 16, 12, widget.subtitle == null ? 0 : 4),
+              padding: compactChrome
+                  ? EdgeInsets.fromLTRB(16, 10, 8, widget.subtitle == null ? 0 : 4)
+                  : EdgeInsets.fromLTRB(20, 16, 12, widget.subtitle == null ? 0 : 4),
               child: Row(
                 children: [
                   // 图标：圆角方块底色 + 主题色图标，作为弹窗的视觉标识
                   if (widget.titleIcon != null) ...[
                     Container(
-                      width: 36,
-                      height: 36,
+                      width: compactChrome ? 32 : 36,
+                      height: compactChrome ? 32 : 36,
                       decoration: BoxDecoration(
                         color: colorScheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(widget.titleIcon, size: 18, color: colorScheme.primary),
+                      child: Icon(widget.titleIcon, size: compactChrome ? 16 : 18, color: colorScheme.primary),
                     ),
-                    const SizedBox(width: 12),
+                    SizedBox(width: compactChrome ? 10 : 12),
                   ],
                   Expanded(
                     child: Column(
