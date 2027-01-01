@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:quick_write/core/models/book.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/core/providers/bookshelf_provider.dart';
@@ -17,6 +18,12 @@ import 'package:quick_write/shared/widgets/qw_text_field.dart';
 /// 竖向排列下输入框不再随剩余空间伸展，改用固定高度保证多行输入有足够的可视区域
 const double _mobileSynopsisHeight = 120;
 
+/// 移动端横屏简介输入框的固定高度
+const double _mobileLandscapeSynopsisHeight = 90;
+
+/// 移动端横屏封面宽度
+const double _mobileLandscapeCoverWidth = 116;
+
 /// 显示新建作品弹窗
 Future<void> showNewBookDialog(BuildContext context) {
   return showDialogBase(
@@ -24,6 +31,7 @@ Future<void> showNewBookDialog(BuildContext context) {
     title: '新建作品',
     width: 560,
     height: 360,
+    landscapeWidth: 440,
     // 移动端内容竖向排列、高度随内容变化，需启用自适应高度；桌面端保持固定高度
     adaptiveHeight: PlatformCapabilities.isMobile,
     content: const _NewBookDialogContent(),
@@ -37,6 +45,7 @@ Future<void> showEditBookDialog(BuildContext context, BookModel book) {
     title: '修改信息',
     width: 560,
     height: 360,
+    landscapeWidth: 440,
     // 移动端内容竖向排列、高度随内容变化，需启用自适应高度；桌面端保持固定高度
     adaptiveHeight: PlatformCapabilities.isMobile,
     content: _NewBookDialogContent(book: book),
@@ -347,8 +356,37 @@ class _NewBookDialogContentState extends State<_NewBookDialogContent> {
         builder: (context, constraints) {
           final double availableWidth = constraints.maxWidth;
 
-          // 移动端：居中封面、书名、简介自上而下竖向排列
+          // 移动端：竖屏自上而下排列，横屏左侧封面、右侧输入与按钮
           if (PlatformCapabilities.isMobile) {
+            if (MobileLayout.isLandscape(context)) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildCoverSection(
+                    colorScheme,
+                    availableWidth,
+                    mobileCoverWidth: _mobileLandscapeCoverWidth,
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildTitleField(colorScheme),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: _mobileLandscapeSynopsisHeight,
+                          child: _buildSynopsisField(),
+                        ),
+                        const SizedBox(height: 16),
+                        _buildButtonRow(),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -403,11 +441,15 @@ class _NewBookDialogContentState extends State<_NewBookDialogContent> {
   ///
   /// 桌面端：固定宽度的封面预览框 + 下方「选择封面」按钮
   /// 移动端：封面等比缩小到与书架页封面相当的大小，水平居中，去掉按钮，改由点击封面本身选择封面
-  Widget _buildCoverSection(ColorScheme colorScheme, double availableWidth) {
-    // 移动端：封面宽度取内容区可用宽度的三分之一，
+  Widget _buildCoverSection(
+    ColorScheme colorScheme,
+    double availableWidth, {
+    double? mobileCoverWidth,
+  }) {
+    // 移动端：封面宽度默认取内容区可用宽度的三分之一，
     // 与书架页每行三列时单本书的封面视觉大小相当
     if (PlatformCapabilities.isMobile) {
-      final double coverWidth = availableWidth / 3;
+      final double coverWidth = mobileCoverWidth ?? availableWidth / 3;
 
       // 竖向排列下封面单独占一行，水平居中显示
       return Center(

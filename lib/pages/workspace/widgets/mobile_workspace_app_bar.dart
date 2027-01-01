@@ -184,7 +184,7 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
   Future<void> _showFormatCard(BuildContext context) async {
     final layout = _resolveCardLayout(
       context,
-      maxWidth: MobileFormatCard.maxWidth,
+      maxWidth: MobileFormatCard.maxWidthFor(context),
       screenMargin: MobileFormatCard.screenMargin,
     );
     if (layout == null) return;
@@ -225,7 +225,7 @@ class _MobileWorkspaceAppBarState extends State<MobileWorkspaceAppBar> {
   Future<void> _showToolsCard(BuildContext context) async {
     final layout = _resolveCardLayout(
       context,
-      maxWidth: MobileToolsCard.maxWidth,
+      maxWidth: MobileToolsCard.maxWidthFor(context),
       screenMargin: MobileToolsCard.screenMargin,
     );
     if (layout == null) return;

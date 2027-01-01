@@ -1,7 +1,10 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_text_field.dart';
 
@@ -30,6 +33,7 @@ class ColorPickerDialog {
       width: 360,
       // 高度随内容自适应，超出该高度时内容整体滚动
       height: 520,
+      landscapeWidth: 550,
       adaptiveHeight: true,
       content: _ColorPickerDialogContent(initialColor: initColor),
     );
@@ -53,6 +57,15 @@ const double _pickerRowGap = 16;
 
 /// 色块行与下方输入框之间的间距
 const double _pickerBottomGap = 16;
+
+/// 横屏色板区域高度
+const double _landscapePickerAreaHeight = 160;
+
+/// 横屏色板与下方控件的间距
+const double _landscapePickerBottomGap = 12;
+
+/// 横屏右侧色值与按钮区域的宽度
+const double _landscapeControlWidth = 190;
 
 /// 颜色选择器对话框内容
 class _ColorPickerDialogContent extends StatefulWidget {
@@ -115,13 +128,17 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
   }
 
   /// 构建色板、色块与色相条
-  Widget _buildPicker() {
+  Widget _buildPicker({
+    double width = _pickerWidth,
+    double areaHeight = _pickerAreaHeight,
+    double bottomGap = _pickerBottomGap,
+  }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          width: _pickerWidth,
-          height: _pickerAreaHeight,
+          width: width,
+          height: areaHeight,
           child: ColorPickerArea(_hsvColor, _onHsvColorChanged, PaletteType.hsvWithHue),
         ),
         const SizedBox(height: _pickerRowGap),
@@ -133,7 +150,7 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
               Expanded(
                 child: Center(
                   child: SizedBox(
-                    width: _pickerWidth - 75,
+                    width: math.max(0, width - 75),
                     height: 40,
                     child: ColorPickerSlider(
                       TrackType.hue,
@@ -147,7 +164,7 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
             ],
           ),
         ),
-        const SizedBox(height: _pickerBottomGap),
+        SizedBox(height: bottomGap),
       ],
     );
   }
@@ -165,6 +182,8 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final bool landscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
+    if (landscape) return _buildLandscapeLayout(colorScheme);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -174,51 +193,97 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
           _buildPicker(),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
-            child: QwTextField(
-              controller: _textController,
-              autofocus: false,
-              maxLines: 1,
-              textAlignVertical: TextAlignVertical.center,
-              maxLength: 6,
-              inputFormatters: [
-                UpperCaseTextFormatter(),
-                // 仅保留十六进制字符，粘贴带 # 的色值时自动去除 #
-                FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
-              ],
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: '颜色值',
-                counterText: '',
-                prefixIcon: const Icon(Icons.tag, size: 18),
-                prefixIconConstraints: const BoxConstraints(minWidth: 40),
-                filled: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: colorScheme.primary, width: 1.4),
-                ),
-              ),
-            ),
+            child: _buildHexField(colorScheme),
           ),
-          // 操作按钮：取消 / 确定
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-              const SizedBox(width: 12),
-              FilledButton(onPressed: _confirm, child: const Text('确定')),
-            ],
-          ),
+          _buildActionButtons(),
         ],
       ),
+    );
+  }
+
+  /// 横屏布局：左侧色板、右侧色值与操作按钮
+  Widget _buildLandscapeLayout(ColorScheme colorScheme) {
+    final double pickerHeight = _landscapePickerAreaHeight + _pickerRowGap + 40 + _landscapePickerBottomGap;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final double controlWidth = math.min(_landscapeControlWidth, constraints.maxWidth * 0.4);
+          final double pickerWidth = math.min(_pickerWidth, constraints.maxWidth - controlWidth - 20);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildPicker(
+                width: pickerWidth,
+                areaHeight: _landscapePickerAreaHeight,
+                bottomGap: _landscapePickerBottomGap,
+              ),
+              const SizedBox(width: 20),
+              SizedBox(
+                width: controlWidth,
+                height: pickerHeight,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildHexField(colorScheme),
+                    const Spacer(),
+                    _buildActionButtons(),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// 构建十六进制色值输入框
+  Widget _buildHexField(ColorScheme colorScheme) {
+    return QwTextField(
+      controller: _textController,
+      autofocus: false,
+      maxLines: 1,
+      textAlignVertical: TextAlignVertical.center,
+      maxLength: 6,
+      inputFormatters: [
+        UpperCaseTextFormatter(),
+        // 仅保留十六进制字符，粘贴带 # 的色值时自动去除 #
+        FilteringTextInputFormatter.allow(RegExp('[0-9a-fA-F]')),
+      ],
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: '颜色值',
+        counterText: '',
+        prefixIcon: const Icon(Icons.tag, size: 18),
+        prefixIconConstraints: const BoxConstraints(minWidth: 40),
+        filled: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: colorScheme.primary, width: 1.4),
+        ),
+      ),
+    );
+  }
+
+  /// 构建操作按钮：取消 / 确定
+  Widget _buildActionButtons() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        const SizedBox(width: 12),
+        FilledButton(onPressed: _confirm, child: const Text('确定')),
+      ],
     );
   }
 }

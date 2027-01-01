@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/models/quick_phrase.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:re_editor/re_editor.dart';
 
@@ -12,6 +14,12 @@ const double _anchorGap = 4;
 
 /// 浮层宽度
 const double _popupWidth = 200;
+
+/// 横屏浮层宽度
+const double _landscapePopupWidth = 260;
+
+/// 上方空间少于该值时，横屏改在图标左侧弹出
+const double _landscapeMinAboveHeight = 200;
 
 /// 浮层内容的最大高度，短语较多时列表在内部滚动
 const double _maxPopupHeight = 320;
@@ -70,25 +78,34 @@ class _QuickPhrasePopupState extends State<QuickPhrasePopup> {
     final Size screenSize = MediaQuery.sizeOf(context);
     final double topLimit = MediaQuery.paddingOf(context).top + _screenMargin;
 
+    final bool landscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
+    final double preferredWidth = landscape ? _landscapePopupWidth : _popupWidth;
     // 浮层宽度在窄屏上收窄，避免左右两侧贴边
     final double width = math.min(
-      _popupWidth,
+      preferredWidth,
       screenSize.width - _screenMargin * 2,
     );
-    // 右边缘与图标右边缘对齐，空间不足时向左收敛到屏幕留白内
+    final double aboveAvailable = widget.anchorRect.top - _anchorGap - topLimit;
+    // 横屏上方空间不足时改为贴在图标左侧弹出，获得更大的展示高度
+    final bool sideLayout = landscape &&
+        aboveAvailable < _landscapeMinAboveHeight &&
+        widget.anchorRect.left - _anchorGap - width >= _screenMargin;
+    // 右边缘与图标对齐（或悬停于图标左侧），空间不足时向左收敛到屏幕留白内
     final double maxLeft = math.max(
       _screenMargin,
       screenSize.width - width - _screenMargin,
     );
-    final double left = (widget.anchorRect.right - width)
-        .clamp(_screenMargin, maxLeft)
-        .toDouble();
-    // 底部对齐图标顶部上方，高度由内容决定
-    final double bottom =
-        screenSize.height - widget.anchorRect.top + _anchorGap;
+    final double left = sideLayout
+        ? widget.anchorRect.left - _anchorGap - width
+        : (widget.anchorRect.right - width).clamp(_screenMargin, maxLeft).toDouble();
+    // 顶部模式底边在图标上方，侧边模式底边与图标底边对齐
+    final double bottom = sideLayout
+        ? screenSize.height - widget.anchorRect.bottom
+        : screenSize.height - widget.anchorRect.top + _anchorGap;
     // 浮层向上伸展，最多占用到状态栏下方的可用高度
-    final double availableHeight =
-        widget.anchorRect.top - _anchorGap - topLimit;
+    final double availableHeight = sideLayout
+        ? widget.anchorRect.bottom - _anchorGap - topLimit
+        : aboveAvailable;
     final double maxHeight = math.max(
       0.0,
       math.min(availableHeight, _maxPopupHeight),
@@ -112,7 +129,7 @@ class _QuickPhrasePopupState extends State<QuickPhrasePopup> {
             ),
           ),
 
-          // 悬浮菜单主体，从图标上方弹出
+          // 悬浮菜单主体，从图标上方或左侧弹出
           Positioned(
             left: left,
             bottom: bottom,

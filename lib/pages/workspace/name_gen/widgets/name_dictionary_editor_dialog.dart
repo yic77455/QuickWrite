@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import 'package:quick_write/core/models/name_gen/name_dictionary.dart';
 import 'package:quick_write/core/utils/ime_cursor_fixer.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 import 'package:quick_write/shared/widgets/qw_dropdown.dart';
@@ -203,11 +205,13 @@ class _NameDictionaryEditorContentState extends State<_NameDictionaryEditorConte
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isEditing = widget.dictionary != null;
+    final bool landscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
+    final double fieldGap = landscape ? 12 : 16;
 
     return Padding(
       // 仅保留上下留白，左右留白交由滚动视图与按钮行分别处理，
       // 使滚动条贴靠弹窗右缘显示
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: EdgeInsets.symmetric(vertical: landscape ? 10 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -222,7 +226,7 @@ class _NameDictionaryEditorContentState extends State<_NameDictionaryEditorConte
                   _buildFieldLabel(context, '词典名称'),
                   const SizedBox(height: 8),
                   _buildNameField(context),
-                  const SizedBox(height: 16),
+                  SizedBox(height: fieldGap),
                   // 类别选择（编辑时不可修改，避免词条分组错位）
                   if (!isEditing) ...[
                     _buildFieldLabel(context, '类别'),
@@ -235,17 +239,17 @@ class _NameDictionaryEditorContentState extends State<_NameDictionaryEditorConte
                           .toList(),
                       onChanged: (value) => _onCategoryChanged(NameCategory.fromId(value)),
                     ),
-                    const SizedBox(height: 16),
+                    SizedBox(height: fieldGap),
                   ],
                   // 名在前顺序（仅人物名）
                   if (_category == NameCategory.person) ...[
                     _buildGivenFirstSwitch(context),
-                    const SizedBox(height: 16),
+                    SizedBox(height: fieldGap),
                   ],
                   // 词组池数量（仅其他类别）
                   if (_category == NameCategory.other) ...[
                     _buildPoolCountRow(context),
-                    const SizedBox(height: 16),
+                    SizedBox(height: fieldGap),
                   ],
                   // 各组词条
                   for (final key in NamePoolKeys.keysOf(_category, partCount: _partCount)) ...[
@@ -255,7 +259,7 @@ class _NameDictionaryEditorContentState extends State<_NameDictionaryEditorConte
                     ),
                     const SizedBox(height: 8),
                     _buildPoolField(context, key),
-                    const SizedBox(height: 16),
+                    SizedBox(height: fieldGap),
                   ],
                 ],
               ),

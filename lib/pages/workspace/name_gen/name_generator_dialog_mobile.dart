@@ -7,6 +7,7 @@ import 'package:quick_write/core/models/name_gen/name_gen_options.dart';
 import 'package:quick_write/core/services/cache_services/name_gen_cache_service.dart';
 import 'package:quick_write/core/services/cloud_sync/cloud_sync_service.dart';
 import 'package:quick_write/core/services/name_gen/name_generator.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/pages/workspace/name_gen/widgets/name_dictionary_editor_dialog.dart';
 import 'package:quick_write/pages/workspace/name_gen/widgets/name_dictionary_sheet.dart';
@@ -45,6 +46,7 @@ Future<void> showMobileNameGeneratorDialog({required BuildContext context}) {
     titleIcon: Icons.casino_outlined,
     width: 420,
     height: 620,
+    landscapeWidth: 640,
     content: const _MobileNameGeneratorDialog(),
   );
 }
@@ -411,6 +413,7 @@ class _MobileNameGeneratorDialogState extends State<_MobileNameGeneratorDialog> 
 
   @override
   Widget build(BuildContext context) {
+    if (MobileLayout.isLandscape(context)) return _buildLandscapeLayout(context);
     return Column(
       children: [
         // 主内容区可滚动；生成按钮固定于底部，便于随时触发生成
@@ -418,11 +421,7 @@ class _MobileNameGeneratorDialogState extends State<_MobileNameGeneratorDialog> 
           child: ListView(
             padding: const EdgeInsets.fromLTRB(_horizontalPadding, 12, _horizontalPadding, 4),
             children: [
-              _buildCategorySelector(),
-              const SizedBox(height: 16),
-              _buildDictionarySelector(),
-              const SizedBox(height: 16),
-              ..._buildOptions(),
+              ..._buildSettingItems(gap: 16),
               const SizedBox(height: 20),
               _buildResultsSection(),
             ],
@@ -431,6 +430,53 @@ class _MobileNameGeneratorDialogState extends State<_MobileNameGeneratorDialog> 
         _buildGenerateBar(),
       ],
     );
+  }
+
+  /// 横屏布局：左侧参数、右侧结果区与生成按钮
+  Widget _buildLandscapeLayout(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 5,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(_horizontalPadding, 12, 12, 12),
+            children: _buildSettingItems(gap: 12),
+          ),
+        ),
+        VerticalDivider(
+          width: 1,
+          thickness: 1,
+          color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+        ),
+        Expanded(
+          flex: 6,
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, _horizontalPadding, 4),
+                  children: [_buildResultsSection()],
+                ),
+              ),
+              _buildGenerateBar(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 构建类别、词典与参数等设置项
+  List<Widget> _buildSettingItems({required double gap}) {
+    return [
+      _buildCategorySelector(),
+      SizedBox(height: gap),
+      _buildDictionarySelector(),
+      SizedBox(height: gap),
+      ..._buildOptions(),
+    ];
   }
 
   /// 构建类别切换栏

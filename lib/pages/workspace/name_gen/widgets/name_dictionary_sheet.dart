@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/constants/material_icons.dart';
 import 'package:quick_write/core/models/name_gen/name_dictionary.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/typography_extension.dart';
 import 'package:quick_write/shared/widgets/press_scale.dart';
+import 'package:quick_write/shared/widgets/qw_dialogs.dart';
 
 /// 词典管理弹窗的操作类型
 enum NameDictionarySheetActionType {
@@ -47,6 +50,23 @@ Future<NameDictionarySheetAction?> showNameDictionarySheet({
   required List<NameDictionary> dictionaries,
   required String selectedId,
 }) {
+  // 横屏改用居中弹窗展示词典列表
+  if (PlatformCapabilities.isMobile && MobileLayout.isLandscape(context)) {
+    return showDialogBase<NameDictionarySheetAction>(
+      context: context,
+      title: '词典',
+      subtitle: '共 ${dictionaries.length} 个词典',
+      titleIcon: MaterialIcons.book_4,
+      width: 420,
+      height: 480,
+      content: _NameDictionarySheet(
+        dictionaries: dictionaries,
+        selectedId: selectedId,
+        inDialog: true,
+      ),
+    );
+  }
+
   final colorScheme = Theme.of(context).colorScheme;
 
   return showModalBottomSheet<NameDictionarySheetAction>(
@@ -72,16 +92,30 @@ class _NameDictionarySheet extends StatelessWidget {
   /// 当前选中的词典 ID
   final String selectedId;
 
+  /// 是否以居中弹窗的形式展示
+  final bool inDialog;
+
   /// 弹窗内容的最大高度占屏幕高度的比例
   static const double _maxHeightRatio = 0.7;
 
   const _NameDictionarySheet({
     required this.dictionaries,
     required this.selectedId,
+    this.inDialog = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (inDialog) {
+      return Column(
+        children: [
+          Expanded(child: _buildList(context, shrinkWrap: false)),
+          const Divider(height: 1),
+          _buildCreateButton(context),
+        ],
+      );
+    }
+
     final colorScheme = Theme.of(context).colorScheme;
 
     return ConstrainedBox(
@@ -124,39 +158,48 @@ class _NameDictionarySheet extends StatelessWidget {
               ),
             ),
             // 词典列表
-            Flexible(
-              child: dictionaries.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Text(
-                        '暂无词典',
-                        style: context.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    )
-                  : ListView.builder(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      itemCount: dictionaries.length,
-                      itemBuilder: (context, index) => _buildTile(context, dictionaries[index]),
-                    ),
-            ),
+            Flexible(child: _buildList(context, shrinkWrap: true)),
             const Divider(height: 1),
-            // 底部操作：新建词典
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: SizedBox(
-                width: double.infinity,
-                height: _createButtonHeight,
-                child: FilledButton.tonalIcon(
-                  onPressed: () => Navigator.of(context)
-                      .pop(const NameDictionarySheetAction(NameDictionarySheetActionType.create)),
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('新建词典'),
-                  style: FilledButton.styleFrom(padding: EdgeInsets.zero),
-                ),
-              ),
-            ),
+            _buildCreateButton(context),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 构建词典列表
+  Widget _buildList(BuildContext context, {required bool shrinkWrap}) {
+    if (dictionaries.isEmpty) {
+      final Widget emptyHint = Text(
+        '暂无词典',
+        textAlign: TextAlign.center,
+        style: context.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      );
+      return inDialog
+          ? Center(child: emptyHint)
+          : Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: emptyHint);
+    }
+    return ListView.builder(
+      shrinkWrap: shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      itemCount: dictionaries.length,
+      itemBuilder: (context, index) => _buildTile(context, dictionaries[index]),
+    );
+  }
+
+  /// 构建底部新建词典按钮
+  Widget _buildCreateButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: SizedBox(
+        width: double.infinity,
+        height: _createButtonHeight,
+        child: FilledButton.tonalIcon(
+          onPressed: () => Navigator.of(context)
+              .pop(const NameDictionarySheetAction(NameDictionarySheetActionType.create)),
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: const Text('新建词典'),
+          style: FilledButton.styleFrom(padding: EdgeInsets.zero),
         ),
       ),
     );

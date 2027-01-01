@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 import 'package:quick_write/core/models/chapter.dart';
 import 'package:quick_write/core/providers/workspace_provider.dart';
 import 'package:quick_write/core/utils/clipboard_state_cache.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/core/utils/code_line_selection_utils.dart';
 import 'package:quick_write/core/utils/paragraph_formatter.dart';
 import 'package:quick_write/pages/workspace/editor/novel_editor.dart';
@@ -56,11 +58,21 @@ class MobileToolsCard extends StatelessWidget {
   /// 卡片最大宽度
   static const double maxWidth = SettingsCard.maxWidth;
 
+  /// 横屏下的卡片最大宽度
+  static const double landscapeMaxWidth = 320;
+
   /// 卡片与屏幕左右边缘的最小留白
   static const double screenMargin = SettingsCard.screenMargin;
 
   /// 每行的图标数量（不足时补空位，保证各行图标纵向对齐）
   static const int _columns = 3;
+
+  /// 横屏下每行的图标数量
+  static const int _landscapeColumns = 4;
+
+  /// 按屏幕方向取卡片最大宽度
+  static double maxWidthFor(BuildContext context) =>
+      PlatformCapabilities.isMobile && MobileLayout.isLandscape(context) ? landscapeMaxWidth : maxWidth;
 
   /// 编辑分区的固定入口
   static const List<_ToolEntry> _editEntries = [
@@ -167,7 +179,11 @@ class MobileToolsCard extends StatelessWidget {
         ..._otherSections,
       if (isNotesWorkspace) _otherSections[1],
     ];
+    final bool landscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
+    final int columns = landscape ? _landscapeColumns : _columns;
+
     return SettingsCard(
+      width: math.min(maxWidthFor(context), MediaQuery.sizeOf(context).width - screenMargin * 2),
       maxHeight: maxHeight,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -178,25 +194,25 @@ class MobileToolsCard extends StatelessWidget {
             if (i > 0) SettingsCard.divider(context),
             SettingsCard.groupLabel(context, sections[i].label),
             const SizedBox(height: SettingsCard.labelSpacing),
-            ..._buildSectionRows(sections[i].entries),
+            ..._buildSectionRows(sections[i].entries, columns),
           ],
         ],
       ),
     );
   }
 
-  /// 将分区内的工具项按 [_columns] 个一行拆分为若干行
-  List<Widget> _buildSectionRows(List<_ToolEntry> entries) {
+  /// 将分区内的工具项按 [columns] 个一行拆分为若干行
+  List<Widget> _buildSectionRows(List<_ToolEntry> entries, int columns) {
     final rows = <Widget>[];
-    for (int i = 0; i < entries.length; i += _columns) {
+    for (int i = 0; i < entries.length; i += columns) {
       if (i > 0) rows.add(const SizedBox(height: 6));
-      rows.add(_buildRow(entries.sublist(i, math.min(i + _columns, entries.length))));
+      rows.add(_buildRow(entries.sublist(i, math.min(i + columns, entries.length)), columns));
     }
     return rows;
   }
 
   /// 构建一行工具项，并为不足一行的部分补空位，保证各行图标纵向对齐
-  Widget _buildRow(List<_ToolEntry> entries) {
+  Widget _buildRow(List<_ToolEntry> entries, int columns) {
     final bool paragraphUnavailable = isOutlineTab || isSettingGraphTab;
     return Row(
       children: [
@@ -214,7 +230,7 @@ class MobileToolsCard extends StatelessWidget {
               onTap: () => onSelected(entry.action),
             ),
           ),
-        for (int i = entries.length; i < _columns; i++) const Expanded(child: SizedBox()),
+        for (int i = entries.length; i < columns; i++) const Expanded(child: SizedBox()),
       ],
     );
   }

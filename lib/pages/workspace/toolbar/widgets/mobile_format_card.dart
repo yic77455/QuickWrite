@@ -1,8 +1,11 @@
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:quick_write/core/services/font_service.dart';
 import 'package:quick_write/core/services/settings_service.dart';
 import 'package:quick_write/core/utils/color_utils.dart';
+import 'package:quick_write/core/utils/mobile_layout.dart';
+import 'package:quick_write/core/utils/platform_capabilities.dart';
 import 'package:quick_write/pages/workspace/right_sidebar/widgets/right_sidebar_widgets.dart';
 import 'package:quick_write/shared/dialogs/color_picker_dialog.dart';
 import 'package:quick_write/shared/widgets/widgets.dart';
@@ -20,8 +23,15 @@ class MobileFormatCard extends StatefulWidget {
   /// 卡片最大宽度
   static const double maxWidth = SettingsCard.maxWidth;
 
+  /// 横屏下的卡片最大宽度（正文与标题左右两栏）
+  static const double landscapeMaxWidth = 440;
+
   /// 卡片与屏幕左右边缘的最小留白
   static const double screenMargin = SettingsCard.screenMargin;
+
+  /// 按屏幕方向取卡片最大宽度
+  static double maxWidthFor(BuildContext context) =>
+      PlatformCapabilities.isMobile && MobileLayout.isLandscape(context) ? landscapeMaxWidth : maxWidth;
 
   /// 字体与字号作用的编辑器
   final MobileFormatTarget target;
@@ -53,56 +63,108 @@ class _MobileFormatCardState extends State<MobileFormatCard> {
 
   @override
   Widget build(BuildContext context) {
+    final bool landscape = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
     return SettingsCard(
+      width: landscape
+          ? math.min(
+              MobileFormatCard.maxWidthFor(context),
+              MediaQuery.sizeOf(context).width - MobileFormatCard.screenMargin * 2,
+            )
+          : null,
       maxHeight: widget.maxHeight,
       child: ListenableBuilder(
         // 监听设置变化，使各设置项始终回显当前设置
         listenable: SettingsService.instance,
-        builder: (context, _) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SettingsCard.groupLabel(context, '正文'),
-              const SizedBox(height: SettingsCard.labelSpacing),
-              SettingsCard.settingRow(
-                context,
-                icon: Icons.text_fields_rounded,
-                label: '字体',
-                control: _buildFontDropdown(),
-              ),
-              const SizedBox(height: SettingsCard.rowSpacing),
-              SettingsCard.settingRow(
-                context,
-                icon: Icons.format_size_rounded,
-                label: '字号',
-                control: _buildFontSizeDropdown(),
-              ),
-              const SizedBox(height: SettingsCard.rowSpacing),
-              _wrapDisabled(_buildStyleRow()),
-              SettingsCard.divider(context),
-              SettingsCard.groupLabel(context, '标题'),
-              const SizedBox(height: SettingsCard.labelSpacing),
-              _wrapDisabled(SettingsCard.settingRow(
-                context,
-                icon: Icons.format_size_rounded,
-                label: '字号',
-                control: _buildTitleFontSizeDropdown(),
-              )),
-              const SizedBox(height: SettingsCard.rowSpacing),
-              _wrapDisabled(SettingsCard.settingRow(
-                context,
-                icon: Icons.format_align_left_rounded,
-                label: '对齐',
-                control: _buildTitleAlignmentControl(),
-              )),
-              const SizedBox(height: SettingsCard.rowSpacing),
-              _wrapDisabled(_buildTitleColorRow()),
-            ],
-          );
-        },
+        builder: (context, _) => landscape ? _buildLandscapeContent(context) : _buildPortraitContent(context),
       ),
     );
+  }
+
+  /// 竖向排列的正文与标题设置项
+  Widget _buildPortraitContent(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ..._buildTextGroup(context),
+        SettingsCard.divider(context),
+        ..._buildTitleGroup(context),
+      ],
+    );
+  }
+
+  /// 左右两栏并排的正文与标题设置项
+  Widget _buildLandscapeContent(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: _buildTextGroup(context),
+          ),
+        ),
+        const SizedBox(width: 20),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: _buildTitleGroup(context),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 正文设置项
+  List<Widget> _buildTextGroup(BuildContext context) {
+    return [
+      SettingsCard.groupLabel(context, '正文'),
+      const SizedBox(height: SettingsCard.labelSpacing),
+      SettingsCard.settingRow(
+        context,
+        icon: Icons.text_fields_rounded,
+        label: '字体',
+        control: _buildFontDropdown(),
+      ),
+      const SizedBox(height: SettingsCard.rowSpacing),
+      SettingsCard.settingRow(
+        context,
+        icon: Icons.format_size_rounded,
+        label: '字号',
+        control: _buildFontSizeDropdown(),
+      ),
+      const SizedBox(height: SettingsCard.rowSpacing),
+      _wrapDisabled(_buildStyleRow()),
+    ];
+  }
+
+  /// 标题设置项
+  List<Widget> _buildTitleGroup(BuildContext context) {
+    return [
+      SettingsCard.groupLabel(context, '标题'),
+      const SizedBox(height: SettingsCard.labelSpacing),
+      _wrapDisabled(
+        SettingsCard.settingRow(
+          context,
+          icon: Icons.format_size_rounded,
+          label: '字号',
+          control: _buildTitleFontSizeDropdown(),
+        ),
+      ),
+      const SizedBox(height: SettingsCard.rowSpacing),
+      _wrapDisabled(
+        SettingsCard.settingRow(
+          context,
+          icon: Icons.format_align_left_rounded,
+          label: '对齐',
+          control: _buildTitleAlignmentControl(),
+        ),
+      ),
+      const SizedBox(height: SettingsCard.rowSpacing),
+      _wrapDisabled(_buildTitleColorRow()),
+    ];
   }
 
   /// 当前标签页是否只支持字体与字号

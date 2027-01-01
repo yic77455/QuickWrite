@@ -375,16 +375,18 @@ class _DraggableDialogState extends State<_DraggableDialog> {
 
     final double available = _screenAvailableHeight(context, usableHeight, keyboardInset);
     final double maxHeight = _resolveMaxHeight(available);
-    // 横屏时收紧标题栏上下留白与图标尺寸
-    final bool compactChrome = PlatformCapabilities.isMobile && MobileLayout.isLandscape(context);
     // 绝对定位模式（固定高度/锚定顶部）计算基础位置所参照的高度：
     // 以「声明高度与可用高度中的较小值」为参照，使弹窗按设计高度居中，
     // 且内容高度变化时（锚定顶部模式）顶部位置保持稳定
     final double referenceHeight = math.min(widget.height, available);
-    // 弹窗在未应用避让偏移前，纵向居中于系统安全区
+    // 移动端按上下安全区差值上移，使弹窗在整屏上的上下留白视觉均衡
+    final double verticalBias = PlatformCapabilities.isMobile
+        ? math.max(0.0, (safePadding.top - safePadding.bottom) / 2)
+        : 0.0;
+    // 弹窗在未应用避让偏移前的居中位置
     final Offset basePosition = Offset(
       (screenSize.width - widget.width) / 2,
-      (usableHeight - referenceHeight) / 2,
+      math.max(0.0, (usableHeight - referenceHeight) / 2 - verticalBias),
     );
     final Widget dialogBody = Container(
       key: _dialogKey,
@@ -403,23 +405,21 @@ class _DraggableDialogState extends State<_DraggableDialog> {
           if (widget.title.isNotEmpty)
             Padding(
               // 副标题存在时在标题栏下方留出间距，避免与内容贴得过近
-              padding: compactChrome
-                  ? EdgeInsets.fromLTRB(16, 10, 8, widget.subtitle == null ? 0 : 4)
-                  : EdgeInsets.fromLTRB(20, 16, 12, widget.subtitle == null ? 0 : 4),
+              padding: EdgeInsets.fromLTRB(20, 16, 12, widget.subtitle == null ? 0 : 4),
               child: Row(
                 children: [
                   // 图标：圆角方块底色 + 主题色图标，作为弹窗的视觉标识
                   if (widget.titleIcon != null) ...[
                     Container(
-                      width: compactChrome ? 32 : 36,
-                      height: compactChrome ? 32 : 36,
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
                         color: colorScheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(widget.titleIcon, size: compactChrome ? 16 : 18, color: colorScheme.primary),
+                      child: Icon(widget.titleIcon, size: 18, color: colorScheme.primary),
                     ),
-                    SizedBox(width: compactChrome ? 10 : 12),
+                    const SizedBox(width: 12),
                   ],
                   Expanded(
                     child: Column(
@@ -526,7 +526,7 @@ class _DraggableDialogState extends State<_DraggableDialog> {
             else if (widget.adaptiveHeight)
               Center(
                 child: Transform.translate(
-                  offset: _dragOffset + Offset(0, -_keyboardShift),
+                  offset: _dragOffset + Offset(0, -_keyboardShift - verticalBias),
                   child: GestureDetector(
                     onPanUpdate: _isDraggable
                         ? (details) {
