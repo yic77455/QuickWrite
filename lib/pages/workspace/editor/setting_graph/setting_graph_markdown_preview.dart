@@ -224,6 +224,7 @@ class SettingGraphMarkdownPreviewState
       tableCellPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       horizontalRuleColor: scheme.outlineVariant.withValues(alpha: 0.6),
       blockSpacing: 6,
+      softBreakAsNewline: true,
     );
   }
 }

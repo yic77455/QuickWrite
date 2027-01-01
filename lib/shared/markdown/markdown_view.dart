@@ -1410,12 +1410,14 @@ class _InlineWalker {
   }) {
     final String text = node.text;
     final int base = node.start.offset;
+    final bool collapseLineEndings = !renderer.style.softBreakAsNewline;
     if (!allowMath || !text.contains(r'$')) {
       final MarkdownTextSpan span = buildMarkdownTextSpan(
         sourceText: text,
         sourceStart: base,
         style: style,
         decodeEntities: decodeEntities,
+        collapseLineEndings: collapseLineEndings,
       );
       if (span.text.isNotEmpty) spans.add(span);
       return;
@@ -1429,6 +1431,7 @@ class _InlineWalker {
           sourceStart: base + cursor,
           style: style,
           decodeEntities: decodeEntities,
+          collapseLineEndings: collapseLineEndings,
         );
         if (span.text.isNotEmpty) spans.add(span);
       }
@@ -1456,6 +1459,7 @@ class _InlineWalker {
         sourceStart: base + cursor,
         style: style,
         decodeEntities: decodeEntities,
+        collapseLineEndings: collapseLineEndings,
       );
       if (span.text.isNotEmpty) spans.add(span);
     }

@@ -45,6 +45,7 @@ class QwMarkdownStyle {
     this.horizontalRuleColor,
     this.horizontalRuleThickness = 1,
     this.horizontalRulePadding = const EdgeInsets.symmetric(vertical: 8),
+    this.softBreakAsNewline = false,
   });
 
   factory QwMarkdownStyle.fromTheme(ThemeData theme) {
@@ -160,6 +161,9 @@ class QwMarkdownStyle {
   final double horizontalRuleThickness;
   final EdgeInsets horizontalRulePadding;
 
+  /// 段落内单个换行是否渲染为换行，默认折叠为空格
+  final bool softBreakAsNewline;
+
   TextStyle headingStyle(int level) {
     return switch (level) {
       1 => h1,
@@ -240,6 +244,7 @@ class QwMarkdownStyle {
     Color? horizontalRuleColor,
     double? horizontalRuleThickness,
     EdgeInsets? horizontalRulePadding,
+    bool? softBreakAsNewline,
   }) {
     return QwMarkdownStyle(
       paragraph: paragraph ?? this.paragraph,
@@ -279,6 +284,7 @@ class QwMarkdownStyle {
           horizontalRuleThickness ?? this.horizontalRuleThickness,
       horizontalRulePadding:
           horizontalRulePadding ?? this.horizontalRulePadding,
+      softBreakAsNewline: softBreakAsNewline ?? this.softBreakAsNewline,
     );
   }
 
