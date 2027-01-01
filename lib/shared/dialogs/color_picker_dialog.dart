@@ -42,6 +42,18 @@ class ColorPickerDialog {
   ColorPickerDialog._();
 }
 
+/// 色板区域宽度
+const double _pickerWidth = 300;
+
+/// 色板区域高度
+const double _pickerAreaHeight = 240;
+
+/// 色板与色块、色相条行之间的间距
+const double _pickerRowGap = 16;
+
+/// 色块行与下方输入框之间的间距
+const double _pickerBottomGap = 16;
+
 /// 颜色选择器对话框内容
 class _ColorPickerDialogContent extends StatefulWidget {
   /// 初始颜色
@@ -57,24 +69,92 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
   /// HEX 文本控制器（不含 # 号）
   late final TextEditingController _textController;
 
-  /// ColorPicker 追踪的当前颜色，文本框为空时作为兜底取值
+  /// 当前选中的 HSV 颜色
+  late HSVColor _hsvColor;
+
+  /// 色板回写文本框时置为 true，避免监听器重复解析
+  bool _syncingText = false;
+
+  /// 当前颜色十六进制值，文本框为空时作为兜底取值
   String? _confirmedHex;
 
   @override
   void initState() {
     super.initState();
+    _hsvColor = HSVColor.fromColor(widget.initialColor);
     _textController = TextEditingController(text: ColorUtils.toHex(widget.initialColor).substring(1));
+    _textController.addListener(_onHexTextChanged);
   }
 
   @override
   void dispose() {
+    _textController.removeListener(_onHexTextChanged);
     _textController.dispose();
     super.dispose();
   }
 
+  /// 文本框输入合法色值时同步色板
+  void _onHexTextChanged() {
+    if (_syncingText) return;
+    final Color? color = colorFromHex(_textController.text, enableAlpha: false);
+    if (color == null) return;
+    setState(() {
+      _hsvColor = HSVColor.fromColor(color);
+      _confirmedHex = ColorUtils.toHex(color);
+    });
+  }
+
+  /// 色板或色相条变化时同步文本框与当前颜色
+  void _onHsvColorChanged(HSVColor color) {
+    final Color rgb = color.toColor();
+    _confirmedHex = ColorUtils.toHex(rgb);
+    _syncingText = true;
+    _textController.text = colorToHex(rgb, enableAlpha: false);
+    _syncingText = false;
+    setState(() => _hsvColor = color);
+  }
+
+  /// 构建色板、色块与色相条
+  Widget _buildPicker() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: _pickerWidth,
+          height: _pickerAreaHeight,
+          child: ColorPickerArea(_hsvColor, _onHsvColorChanged, PaletteType.hsvWithHue),
+        ),
+        const SizedBox(height: _pickerRowGap),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(15, 0, 10, 0),
+          child: Row(
+            children: [
+              ColorIndicator(_hsvColor),
+              Expanded(
+                child: Center(
+                  child: SizedBox(
+                    width: _pickerWidth - 75,
+                    height: 40,
+                    child: ColorPickerSlider(
+                      TrackType.hue,
+                      _hsvColor,
+                      _onHsvColorChanged,
+                      displayThumbColor: true,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: _pickerBottomGap),
+      ],
+    );
+  }
+
   /// 确认选择并回传颜色
   ///
-  /// 优先使用文本框中的值，其次使用 ColorPicker 追踪的最终颜色
+  /// 优先使用文本框中的值，其次使用当前追踪的颜色
   void _confirm() {
     final String hex = _textController.text.isNotEmpty
         ? '#${_textController.text}'
@@ -87,26 +167,11 @@ class _ColorPickerDialogContentState extends State<_ColorPickerDialogContent> {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // hexInputController 让 ColorPicker 内部自动管理颜色与文本框的双向同步
-          // onColorChanged 仅用于追踪当前选中颜色，不触发外部重建
-          ColorPicker(
-            pickerColor: widget.initialColor,
-            onColorChanged: (color) {
-              _confirmedHex = ColorUtils.toHex(color);
-            },
-            hexInputController: _textController,
-            pickerAreaHeightPercent: 0.8,
-            colorPickerWidth: 300,
-            enableAlpha: false,
-            displayThumbColor: true,
-            paletteType: PaletteType.hsvWithHue,
-            labelTypes: const [],
-            portraitOnly: true,
-          ),
+          _buildPicker(),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
             child: QwTextField(
