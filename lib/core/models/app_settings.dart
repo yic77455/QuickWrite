@@ -280,7 +280,7 @@ class AppSettings {
 
   /// 是否启用预览模式
   /// 开启后，单击章节/设定/备份预览以预览模式打开，再次单击其他项时替换当前预览标签页
-  /// 关闭后，所有标签页均以固定模式打开
+  /// 关闭后，所有标签页均以固定模式打开；移动端默认关闭，桌面端默认开启
   final bool previewModeEnabled;
 
   /// 是否显示移动端键盘上方的快捷输入栏
@@ -398,10 +398,11 @@ class AppSettings {
 
   /// 移动端默认设置常量
   ///
-  /// 大纲编辑器左右边距为 0，图谱导航默认关闭
+  /// 大纲编辑器左右边距为 0，图谱导航、预览模式默认关闭
   static const AppSettings mobileDefaults = AppSettings(
     outlineHorizontalMargin: 0.0,
     settingGraphMinimapEnabled: false,
+    previewModeEnabled: false,
   );
 
 
@@ -660,7 +661,10 @@ class AppSettings {
       backupInterval: autoBackupJson['interval'] as int? ?? defaults.backupInterval,
       historyRetentionDays: autoBackupJson['historyRetentionDays'] as int? ?? defaults.historyRetentionDays,
       openChapterCursorMode: autoBackupJson['openCursorMode'] as String? ?? defaults.openChapterCursorMode,
-      previewModeEnabled: autoBackupJson['previewModeEnabled'] as bool? ?? defaults.previewModeEnabled,
+      previewModeEnabled: autoBackupJson['previewModeEnabled'] as bool? ??
+          (PlatformCapabilities.isMobile
+              ? mobileDefaults.previewModeEnabled
+              : defaults.previewModeEnabled),
       quickInputBarEnabled: autoBackupJson['quickInputBarEnabled'] as bool? ?? defaults.quickInputBarEnabled,
       punctuationAutoCompleteEnabled: autoBackupJson['punctuationAutoCompleteEnabled'] as bool? ?? defaults.punctuationAutoCompleteEnabled,
       pairedSymbolEnterJumpEnabled: autoBackupJson['pairedSymbolEnterJumpEnabled'] as bool? ?? defaults.pairedSymbolEnterJumpEnabled,

@@ -313,17 +313,15 @@ class _OtherPanelState extends State<OtherPanel> {
             setState(() {});
           },
         ),
-        // 预览模式开关（移动端不提供预览模式，隐藏此项）
-        if (!PlatformCapabilities.isMobile)
-          SwitchSettingItem(
-            icon: Icons.preview_outlined,
-            label: '预览模式',
-            value: previewModeEnabled,
-            onChanged: (value) {
-              SettingsService.instance.updatePreviewModeEnabled(value);
-              setState(() {});
-            },
-          ),
+        SwitchSettingItem(
+          icon: Icons.preview_outlined,
+          label: '预览模式',
+          value: previewModeEnabled,
+          onChanged: (value) {
+            SettingsService.instance.updatePreviewModeEnabled(value);
+            setState(() {});
+          },
+        ),
       ],
     );
   }

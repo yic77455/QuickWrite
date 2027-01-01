@@ -824,8 +824,7 @@ class SettingsService extends ChangeNotifier {
   String get openChapterCursorMode => _settings.openChapterCursorMode;
 
   /// 获取预览模式是否启用
-  /// 移动端不提供预览模式，始终返回关闭
-  bool get previewModeEnabled => PlatformCapabilities.isMobile ? false : _settings.previewModeEnabled;
+  bool get previewModeEnabled => _settings.previewModeEnabled;
 
   /// 获取移动端快捷输入栏是否启用
   bool get quickInputBarEnabled => _settings.quickInputBarEnabled;
